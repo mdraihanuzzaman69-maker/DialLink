@@ -1,10 +1,14 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,6 +43,9 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -51,7 +58,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,12 +74,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
+import com.example.ui.components.AmarIpVerifySheet
 import com.example.ui.components.DialLinkTopHeader
+import com.example.ui.components.HiddenAmarIpWebSync
 import com.example.sip.CallNotificationHelper
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AddEditSipAccountSheet
@@ -189,13 +203,88 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val permissionPromptDismissed by viewModel.isContactsPermissionPromptDismissed.collectAsStateWithLifecycle()
     val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
     val balanceSyncNotes by viewModel.balanceSyncNotes.collectAsStateWithLifecycle()
+    val balanceNeedsVerifyIds by viewModel.balanceNeedsVerifyIds.collectAsStateWithLifecycle()
+    val webFallbackAccount by viewModel.webFallbackAccount.collectAsStateWithLifecycle()
+    val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
 
     var showAddEditAccountSheet by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
     var showAnalyticsSheet by remember { mutableStateOf(false) }
     var selectedCallDetail by remember { mutableStateOf<CallLogEntity?>(null) }
+    var verifyAmarIpAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+
+    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            } else true
+        )
+    }
+    var showOverlayPromptDialog by remember { mutableStateOf(false) }
+    var overlayPromptDismissed by remember { mutableStateOf(false) }
+
+    fun openOverlaySettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.setAppInForeground(true)
+                    hasOverlayPermission = Settings.canDrawOverlays(context)
+                    hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                            PackageManager.PERMISSION_GRANTED
+                    } else true
+                }
+                Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            viewModel.setAppInForeground(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Wake screen and display call UI directly over lockscreen when a call is incoming/active
+    LaunchedEffect(activeCall.isVisible) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            activity.setShowWhenLocked(activeCall.isVisible)
+            activity.setTurnScreenOn(activeCall.isVisible)
+        }
+        if (activeCall.isVisible) {
+            @Suppress("DEPRECATION")
+            activity.window.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            activity.window.clearFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+    }
 
     var hasContactsPermission by remember {
         mutableStateOf(
@@ -237,7 +326,12 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { /* Permission result handled gracefully by CallNotificationHelper */ }
+    ) { granted ->
+        hasNotificationPermission = granted
+        if (!hasOverlayPermission && !overlayPromptDismissed) {
+            showOverlayPromptDialog = true
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -245,9 +339,14 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
+            hasNotificationPermission = hasNotif
             if (!hasNotif) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (!Settings.canDrawOverlays(context) && !overlayPromptDismissed) {
+                showOverlayPromptDialog = true
             }
+        } else if (!Settings.canDrawOverlays(context) && !overlayPromptDismissed) {
+            showOverlayPromptDialog = true
         }
     }
 
@@ -257,7 +356,9 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         }
     }
 
+    // Keep background SIP foreground service alive whenever at least one SIP account exists
     LaunchedEffect(accounts.isNotEmpty()) {
+        viewModel.ensureBackgroundServiceRunning(accounts.isNotEmpty())
         if (accounts.isNotEmpty()) {
             viewModel.syncActiveAccountBalanceOnLaunch()
         }
@@ -434,6 +535,16 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 preferences = preferences,
                                 syncingBalanceIds = syncingBalanceIds,
                                 balanceSyncNotes = balanceSyncNotes,
+                                balanceNeedsVerifyIds = balanceNeedsVerifyIds,
+                                hasOverlayPermission = hasOverlayPermission,
+                                hasNotificationPermission = hasNotificationPermission,
+                                serviceStatus = serviceStatus,
+                                onRequestOverlayPermission = { openOverlaySettings() },
+                                onRequestNotificationPermission = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
                                 onAddAccount = {
                                     editingAccount = null
                                     showAddEditAccountSheet = true
@@ -445,6 +556,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 onSetActive = viewModel::setActiveAccount,
                                 onRegister = viewModel::registerAccount,
                                 onSyncBalance = { viewModel.syncBalanceFromAmarIp(it, silent = false) },
+                                onVerifyAmarIp = { verifyAmarIpAccount = it },
                                 onPing = viewModel::pingAccount,
                                 onTopUp = viewModel::topUpAccount,
                                 onDeleteAccount = viewModel::deleteAccount,
@@ -564,6 +676,68 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             onDelete = {
                 viewModel.deleteCallLog(log.id)
                 selectedCallDetail = null
+            }
+        )
+    }
+
+    // Invisible Chromium WebView sync runs only while amarip.net requires JS/AJAX execution
+    webFallbackAccount?.let { acc ->
+        HiddenAmarIpWebSync(
+            username = acc.username,
+            password = acc.password,
+            onBalanceFound = { balance, raw ->
+                viewModel.onWebBalanceFound(acc, balance, raw)
+            },
+            onNeedsManualVerify = { reason ->
+                viewModel.onWebSyncNeedsVerify(acc, reason)
+            }
+        )
+    }
+
+    // One-time verification sheet only opened if user taps "Verify" on the Balances card
+    verifyAmarIpAccount?.let { acc ->
+        AmarIpVerifySheet(
+            username = acc.username,
+            password = acc.password,
+            onBalanceFound = { balance, raw ->
+                viewModel.onWebBalanceFound(acc, balance, raw)
+                verifyAmarIpAccount = null
+            },
+            onDismiss = { verifyAmarIpAccount = null }
+        )
+    }
+
+    if (showOverlayPromptDialog && !hasOverlayPermission) {
+        AlertDialog(
+            onDismissRequest = {
+                showOverlayPromptDialog = false
+                overlayPromptDismissed = true
+            },
+            title = { Text("Show incoming calls over apps") },
+            text = {
+                Text("Allow \"Display over other apps\" so incoming SIP calls pop up immediately even when DialLink is closed or you're using another app.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOverlayPromptDialog = false
+                        overlayPromptDismissed = true
+                        openOverlaySettings()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                ) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showOverlayPromptDialog = false
+                        overlayPromptDismissed = true
+                    }
+                ) {
+                    Text("Not now")
+                }
             }
         )
     }

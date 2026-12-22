@@ -1,0 +1,716 @@
+package com.example.sip
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
+import com.example.MainActivity
+import com.example.data.DialLinkRepository
+import com.example.data.local.CallDirection
+import com.example.data.local.CallLogEntity
+import com.example.data.local.CallTransportType
+import com.example.data.local.DialLinkDatabase
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.SipAccountEntity
+import com.example.data.local.SipRegistrationStatus
+import com.example.viewmodel.ActiveCallState
+import com.example.viewmodel.CallPhase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Process-wide singleton managing SIP registration, NAT keepalives, incoming INVITE/BYE/CANCEL/OPTIONS
+ * listening, active RTP audio calls, notifications, and waking the screen / showing over other apps.
+ * Lives outside ViewModel so incoming calls & reliable hangup work even when the app is in background.
+ */
+class SipCallManager private constructor(private val appContext: Context) {
+    companion object {
+        @Volatile
+        private var INSTANCE: SipCallManager? = null
+
+        fun getInstance(context: Context): SipCallManager {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: SipCallManager(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val dao = DialLinkDatabase.getInstance(appContext).dialLinkDao()
+    val repository = DialLinkRepository(dao)
+    val prefsRepo = PreferencesRepository(appContext)
+    val sipEngine = SipEngine()
+    val rtpSession = RtpAudioSession(appContext)
+    val tonePlayer = PhoneTonePlayer(appContext)
+    val notificationHelper = CallNotificationHelper(appContext)
+
+    private var activeDialog: SipCallDialog? = null
+    private var pendingIncomingInvite: IncomingSipInvite? = null
+    private var currentCallIsIncoming: Boolean = false
+    private val cancelRequested = AtomicBoolean(false)
+
+    private var callTimerJob: Job? = null
+    private var activeInviteJob: Job? = null
+    private var keepAliveJob: Job? = null
+    private var incomingListenJob: Job? = null
+    private var registeredAccount: SipAccountEntity? = null
+    private var currentCallStartedAt: Long = 0L
+
+    private val _activeCall = MutableStateFlow(ActiveCallState())
+    val activeCall: StateFlow<ActiveCallState> = _activeCall.asStateFlow()
+
+    private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 12)
+    val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
+
+    private val _serviceStatus = MutableStateFlow("Ready")
+    val serviceStatus: StateFlow<String> = _serviceStatus.asStateFlow()
+
+    @Volatile
+    var isAppInForeground: Boolean = false
+
+    fun emitMessage(message: String) {
+        _snackbarMessage.tryEmit(message)
+    }
+
+    fun startForegroundServiceIfNeeded(hasAccounts: Boolean) {
+        if (!hasAccounts) {
+            stopServiceLoops()
+            runCatching {
+                appContext.stopService(Intent(appContext, SipForegroundService::class.java))
+            }
+            return
+        }
+        runCatching {
+            val intent = Intent(appContext, SipForegroundService::class.java).apply {
+                action = SipForegroundService.ACTION_START
+            }
+            androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+        }
+    }
+
+    fun ensureActiveAccountListening() {
+        scope.launch {
+            val accounts = repository.accounts.first()
+            val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+            if (active == null) {
+                stopServiceLoops()
+                _serviceStatus.value = "No SIP account configured"
+                return@launch
+            }
+            val currentReg = registeredAccount
+            if (currentReg == null || currentReg.id != active.id ||
+                currentReg.password != active.password ||
+                currentReg.domain != active.domain ||
+                currentReg.username != active.username ||
+                !sipEngine.isRecentlyRegistered(active.id, maxAgeMs = 150_000L)
+            ) {
+                registerAccount(active, silent = true)
+            } else {
+                startBackgroundLoops(active)
+            }
+        }
+    }
+
+    suspend fun registerAccount(account: SipAccountEntity, silent: Boolean = false): SipRegistrationResult {
+        repository.updateRegistrationStatus(
+            account.id,
+            SipRegistrationStatus.REGISTERING.name,
+            "Registering with ${account.domain}:${account.port}…"
+        )
+        _serviceStatus.value = "Connecting to ${account.label}…"
+        val result = sipEngine.register(account)
+        val status = when {
+            result.success -> SipRegistrationStatus.REGISTERED
+            result.authFailed -> SipRegistrationStatus.AUTH_FAILED
+            else -> SipRegistrationStatus.ERROR
+        }
+        repository.updateRegistrationStatus(
+            accountId = account.id,
+            status = status.name,
+            message = result.message,
+            latencyMs = result.latencyMs,
+            registeredAt = if (result.success) System.currentTimeMillis() else account.lastRegisteredAt
+        )
+        if (result.success) {
+            registeredAccount = account
+            _serviceStatus.value = "Online • ${account.label}"
+            startBackgroundLoops(account)
+        } else {
+            _serviceStatus.value = "Offline • ${result.message}"
+        }
+        if (!silent) {
+            _snackbarMessage.emit("${account.label}: ${result.message}")
+        }
+        return result
+    }
+
+    private fun startBackgroundLoops(account: SipAccountEntity) {
+        registeredAccount = account
+        if (keepAliveJob?.isActive != true) {
+            keepAliveJob = scope.launch {
+                var ticks = 0
+                while (isActive) {
+                    delay(20_000L)
+                    ticks++
+                    val acc = registeredAccount ?: continue
+                    if (_activeCall.value.phase == CallPhase.IDLE) {
+                        if (ticks % 9 == 0) {
+                            // Full re-REGISTER every ~3 minutes so provider never drops contact
+                            sipEngine.register(acc)
+                        } else {
+                            sipEngine.sendNatKeepAlive(acc)
+                        }
+                    }
+                }
+            }
+        }
+        if (incomingListenJob?.isActive != true) {
+            incomingListenJob = scope.launch {
+                while (isActive) {
+                    val acc = registeredAccount
+                    if (acc != null) {
+                        val event = sipEngine.pollIncomingSipEvent()
+                        when (event) {
+                            is SipIncomingEvent.Invite -> {
+                                if (_activeCall.value.phase == CallPhase.IDLE) {
+                                    handleIncomingInvite(acc, event.invite)
+                                } else if (pendingIncomingInvite?.callId != event.invite.callId &&
+                                    activeDialog?.callId != event.invite.callId
+                                ) {
+                                    // Busy on another call
+                                    sipEngine.declineIncomingInvite(event.invite)
+                                }
+                            }
+                            is SipIncomingEvent.Bye -> {
+                                val dialog = activeDialog
+                                if (dialog != null && dialog.callId == event.callId) {
+                                    handleRemoteHangup("Call ended by remote")
+                                }
+                            }
+                            is SipIncomingEvent.Cancel -> {
+                                val pending = pendingIncomingInvite
+                                if (pending != null && pending.callId == event.callId) {
+                                    handleRemoteCancel(pending)
+                                }
+                            }
+                            is SipIncomingEvent.Options -> {
+                                // Already replied 200 OK in SipEngine
+                            }
+                            null -> Unit
+                        }
+                    } else {
+                        delay(500L)
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopServiceLoops() {
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        incomingListenJob?.cancel()
+        incomingListenJob = null
+    }
+
+    private suspend fun handleIncomingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {
+        pendingIncomingInvite = invite
+        currentCallIsIncoming = true
+        currentCallStartedAt = System.currentTimeMillis()
+        val contact = repository.findContactByNumber(invite.callerNumber)
+        val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
+        val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(account.preferredCodec)
+
+        sipEngine.sendIncomingRinging(invite)
+
+        _activeCall.value = ActiveCallState(
+            phase = CallPhase.INCOMING,
+            displayName = resolvedName,
+            phoneNumber = invite.callerNumber,
+            transportLabel = "UDP",
+            codecLabel = codec.displayName,
+            statusText = "Incoming SIP call…",
+            accountId = account.id,
+            accountLabel = account.label,
+            ratePerMinute = account.ratePerMinute,
+            currencySymbol = account.currencySymbol
+        )
+
+        wakeScreenAndBringUiToFront()
+        tonePlayer.startIncomingRingtone()
+        notificationHelper.showIncomingCallNotification(resolvedName, invite.callerNumber)
+    }
+
+    @SuppressLint("InvalidWakeLockTag")
+    private fun wakeScreenAndBringUiToFront() {
+        // Wake up locked / sleeping display briefly so full-screen call alert appears immediately
+        runCatching {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
+            val wl = pm?.newWakeLock(
+                PowerManager.FULL_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "DialLink:IncomingCallWake"
+            )
+            wl?.acquire(15_000L)
+        }
+
+        // If "Display over other apps" is granted OR app is already foreground, launch UI right over current app
+        if (isAppInForeground || Settings.canDrawOverlays(appContext)) {
+            runCatching {
+                val intent = Intent(appContext, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                }
+                appContext.startActivity(intent)
+            }
+        }
+    }
+
+    private suspend fun handleRemoteCancel(pending: IncomingSipInvite) {
+        if (pendingIncomingInvite?.callId != pending.callId) return
+        pendingIncomingInvite = null
+        tonePlayer.stopAllCallTones()
+        notificationHelper.cancelIncomingCallNotification()
+        val current = _activeCall.value
+        repository.insertCallLog(
+            CallLogEntity(
+                displayName = current.displayName.ifBlank { pending.callerNumber },
+                phoneNumber = pending.callerNumber,
+                direction = CallDirection.MISSED.name,
+                callType = CallTransportType.SIP.name,
+                timestamp = currentCallStartedAt,
+                durationSeconds = 0,
+                accountId = current.accountId,
+                accountLabel = current.accountLabel,
+                codecUsed = current.codecLabel,
+                cost = 0.0,
+                currencySymbol = current.currencySymbol
+            )
+        )
+        _activeCall.value = ActiveCallState()
+    }
+
+    private suspend fun handleRemoteHangup(statusMsg: String) {
+        val current = _activeCall.value
+        if (current.phase == CallPhase.IDLE) return
+        callTimerJob?.cancel()
+        tonePlayer.stopAllCallTones()
+        notificationHelper.cancelActiveCallNotification()
+        val savedRecording = rtpSession.stopRecording() ?: current.recordingPath
+        rtpSession.stop()
+        activeDialog = null
+        saveCompletedCallLog(current, savedRecording)
+        _snackbarMessage.tryEmit(statusMsg)
+        _activeCall.value = ActiveCallState()
+    }
+
+    fun answerIncomingCall(hasMicPermission: Boolean) {
+        val invite = pendingIncomingInvite ?: return
+        pendingIncomingInvite = null
+        currentCallIsIncoming = true
+        tonePlayer.stopIncomingRingtone()
+        notificationHelper.cancelIncomingCallNotification()
+
+        scope.launch {
+            val activeAcc = registeredAccount ?: repository.accounts.first().let { list ->
+                list.firstOrNull { it.isActive } ?: list.firstOrNull()
+            }
+            val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(activeAcc?.preferredCodec ?: "PCMU")
+            val localRtpPort = runCatching { rtpSession.allocateLocalPort() }.getOrDefault(0)
+            if (localRtpPort == 0) {
+                rtpSession.stop()
+                finishCallWithError("Unable to open audio port")
+                return@launch
+            }
+            rtpSession.prepareCommunicationMode(useSpeaker = false)
+            val dialog = sipEngine.answerIncomingInvite(invite, localRtpPort, codec)
+            activeDialog = dialog
+
+            _activeCall.update {
+                it.copy(
+                    phase = CallPhase.CONNECTED,
+                    codecLabel = codec.displayName,
+                    statusText = "Connected",
+                    durationSeconds = 0
+                )
+            }
+            notificationHelper.showActiveCallNotification(
+                _activeCall.value.displayName,
+                "Connected • Incoming SIP Call",
+                isOutgoingStart = false
+            )
+            tonePlayer.playConnectedChime()
+
+            invite.remoteSdp?.let { remoteSdp ->
+                rtpSession.start(
+                    scope = scope,
+                    remoteHost = remoteSdp.host,
+                    remotePort = remoteSdp.port,
+                    codec = remoteSdp.codec,
+                    hasMicPermission = hasMicPermission
+                )
+            }
+            if (prefsRepo.preferences.first().autoRecordCalls) {
+                val path = rtpSession.startRecording(invite.callerNumber)
+                _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
+            }
+            startDurationTimer()
+        }
+    }
+
+    fun declineIncomingCall() {
+        val invite = pendingIncomingInvite ?: return
+        pendingIncomingInvite = null
+        tonePlayer.stopAllCallTones()
+        notificationHelper.cancelIncomingCallNotification()
+        val current = _activeCall.value
+        _activeCall.value = ActiveCallState()
+
+        scope.launch {
+            sipEngine.declineIncomingInvite(invite)
+            repository.insertCallLog(
+                CallLogEntity(
+                    displayName = current.displayName.ifBlank { invite.callerNumber },
+                    phoneNumber = invite.callerNumber,
+                    direction = CallDirection.MISSED.name,
+                    callType = CallTransportType.SIP.name,
+                    timestamp = currentCallStartedAt,
+                    durationSeconds = 0,
+                    accountId = current.accountId,
+                    accountLabel = current.accountLabel,
+                    codecUsed = current.codecLabel,
+                    cost = 0.0,
+                    currencySymbol = current.currencySymbol
+                )
+            )
+        }
+    }
+
+    fun placeSipCall(
+        activeAcc: SipAccountEntity,
+        phoneNumber: String,
+        displayName: String? = null,
+        hasMicPermission: Boolean
+    ) {
+        val clean = phoneNumber.trim()
+        if (clean.isEmpty()) {
+            _snackbarMessage.tryEmit("Enter a phone number or extension first")
+            return
+        }
+
+        activeInviteJob?.cancel()
+        callTimerJob?.cancel()
+        tonePlayer.stopAllCallTones()
+        cancelRequested.set(false)
+        activeDialog = null
+        currentCallIsIncoming = false
+        currentCallStartedAt = System.currentTimeMillis()
+
+        val codec = SipCodec.fromCode(activeAcc.preferredCodec)
+        scope.launch {
+            val contactMatch = repository.findContactByNumber(clean)
+            val resolvedName = displayName?.takeIf { it.isNotBlank() }
+                ?: contactMatch?.name
+                ?: clean
+
+            _activeCall.value = ActiveCallState(
+                phase = CallPhase.CONNECTING,
+                displayName = resolvedName,
+                phoneNumber = clean,
+                transportLabel = "UDP",
+                codecLabel = codec.displayName,
+                statusText = "Connecting…",
+                accountId = activeAcc.id,
+                accountLabel = activeAcc.label,
+                ratePerMinute = activeAcc.ratePerMinute,
+                currencySymbol = activeAcc.currencySymbol
+            )
+
+            rtpSession.prepareCommunicationMode(useSpeaker = false)
+            notificationHelper.showActiveCallNotification(resolvedName, "Calling via SIP…", isOutgoingStart = true)
+
+            activeInviteJob = launch {
+                if (!sipEngine.isRecentlyRegistered(activeAcc.id)) {
+                    _activeCall.update { it.copy(statusText = "Registering SIP…") }
+                    val regResult = registerAccount(activeAcc, silent = true)
+                    if (cancelRequested.get()) return@launch
+                    if (regResult.authFailed) {
+                        rtpSession.stop()
+                        finishCallWithError(regResult.message)
+                        return@launch
+                    }
+                }
+
+                val localRtpPort = runCatching { rtpSession.allocateLocalPort() }.getOrDefault(0)
+                if (localRtpPort == 0) {
+                    rtpSession.stop()
+                    finishCallWithError("Unable to open local RTP audio port")
+                    return@launch
+                }
+
+                var earlyMediaStarted = false
+                val result = sipEngine.placeInvite(
+                    account = activeAcc,
+                    destination = clean,
+                    localRtpPort = localRtpPort,
+                    preferredCodec = codec,
+                    onDialogCreated = { dialog ->
+                        // Store IMMEDIATELY so Hang Up can send CANCEL even while still Connecting/Ringing!
+                        activeDialog = dialog
+                    },
+                    shouldCancel = { cancelRequested.get() },
+                    onProgress = { progress, isRinging, earlySdp ->
+                        if (cancelRequested.get()) return@placeInvite
+                        _activeCall.update {
+                            val nextPhase = if (isRinging) CallPhase.RINGING else CallPhase.CONNECTING
+                            it.copy(phase = nextPhase, statusText = progress)
+                        }
+                        if (isRinging) {
+                            notificationHelper.showActiveCallNotification(resolvedName, progress)
+                            if (earlySdp != null && !earlyMediaStarted) {
+                                earlyMediaStarted = true
+                                tonePlayer.startRingback(scope)
+                                rtpSession.start(
+                                    scope = scope,
+                                    remoteHost = earlySdp.host,
+                                    remotePort = earlySdp.port,
+                                    codec = earlySdp.codec,
+                                    hasMicPermission = hasMicPermission,
+                                    onFirstAudioPacket = { tonePlayer.stopRingback() }
+                                )
+                            } else if (!earlyMediaStarted) {
+                                tonePlayer.startRingback(scope)
+                            }
+                        }
+                    }
+                )
+
+                if (cancelRequested.get()) {
+                    // User already tapped Hang Up; SipEngine already sent CANCEL/BYE
+                    return@launch
+                }
+
+                result.fold(
+                    onSuccess = { dialog ->
+                        activeDialog = dialog
+                        tonePlayer.playConnectedChime()
+                        val negotiatedCodec = dialog.remoteSdp?.codec ?: codec
+                        _activeCall.update {
+                            it.copy(
+                                phase = CallPhase.CONNECTED,
+                                codecLabel = negotiatedCodec.displayName,
+                                statusText = "Connected",
+                                durationSeconds = 0
+                            )
+                        }
+                        notificationHelper.showActiveCallNotification(
+                            resolvedName,
+                            "Connected • SIP Call",
+                            isOutgoingStart = false
+                        )
+                        val remoteSdp = dialog.remoteSdp
+                        if (remoteSdp != null && !earlyMediaStarted) {
+                            rtpSession.start(
+                                scope = scope,
+                                remoteHost = remoteSdp.host,
+                                remotePort = remoteSdp.port,
+                                codec = negotiatedCodec,
+                                hasMicPermission = hasMicPermission
+                            )
+                        }
+                        if (prefsRepo.preferences.first().autoRecordCalls) {
+                            val path = rtpSession.startRecording(clean)
+                            _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
+                        }
+                        startDurationTimer()
+                    },
+                    onFailure = { error ->
+                        tonePlayer.stopRingback()
+                        if (!cancelRequested.get()) {
+                            tonePlayer.playBusyTone(scope)
+                            rtpSession.stop()
+                            finishCallWithError(error.localizedMessage ?: "SIP server unreachable")
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    fun endActiveCall() {
+        val current = _activeCall.value
+        if (current.phase == CallPhase.IDLE) return
+
+        if (current.phase == CallPhase.INCOMING) {
+            declineIncomingCall()
+            return
+        }
+
+        // Signal cancel IMMEDIATELY so SipEngine sends CANCEL right away without waiting for timeout
+        cancelRequested.set(true)
+        callTimerJob?.cancel()
+        tonePlayer.stopAllCallTones()
+        notificationHelper.cancelActiveCallNotification()
+
+        val dialogSnapshot = activeDialog
+        activeDialog = null
+        // Clear UI immediately so button feels instant
+        _activeCall.value = ActiveCallState()
+
+        scope.launch {
+            val savedRecording = rtpSession.stopRecording() ?: current.recordingPath
+            rtpSession.stop()
+
+            if (dialogSnapshot != null) {
+                when (current.phase) {
+                    CallPhase.CONNECTED -> {
+                        // Send reliable BYE (3 retransmissions)
+                        sipEngine.sendBye(dialogSnapshot)
+                    }
+                    CallPhase.CONNECTING, CallPhase.RINGING -> {
+                        // Send reliable CANCEL (2 retransmissions) immediately!
+                        sipEngine.sendCancel(dialogSnapshot)
+                    }
+                    else -> Unit
+                }
+            }
+
+            if (current.phase == CallPhase.CONNECTED || current.phase == CallPhase.RINGING || current.phase == CallPhase.CONNECTING) {
+                saveCompletedCallLog(current, savedRecording)
+            }
+        }
+    }
+
+    private suspend fun saveCompletedCallLog(current: ActiveCallState, savedRecording: String?) {
+        val billedCost = if (!currentCallIsIncoming && current.durationSeconds > 0 && current.ratePerMinute > 0.0) {
+            (current.durationSeconds / 60.0) * current.ratePerMinute
+        } else {
+            0.0
+        }
+        if (billedCost > 0.0 && current.accountId != null) {
+            repository.deductBalance(current.accountId, billedCost)
+        }
+        val direction = if (currentCallIsIncoming) CallDirection.INCOMING else CallDirection.OUTGOING
+        repository.insertCallLog(
+            CallLogEntity(
+                displayName = current.displayName.ifBlank { current.phoneNumber },
+                phoneNumber = current.phoneNumber,
+                direction = direction.name,
+                callType = CallTransportType.SIP.name,
+                timestamp = currentCallStartedAt,
+                durationSeconds = current.durationSeconds,
+                accountId = current.accountId,
+                accountLabel = current.accountLabel,
+                codecUsed = current.codecLabel,
+                cost = billedCost,
+                currencySymbol = current.currencySymbol,
+                recordingPath = savedRecording
+            )
+        )
+    }
+
+    private suspend fun finishCallWithError(message: String) {
+        val current = _activeCall.value
+        _activeCall.update { it.copy(phase = CallPhase.FAILED, statusText = message) }
+        notificationHelper.showCallFailedNotification(
+            current.displayName.ifBlank { current.phoneNumber },
+            message
+        )
+        repository.insertCallLog(
+            CallLogEntity(
+                displayName = current.displayName.ifBlank { current.phoneNumber },
+                phoneNumber = current.phoneNumber,
+                direction = CallDirection.OUTGOING.name,
+                callType = CallTransportType.SIP.name,
+                timestamp = currentCallStartedAt,
+                durationSeconds = 0,
+                accountId = current.accountId,
+                accountLabel = current.accountLabel,
+                codecUsed = current.codecLabel,
+                cost = 0.0,
+                currencySymbol = current.currencySymbol
+            )
+        )
+    }
+
+    private fun startDurationTimer() {
+        callTimerJob?.cancel()
+        callTimerJob = scope.launch {
+            while (isActive && _activeCall.value.phase == CallPhase.CONNECTED) {
+                delay(1000L)
+                _activeCall.update { it.copy(durationSeconds = it.durationSeconds + 1) }
+            }
+        }
+    }
+
+    fun toggleMute() {
+        val next = !_activeCall.value.isMuted
+        rtpSession.setMuted(next)
+        _activeCall.update { it.copy(isMuted = next) }
+    }
+
+    fun toggleSpeaker() {
+        val next = !_activeCall.value.isSpeakerOn
+        rtpSession.setSpeakerEnabled(next)
+        _activeCall.update { it.copy(isSpeakerOn = next) }
+    }
+
+    fun toggleHold() {
+        val next = !_activeCall.value.isOnHold
+        rtpSession.setOnHold(next)
+        _activeCall.update {
+            it.copy(
+                isOnHold = next,
+                statusText = if (next) "On hold" else "Connected"
+            )
+        }
+    }
+
+    fun toggleRecording() {
+        val current = _activeCall.value
+        if (current.isRecording) {
+            val savedPath = rtpSession.stopRecording()
+            _activeCall.update { it.copy(isRecording = false, recordingPath = savedPath ?: it.recordingPath) }
+            _snackbarMessage.tryEmit("Call recording saved")
+        } else {
+            val path = rtpSession.startRecording(current.phoneNumber)
+            if (path != null) {
+                _activeCall.update { it.copy(isRecording = true, recordingPath = path) }
+                _snackbarMessage.tryEmit("Recording started")
+            } else {
+                _snackbarMessage.tryEmit("Recording unavailable on this call")
+            }
+        }
+    }
+
+    fun toggleInCallKeypad() {
+        _activeCall.update { it.copy(showKeypad = !it.showKeypad) }
+    }
+
+    fun sendInCallDtmf(digit: Char) {
+        tonePlayer.playDigit(digit, true)
+        _activeCall.update { it.copy(dtmfBuffer = (it.dtmfBuffer + digit).takeLast(18)) }
+        val dialog = activeDialog ?: return
+        scope.launch {
+            sipEngine.sendDtmfInfo(dialog, digit)
+        }
+    }
+}

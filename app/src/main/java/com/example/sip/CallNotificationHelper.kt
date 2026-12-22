@@ -1,6 +1,7 @@
 package com.example.sip
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,14 +19,18 @@ import com.example.R
 
 /**
  * Manages call notifications with separate channels:
- * - Incoming calls channel configured with the device's real default calling ringtone & vibration
+ * - Incoming calls channel configured with the device's real default calling ringtone, vibration & full-screen intent
  * - Outgoing / ongoing calls channel for clean live call status alerts
+ * - Persistent SIP standby channel for the background phoneCall foreground service
  */
 class CallNotificationHelper(private val context: Context) {
     companion object {
         const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_ringtone"
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
+        const val CHANNEL_SERVICE_STANDBY_ID = "diallink_service_standby_channel"
+
+        const val SERVICE_NOTIFICATION_ID = 4100
         private const val ACTIVE_CALL_NOTIFICATION_ID = 4101
         private const val INCOMING_CALL_NOTIFICATION_ID = 4102
         private const val CALL_EVENT_NOTIFICATION_ID = 4103
@@ -55,11 +60,12 @@ class CallNotificationHelper(private val context: Context) {
                 "Incoming SIP Calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Incoming call alerts with your device's default ringtone"
+                description = "Full-screen incoming call alerts with your device's default ringtone"
                 setSound(ringtoneUri, ringtoneAudioAttrs)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0L, 900L, 700L)
                 setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
             val outgoingAlertChannel = NotificationChannel(
@@ -67,10 +73,11 @@ class CallNotificationHelper(private val context: Context) {
                 "Outgoing SIP Call Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Outgoing call status alerts using device calling tone"
-                setSound(ringtoneUri, ringtoneAudioAttrs)
-                enableVibration(true)
+                description = "Outgoing call status alerts"
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
             val activeChannel = NotificationChannel(
@@ -82,11 +89,24 @@ class CallNotificationHelper(private val context: Context) {
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            val serviceChannel = NotificationChannel(
+                CHANNEL_SERVICE_STANDBY_ID,
+                "SIP Background Calling Service",
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                description = "Keeps DialLink connected so you receive incoming SIP calls in background"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
             }
 
             nm.createNotificationChannel(incomingChannel)
             nm.createNotificationChannel(outgoingAlertChannel)
             nm.createNotificationChannel(activeChannel)
+            nm.createNotificationChannel(serviceChannel)
         }
     }
 
@@ -101,9 +121,11 @@ class CallNotificationHelper(private val context: Context) {
         }
     }
 
-    private fun actionPendingIntent(action: String? = null, requestCode: Int = 0): PendingIntent {
+    private fun activityPendingIntent(action: String? = null, requestCode: Int = 0): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             if (action != null) {
                 putExtra(EXTRA_CALL_ACTION, action)
             }
@@ -116,28 +138,58 @@ class CallNotificationHelper(private val context: Context) {
         )
     }
 
+    private fun serviceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, SipForegroundService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun buildServiceNotification(statusText: String): Notification {
+        return NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("DialLink")
+            .setContentText(statusText)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(activityPendingIntent(requestCode = 5))
+            .build()
+    }
+
     fun showIncomingCallNotification(callerName: String, callerNumber: String) {
         if (!canPostNotifications()) return
         val subtitle = if (callerName != callerNumber) "Incoming SIP call • $callerNumber" else "Incoming SIP call"
+        val fullScreenIntent = activityPendingIntent(requestCode = 14)
+
         val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(callerName)
             .setContentText(subtitle)
             .setOngoing(true)
+            .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
             .setVibrate(longArrayOf(0L, 900L, 700L))
-            .setContentIntent(actionPendingIntent(requestCode = 10))
+            .setFullScreenIntent(fullScreenIntent, true)
+            .setContentIntent(fullScreenIntent)
             .addAction(
                 R.mipmap.ic_launcher,
                 "Answer",
-                actionPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
+                activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
             )
             .addAction(
                 R.mipmap.ic_launcher,
                 "Decline",
-                actionPendingIntent(ACTION_DECLINE_CALL, requestCode = 12)
+                serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
             )
             .build()
         runCatching {
@@ -162,11 +214,12 @@ class CallNotificationHelper(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(if (isOutgoingStart) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(actionPendingIntent(requestCode = 20))
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(activityPendingIntent(requestCode = 20))
             .addAction(
                 R.mipmap.ic_launcher,
                 "Hang Up",
-                actionPendingIntent(ACTION_HANGUP_CALL, requestCode = 21)
+                serviceActionPendingIntent(SipForegroundService.ACTION_HANGUP_CALL, requestCode = 21)
             )
             .build()
         runCatching {
@@ -190,7 +243,7 @@ class CallNotificationHelper(private val context: Context) {
             .setContentText(reason)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setContentIntent(actionPendingIntent(requestCode = 30))
+            .setContentIntent(activityPendingIntent(requestCode = 30))
             .build()
         runCatching {
             NotificationManagerCompat.from(context).notify(CALL_EVENT_NOTIFICATION_ID, notification)

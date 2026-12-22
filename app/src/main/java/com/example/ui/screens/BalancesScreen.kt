@@ -84,11 +84,18 @@ fun BalancesScreen(
     preferences: AppPreferences,
     syncingBalanceIds: Set<Long>,
     balanceSyncNotes: Map<Long, String>,
+    balanceNeedsVerifyIds: Set<Long>,
+    hasOverlayPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    serviceStatus: String,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onAddAccount: () -> Unit,
     onEditAccount: (SipAccountEntity) -> Unit,
     onSetActive: (Long) -> Unit,
     onRegister: (SipAccountEntity) -> Unit,
     onSyncBalance: (SipAccountEntity) -> Unit,
+    onVerifyAmarIp: (SipAccountEntity) -> Unit,
     onPing: (SipAccountEntity) -> Unit,
     onTopUp: (SipAccountEntity, Double) -> Unit,
     onDeleteAccount: (SipAccountEntity) -> Unit,
@@ -164,9 +171,11 @@ fun BalancesScreen(
                     account = account,
                     isSyncingBalance = syncingBalanceIds.contains(account.id),
                     balanceSyncNote = balanceSyncNotes[account.id],
+                    needsManualVerify = balanceNeedsVerifyIds.contains(account.id),
                     onSetActive = { onSetActive(account.id) },
                     onRegister = { onRegister(account) },
                     onSyncBalance = { onSyncBalance(account) },
+                    onVerifyAmarIp = { onVerifyAmarIp(account) },
                     onPing = { onPing(account) },
                     onTopUp = { topUpTarget = account },
                     onEdit = { onEditAccount(account) },
@@ -175,10 +184,15 @@ fun BalancesScreen(
             }
         }
 
-        // Clean Audio Codecs & Calling Preferences Card (replaces third-party developer card)
+        // Clean Audio Codecs, Background Service & Calling Preferences Card
         item(key = "audio_settings_card") {
             CallingPreferencesCard(
                 preferences = preferences,
+                hasOverlayPermission = hasOverlayPermission,
+                hasNotificationPermission = hasNotificationPermission,
+                serviceStatus = serviceStatus,
+                onRequestOverlayPermission = onRequestOverlayPermission,
+                onRequestNotificationPermission = onRequestNotificationPermission,
                 onCurrencyChange = onCurrencyChange,
                 onCodecChange = onCodecChange,
                 onDtmfToggle = onDtmfToggle,
@@ -228,9 +242,11 @@ private fun SipAccountBalanceCard(
     account: SipAccountEntity,
     isSyncingBalance: Boolean,
     balanceSyncNote: String?,
+    needsManualVerify: Boolean,
     onSetActive: () -> Unit,
     onRegister: () -> Unit,
     onSyncBalance: () -> Unit,
+    onVerifyAmarIp: () -> Unit,
     onPing: () -> Unit,
     onTopUp: () -> Unit,
     onEdit: () -> Unit,
@@ -420,9 +436,9 @@ private fun SipAccountBalanceCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             val rateCaption = if (account.currencySymbol == "৳" && account.ratePerMinute < 1.0) {
-                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • ${account.transport} • ${account.preferredCodec}"
+                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • UDP • ${account.preferredCodec}"
             } else {
-                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • ${account.transport} • ${account.preferredCodec}"
+                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • UDP • ${account.preferredCodec}"
             }
             Text(
                 text = rateCaption,
@@ -433,13 +449,34 @@ private fun SipAccountBalanceCard(
             val subStatus = balanceSyncNote ?: account.lastStatusMessage
             if (subStatus.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subStatus,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = subStatus,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (needsManualVerify && !isSyncingBalance) {
+                        TextButton(
+                            onClick = onVerifyAmarIp,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = "Verify",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -514,6 +551,11 @@ private fun SipAccountBalanceCard(
 @Composable
 private fun CallingPreferencesCard(
     preferences: AppPreferences,
+    hasOverlayPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    serviceStatus: String,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onCurrencyChange: (String) -> Unit,
     onCodecChange: (String) -> Unit,
     onDtmfToggle: (Boolean) -> Unit,
@@ -702,6 +744,94 @@ private fun CallingPreferencesCard(
                     colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPrimary)
                 )
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "Background & Call Display",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            PermissionStatusRow(
+                title = "Display over other apps",
+                subtitle = if (hasOverlayPermission) "Incoming calls pop up over any app" else "Tap to allow full-screen incoming calls",
+                isGranted = hasOverlayPermission,
+                onClick = onRequestOverlayPermission
+            )
+            PermissionStatusRow(
+                title = "Call notifications",
+                subtitle = if (hasNotificationPermission) "Ringtone & lockscreen alerts active" else "Tap to enable incoming call alerts",
+                isGranted = hasNotificationPermission,
+                onClick = onRequestNotificationPermission
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Background SIP listener", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        serviceStatus.ifBlank { "Ready" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (serviceStatus.startsWith("Online")) EmeraldPrimary else HoldAmber)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionStatusRow(
+    title: String,
+    subtitle: String,
+    isGranted: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = !isGranted, onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (isGranted) EmeraldPrimary.copy(alpha = 0.14f) else HoldAmber.copy(alpha = 0.16f)
+        ) {
+            Text(
+                text = if (isGranted) "Allowed" else "Allow",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isGranted) EmeraldPrimary else HoldAmber,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
         }
     }
 }
