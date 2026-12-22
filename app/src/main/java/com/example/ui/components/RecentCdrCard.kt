@@ -17,17 +17,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +119,13 @@ fun RecentCdrCard(
             localCallLogs.take(30).map { it.toCdrRecord(activeAccount?.username) }
         }
     }
+    val pageSize = 5
+    val totalPages = ((rows.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+    var currentPage by remember(rows.size) { mutableIntStateOf(0) }
+    val safePage = currentPage.coerceIn(0, totalPages - 1)
+    val startIdx = safePage * pageSize
+    val endIdx = (startIdx + pageSize).coerceAtMost(rows.size)
+    val pageRows = if (rows.isNotEmpty()) rows.subList(startIdx, endIdx) else emptyList()
     val sourceLabel = if (remoteCdrRows.isNotEmpty()) "amarip.net" else "Local SIP"
 
     Surface(
@@ -249,7 +262,7 @@ fun RecentCdrCard(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    rows.forEachIndexed { index, rec ->
+                    pageRows.forEachIndexed { index, rec ->
                         Row(
                             modifier = Modifier
                                 .background(
@@ -272,11 +285,55 @@ fun RecentCdrCard(
                                 CdrStatusBadge(rec.status)
                             }
                         }
-                        if (index < rows.lastIndex) {
+                        if (index < pageRows.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                                 thickness = 0.6.dp
                             )
+                        }
+                    }
+                }
+
+                if (totalPages > 1) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${startIdx + 1}–$endIdx of ${rows.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { currentPage = (safePage - 1).coerceAtLeast(0) },
+                                enabled = safePage > 0,
+                                modifier = Modifier.testTag("cdr_prev_page_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = "Previous page"
+                                )
+                            }
+                            Text(
+                                text = "Page ${safePage + 1}/$totalPages",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            IconButton(
+                                onClick = { currentPage = (safePage + 1).coerceAtMost(totalPages - 1) },
+                                enabled = safePage < totalPages - 1,
+                                modifier = Modifier.testTag("cdr_next_page_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Next page"
+                                )
+                            }
                         }
                     }
                 }
