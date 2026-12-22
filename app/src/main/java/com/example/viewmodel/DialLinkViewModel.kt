@@ -16,6 +16,8 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
+import com.example.data.remote.AmarIpBalanceFetcher
+import com.example.data.remote.BalanceSyncResult
 import com.example.sip.CallNotificationHelper
 import com.example.sip.IncomingSipInvite
 import com.example.sip.PhoneTonePlayer
@@ -23,6 +25,7 @@ import com.example.sip.RtpAudioSession
 import com.example.sip.SipCallDialog
 import com.example.sip.SipCodec
 import com.example.sip.SipEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +36,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -42,7 +47,6 @@ enum class MainTab {
     RECENTS,
     CONTACTS,
     DIALPAD,
-    AMARIP,
     BALANCES
 }
 
@@ -107,6 +111,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val repository = DialLinkRepository(dao)
     private val prefsRepo = PreferencesRepository(application)
     private val sipEngine = SipEngine()
+    private val amarIpFetcher = AmarIpBalanceFetcher()
     private val rtpSession = RtpAudioSession(application)
     private val tonePlayer = PhoneTonePlayer(application)
     private val notificationHelper = CallNotificationHelper(application)
@@ -162,6 +167,12 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     val isContactsPermissionPromptDismissed: StateFlow<Boolean> =
         _isContactsPermissionPromptDismissed.asStateFlow()
 
+    private val _syncingBalanceIds = MutableStateFlow<Set<Long>>(emptySet())
+    val syncingBalanceIds: StateFlow<Set<Long>> = _syncingBalanceIds.asStateFlow()
+
+    private val _balanceSyncNotes = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val balanceSyncNotes: StateFlow<Map<Long, String>> = _balanceSyncNotes.asStateFlow()
+
     val filteredCallLogs: StateFlow<List<CallLogEntity>> = combine(
         callLogs,
         historyFilter,
@@ -201,22 +212,41 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Precomputed T9 index off the main thread so dialpad typing has zero lag
+    private val indexedContacts = contacts.map { list ->
+        list.map { contact ->
+            Triple(contact, contact.normalizedNumber, toT9Digits(contact.name))
+        }
+    }.flowOn(Dispatchers.Default)
+
     val dialpadMatches: StateFlow<List<ContactEntity>> = combine(
-        contacts,
+        indexedContacts,
         dialedNumber
-    ) { list, digits ->
+    ) { indexed, digits ->
         val clean = digits.filter { it.isDigit() || it == '+' }
         if (clean.isEmpty()) {
-            list.sortedWith(compareByDescending<ContactEntity> { it.callCount }.thenByDescending { it.isFavorite }.thenBy { it.name.lowercase() })
+            indexed.map { it.first }
+                .sortedWith(
+                    compareByDescending<ContactEntity> { it.callCount }
+                        .thenByDescending { it.isFavorite }
+                        .thenBy { it.name.lowercase() }
+                )
                 .take(4)
         } else {
-            list.filter { contact ->
-                contact.normalizedNumber.contains(clean) ||
-                    contact.phoneNumber.contains(clean) ||
-                    toT9Digits(contact.name).contains(clean.filter { it.isDigit() })
-            }.take(5)
+            val onlyDigits = clean.filter { it.isDigit() }
+            indexed.asSequence()
+                .filter { (contact, norm, t9Name) ->
+                    norm.contains(clean) ||
+                        contact.phoneNumber.contains(clean) ||
+                        (onlyDigits.isNotEmpty() && t9Name.contains(onlyDigits))
+                }
+                .map { it.first }
+                .take(5)
+                .toList()
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
@@ -306,7 +336,41 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             if (autoRegister) {
                 registerAccount(finalAccount)
             }
+            // Automatically fetch live balance from amarip.net right after SIP login/save
+            syncBalanceFromAmarIp(finalAccount, silent = true)
         }
+    }
+
+    fun syncBalanceFromAmarIp(account: SipAccountEntity, silent: Boolean = false) {
+        if (_syncingBalanceIds.value.contains(account.id)) return
+        viewModelScope.launch {
+            _syncingBalanceIds.update { it + account.id }
+            _balanceSyncNotes.update { it + (account.id to "Syncing balance from amarip.net…") }
+            val result = amarIpFetcher.fetchBalance(account.username, account.password)
+            _syncingBalanceIds.update { it - account.id }
+            when (result) {
+                is BalanceSyncResult.Success -> {
+                    repository.setBalance(account.id, result.balance)
+                    _balanceSyncNotes.update {
+                        it + (account.id to "Synced from amarip.net • ${account.currencySymbol}${String.format("%.2f", result.balance)}")
+                    }
+                    if (!silent) {
+                        _snackbarMessage.emit("Balance updated: ${account.currencySymbol}${String.format("%.2f", result.balance)}")
+                    }
+                }
+                is BalanceSyncResult.Failure -> {
+                    _balanceSyncNotes.update { it + (account.id to result.reason) }
+                    if (!silent) {
+                        _snackbarMessage.emit(result.reason)
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncActiveAccountBalanceOnLaunch() {
+        val active = accounts.value.firstOrNull { it.isActive } ?: accounts.value.firstOrNull() ?: return
+        syncBalanceFromAmarIp(active, silent = true)
     }
 
     fun setActiveAccount(accountId: Long) {
@@ -359,6 +423,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             )
             if (result.success) {
                 startNatKeepAliveLoop(account)
+                syncBalanceFromAmarIp(account, silent = true)
             }
             _snackbarMessage.emit("${account.label}: ${result.message}")
         }

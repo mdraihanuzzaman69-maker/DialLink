@@ -13,17 +13,24 @@ import android.os.VibratorManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Generates DTMF keypad tones, realistic outgoing ringback tone, connect chime,
- * busy/failed call tones, and plays the device's real default calling ringtone + vibration
- * for incoming SIP calls.
+ * Generates DTMF keypad tones on a dedicated background thread (0ms UI thread lag!),
+ * realistic outgoing ringback tone, connect chime, busy tones, and plays the device's
+ * real default calling ringtone + vibration for incoming SIP calls.
  */
 class PhoneTonePlayer(private val context: Context? = null) {
+    private val toneScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
     private var dtmfGenerator: ToneGenerator? = null
+
+    @Volatile
     private var callToneGenerator: ToneGenerator? = null
     private var ringbackJob: Job? = null
     private var busyJob: Job? = null
@@ -47,11 +54,14 @@ class PhoneTonePlayer(private val context: Context? = null) {
             '#' -> ToneGenerator.TONE_DTMF_P
             else -> return
         }
-        runCatching {
-            val gen = dtmfGenerator ?: ToneGenerator(AudioManager.STREAM_DTMF, 65).also {
-                dtmfGenerator = it
+        // Always run ToneGenerator off the main thread so dialpad taps feel instantaneous
+        toneScope.launch {
+            runCatching {
+                val gen = dtmfGenerator ?: ToneGenerator(AudioManager.STREAM_DTMF, 60).also {
+                    dtmfGenerator = it
+                }
+                gen.startTone(toneType, 75)
             }
-            gen.startTone(toneType, 100)
         }
     }
 
@@ -125,11 +135,13 @@ class PhoneTonePlayer(private val context: Context? = null) {
     fun playConnectedChime() {
         stopRingback()
         stopIncomingRingtone()
-        runCatching {
-            val gen = callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also {
-                callToneGenerator = it
+        toneScope.launch {
+            runCatching {
+                val gen = callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also {
+                    callToneGenerator = it
+                }
+                gen.startTone(ToneGenerator.TONE_PROP_ACK, 160)
             }
-            gen.startTone(ToneGenerator.TONE_PROP_ACK, 160)
         }
     }
 
@@ -174,6 +186,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
 
     fun release() {
         stopAllCallTones()
+        toneScope.cancel()
         runCatching { dtmfGenerator?.release() }
         dtmfGenerator = null
         runCatching { callToneGenerator?.release() }

@@ -35,12 +35,10 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -76,7 +74,6 @@ import com.example.ui.components.DialLinkTopHeader
 import com.example.sip.CallNotificationHelper
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AddEditSipAccountSheet
-import com.example.ui.screens.AmarIpPortalScreen
 import com.example.ui.screens.BalancesScreen
 import com.example.ui.screens.CallDetailSheet
 import com.example.ui.screens.CallStatsSheet
@@ -119,13 +116,6 @@ private val NavDestinations = listOf(
         selectedIcon = Icons.Filled.Dialpad,
         unselectedIcon = Icons.Outlined.Dialpad,
         testTag = "nav_dialpad"
-    ),
-    NavDestination(
-        tab = MainTab.AMARIP,
-        labelRes = R.string.nav_amarip,
-        selectedIcon = Icons.Filled.Public,
-        unselectedIcon = Icons.Outlined.Public,
-        testTag = "nav_amarip"
     ),
     NavDestination(
         tab = MainTab.BALANCES,
@@ -197,6 +187,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val permissionPromptDismissed by viewModel.isContactsPermissionPromptDismissed.collectAsStateWithLifecycle()
+    val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
+    val balanceSyncNotes by viewModel.balanceSyncNotes.collectAsStateWithLifecycle()
 
     var showAddEditAccountSheet by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
@@ -262,6 +254,12 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     LaunchedEffect(Unit) {
         viewModel.snackbarMessage.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(accounts.isNotEmpty()) {
+        if (accounts.isNotEmpty()) {
+            viewModel.syncActiveAccountBalanceOnLaunch()
         }
     }
 
@@ -431,21 +429,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 }
                             )
 
-                            MainTab.AMARIP -> AmarIpPortalScreen(
-                                accounts = accounts,
-                                callLogs = allCallLogs,
-                                currencySymbol = primaryCurrency,
-                                onUpdateAccountBalance = viewModel::setAccountBalance,
-                                onAddSipAccount = {
-                                    editingAccount = null
-                                    showAddEditAccountSheet = true
-                                },
-                                onCallClick = ::initiateSipCall
-                            )
-
                             MainTab.BALANCES -> BalancesScreen(
                                 accounts = accounts,
                                 preferences = preferences,
+                                syncingBalanceIds = syncingBalanceIds,
+                                balanceSyncNotes = balanceSyncNotes,
                                 onAddAccount = {
                                     editingAccount = null
                                     showAddEditAccountSheet = true
@@ -456,6 +444,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 },
                                 onSetActive = viewModel::setActiveAccount,
                                 onRegister = viewModel::registerAccount,
+                                onSyncBalance = { viewModel.syncBalanceFromAmarIp(it, silent = false) },
                                 onPing = viewModel::pingAccount,
                                 onTopUp = viewModel::topUpAccount,
                                 onDeleteAccount = viewModel::deleteAccount,

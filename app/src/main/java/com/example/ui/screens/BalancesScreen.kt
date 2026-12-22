@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,10 +82,13 @@ import com.example.ui.theme.PlusJakartaSansFamily
 fun BalancesScreen(
     accounts: List<SipAccountEntity>,
     preferences: AppPreferences,
+    syncingBalanceIds: Set<Long>,
+    balanceSyncNotes: Map<Long, String>,
     onAddAccount: () -> Unit,
     onEditAccount: (SipAccountEntity) -> Unit,
     onSetActive: (Long) -> Unit,
     onRegister: (SipAccountEntity) -> Unit,
+    onSyncBalance: (SipAccountEntity) -> Unit,
     onPing: (SipAccountEntity) -> Unit,
     onTopUp: (SipAccountEntity, Double) -> Unit,
     onDeleteAccount: (SipAccountEntity) -> Unit,
@@ -123,20 +127,22 @@ fun BalancesScreen(
                     )
                 }
 
-                Surface(
-                    onClick = onAddAccount,
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("add_sip_account_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_add_sip_account),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
+                if (accounts.isNotEmpty()) {
+                    Surface(
+                        onClick = onAddAccount,
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("add_sip_account_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_add_sip_account),
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
         }
@@ -156,8 +162,11 @@ fun BalancesScreen(
             items(accounts, key = { it.id }) { account ->
                 SipAccountBalanceCard(
                     account = account,
+                    isSyncingBalance = syncingBalanceIds.contains(account.id),
+                    balanceSyncNote = balanceSyncNotes[account.id],
                     onSetActive = { onSetActive(account.id) },
                     onRegister = { onRegister(account) },
+                    onSyncBalance = { onSyncBalance(account) },
                     onPing = { onPing(account) },
                     onTopUp = { topUpTarget = account },
                     onEdit = { onEditAccount(account) },
@@ -217,8 +226,11 @@ fun BalancesScreen(
 @Composable
 private fun SipAccountBalanceCard(
     account: SipAccountEntity,
+    isSyncingBalance: Boolean,
+    balanceSyncNote: String?,
     onSetActive: () -> Unit,
     onRegister: () -> Unit,
+    onSyncBalance: () -> Unit,
     onPing: () -> Unit,
     onTopUp: () -> Unit,
     onEdit: () -> Unit,
@@ -335,28 +347,74 @@ private fun SipAccountBalanceCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Big Emerald Balance + Blue Approx Minutes (matches screenshot 3)
+            // Big Emerald Balance + Blue Approx Minutes + Sync pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = formatCurrency(account.balance, account.currencySymbol),
-                    fontFamily = PlusJakartaSansFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 30.sp,
-                    color = EmeraldPrimary,
-                    letterSpacing = (-0.8).sp
-                )
-                Text(
-                    text = "≈ ${formatMinutesSeconds(account.estimatedMinutes)}",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 5.dp)
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = formatCurrency(account.balance, account.currencySymbol),
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 30.sp,
+                        color = EmeraldPrimary,
+                        letterSpacing = (-0.8).sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "≈ ${formatMinutesSeconds(account.estimatedMinutes)}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 5.dp)
+                    )
+                }
+
+                Surface(
+                    onClick = onSyncBalance,
+                    enabled = !isSyncingBalance,
+                    shape = RoundedCornerShape(16.dp),
+                    color = EmeraldContainerLight,
+                    contentColor = EmeraldBadgeText,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("sync_balance_button_${account.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isSyncingBalance) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.6.dp,
+                                color = EmeraldBadgeText
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Sync,
+                                contentDescription = "Sync balance from amarip.net",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isSyncingBalance) "Syncing" else "Sync",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -372,13 +430,14 @@ private fun SipAccountBalanceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (account.lastStatusMessage.isNotBlank()) {
+            val subStatus = balanceSyncNote ?: account.lastStatusMessage
+            if (subStatus.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = account.lastStatusMessage,
+                    text = subStatus,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -393,21 +452,30 @@ private fun SipAccountBalanceCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onRegister) {
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    TextButton(
+                        onClick = onRegister,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                         Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_register), fontSize = 12.sp)
+                        Spacer(Modifier.width(3.dp))
+                        Text(stringResource(R.string.action_register), fontSize = 12.sp, maxLines = 1)
                     }
-                    TextButton(onClick = onPing) {
+                    TextButton(
+                        onClick = onPing,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                         Icon(Icons.Filled.NetworkPing, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_ping), fontSize = 12.sp)
+                        Spacer(Modifier.width(3.dp))
+                        Text(stringResource(R.string.action_ping), fontSize = 12.sp, maxLines = 1)
                     }
-                    TextButton(onClick = onTopUp) {
+                    TextButton(
+                        onClick = onTopUp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                         Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_top_up), fontSize = 12.sp)
+                        Spacer(Modifier.width(2.dp))
+                        Text(stringResource(R.string.action_top_up), fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 Row {
