@@ -306,7 +306,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 domain = domain.trim(),
                 port = port.coerceIn(1, 65535),
                 password = password,
-                transport = "UDP",
+                transport = if (transport.equals("TCP", ignoreCase = true)) "TCP" else "UDP",
                 preferredCodec = codec,
                 balance = balance.coerceAtLeast(0.0),
                 ratePerMinute = ratePerMinute.coerceAtLeast(0.0),

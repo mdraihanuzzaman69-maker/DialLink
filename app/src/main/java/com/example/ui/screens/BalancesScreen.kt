@@ -436,9 +436,9 @@ private fun SipAccountBalanceCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             val rateCaption = if (account.currencySymbol == "৳" && account.ratePerMinute < 1.0) {
-                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • UDP • ${account.preferredCodec}"
+                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • ${account.transport} • ${account.preferredCodec}"
             } else {
-                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • UDP • ${account.preferredCodec}"
+                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • ${account.transport} • ${account.preferredCodec}"
             }
             Text(
                 text = rateCaption,
@@ -446,7 +446,12 @@ private fun SipAccountBalanceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            val subStatus = balanceSyncNote ?: account.lastStatusMessage
+            val subStatus = when {
+                isSyncingBalance && !balanceSyncNote.isNullOrBlank() -> balanceSyncNote
+                account.statusEnum == SipRegistrationStatus.ERROR || account.statusEnum == SipRegistrationStatus.AUTH_FAILED ->
+                    account.lastStatusMessage.ifBlank { balanceSyncNote.orEmpty() }
+                else -> balanceSyncNote ?: account.lastStatusMessage
+            }
             if (subStatus.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(

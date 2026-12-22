@@ -116,8 +116,10 @@ class SipCallManager private constructor(private val appContext: Context) {
             if (currentReg == null || currentReg.id != active.id ||
                 currentReg.password != active.password ||
                 currentReg.domain != active.domain ||
+                currentReg.port != active.port ||
+                currentReg.transport != active.transport ||
                 currentReg.username != active.username ||
-                !sipEngine.isRecentlyRegistered(active.id, maxAgeMs = 150_000L)
+                !sipEngine.isRecentlyRegistered(active.id, active.transport, maxAgeMs = 150_000L)
             ) {
                 registerAccount(active, silent = true)
             } else {
@@ -242,7 +244,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             phase = CallPhase.INCOMING,
             displayName = resolvedName,
             phoneNumber = invite.callerNumber,
-            transportLabel = "UDP",
+            transportLabel = account.transport,
             codecLabel = codec.displayName,
             statusText = "Incoming SIP call…",
             accountId = account.id,
@@ -435,7 +437,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 phase = CallPhase.CONNECTING,
                 displayName = resolvedName,
                 phoneNumber = clean,
-                transportLabel = "UDP",
+                transportLabel = activeAcc.transport,
                 codecLabel = codec.displayName,
                 statusText = "Connecting…",
                 accountId = activeAcc.id,
@@ -448,7 +450,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             notificationHelper.showActiveCallNotification(resolvedName, "Calling via SIP…", isOutgoingStart = true)
 
             activeInviteJob = launch {
-                if (!sipEngine.isRecentlyRegistered(activeAcc.id)) {
+                if (!sipEngine.isRecentlyRegistered(activeAcc.id, activeAcc.transport)) {
                     _activeCall.update { it.copy(statusText = "Registering SIP…") }
                     val regResult = registerAccount(activeAcc, silent = true)
                     if (cancelRequested.get()) return@launch
