@@ -96,6 +96,8 @@ fun BalancesScreen(
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
     serviceStatus: String,
+    isCheckingUpdate: Boolean,
+    onCheckUpdate: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRecharge: (SipAccountEntity) -> Unit,
@@ -251,6 +253,8 @@ fun BalancesScreen(
                 hasOverlayPermission = hasOverlayPermission,
                 hasNotificationPermission = hasNotificationPermission,
                 serviceStatus = serviceStatus,
+                isCheckingUpdate = isCheckingUpdate,
+                onCheckUpdate = onCheckUpdate,
                 onRequestOverlayPermission = onRequestOverlayPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onCurrencyChange = onCurrencyChange,
@@ -818,6 +822,8 @@ private fun CallingPreferencesCard(
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
     serviceStatus: String,
+    isCheckingUpdate: Boolean,
+    onCheckUpdate: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onCurrencyChange: (String) -> Unit,
@@ -1026,6 +1032,58 @@ private fun CallingPreferencesCard(
                         .clip(CircleShape)
                         .background(if (serviceStatus.startsWith("Online")) EmeraldPrimary else HoldAmber)
                 )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = !isCheckingUpdate, onClick = onCheckUpdate)
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("App Updates", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Dial Sip v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    onClick = onCheckUpdate,
+                    enabled = !isCheckingUpdate,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("check_update_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.6.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = if (isCheckingUpdate) "Checking…" else "Check",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }

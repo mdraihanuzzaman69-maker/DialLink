@@ -29,11 +29,13 @@ class CallNotificationHelper(private val context: Context) {
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
         const val CHANNEL_SERVICE_STANDBY_ID = "diallink_service_standby_channel"
+        const val CHANNEL_APP_UPDATES_ID = "diallink_app_updates_channel"
 
         const val SERVICE_NOTIFICATION_ID = 4100
         private const val ACTIVE_CALL_NOTIFICATION_ID = 4101
         private const val INCOMING_CALL_NOTIFICATION_ID = 4102
         private const val CALL_EVENT_NOTIFICATION_ID = 4103
+        private const val APP_UPDATE_NOTIFICATION_ID = 4104
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
         const val ACTION_ANSWER_CALL = "answer"
@@ -103,10 +105,22 @@ class CallNotificationHelper(private val context: Context) {
                 setShowBadge(false)
             }
 
+            val updateChannel = NotificationChannel(
+                CHANNEL_APP_UPDATES_ID,
+                "App Updates",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts when a new Dial Sip version is available"
+                enableVibration(true)
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
             nm.createNotificationChannel(incomingChannel)
             nm.createNotificationChannel(outgoingAlertChannel)
             nm.createNotificationChannel(activeChannel)
             nm.createNotificationChannel(serviceChannel)
+            nm.createNotificationChannel(updateChannel)
         }
     }
 
@@ -247,6 +261,45 @@ class CallNotificationHelper(private val context: Context) {
             .build()
         runCatching {
             NotificationManagerCompat.from(context).notify(CALL_EVENT_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun showUpdateAvailableNotification(
+        versionName: String,
+        message: String,
+        downloadUrl: String,
+        isMandatory: Boolean
+    ) {
+        if (!canPostNotifications()) return
+        val downloadIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(downloadUrl)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        val downloadPendingIntent = PendingIntent.getActivity(
+            context,
+            41,
+            downloadIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openAppIntent = activityPendingIntent(requestCode = 40)
+        val title = if (isMandatory) {
+            "Dial Sip Update Required (v$versionName)"
+        } else {
+            "Dial Sip Update Available (v$versionName)"
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setAutoCancel(!isMandatory)
+            .setOngoing(isMandatory)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setContentIntent(if (isMandatory) openAppIntent else downloadPendingIntent)
+            .addAction(R.mipmap.ic_launcher, "Update Now", downloadPendingIntent)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(APP_UPDATE_NOTIFICATION_ID, notification)
         }
     }
 }

@@ -83,6 +83,7 @@ import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.ui.components.AmarIpVerifySheet
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DialLinkTopHeader
 import com.example.ui.components.HiddenAmarIpWebSync
 import com.example.sip.CallNotificationHelper
@@ -207,6 +208,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val webFallbackAccount by viewModel.webFallbackAccount.collectAsStateWithLifecycle()
     val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
     val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
 
     var showAddEditAccountSheet by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
@@ -246,6 +249,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.setAppInForeground(true)
+                    viewModel.checkForAppUpdate(manual = false)
                     hasOverlayPermission = Settings.canDrawOverlays(context)
                     hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -543,6 +547,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 hasOverlayPermission = hasOverlayPermission,
                                 hasNotificationPermission = hasNotificationPermission,
                                 serviceStatus = serviceStatus,
+                                isCheckingUpdate = isCheckingUpdate,
+                                onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
                                 onRequestOverlayPermission = { openOverlaySettings() },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -750,7 +756,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         }
     }
 
-    if (showOverlayPromptDialog && !hasOverlayPermission) {
+    if (showOverlayPromptDialog && !hasOverlayPermission && availableUpdate?.isMandatory != true) {
         AlertDialog(
             onDismissRequest = {
                 showOverlayPromptDialog = false
@@ -781,6 +787,24 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 ) {
                     Text("Not now")
                 }
+            }
+        )
+    }
+
+    availableUpdate?.let { update ->
+        AppUpdateDialog(
+            updateInfo = update,
+            onUpdateNow = {
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+            },
+            onLater = { viewModel.dismissOptionalUpdate() },
+            onExitApp = {
+                (context as? Activity)?.finishAffinity()
             }
         )
     }

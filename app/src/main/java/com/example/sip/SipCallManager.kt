@@ -14,6 +14,9 @@ import com.example.data.local.DialLinkDatabase
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
+import com.example.data.remote.AppUpdateChecker
+import com.example.data.remote.AppUpdateInfo
+import com.example.data.remote.UpdateCheckResult
 import com.example.viewmodel.ActiveCallState
 import com.example.viewmodel.CallPhase
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +71,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var activeInviteJob: Job? = null
     private var keepAliveJob: Job? = null
     private var incomingListenJob: Job? = null
+    private var updateCheckJob: Job? = null
     private var registeredAccount: SipAccountEntity? = null
     private var currentCallStartedAt: Long = 0L
 
@@ -80,8 +84,66 @@ class SipCallManager private constructor(private val appContext: Context) {
     private val _serviceStatus = MutableStateFlow("Ready")
     val serviceStatus: StateFlow<String> = _serviceStatus.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private var lastUpdateCheckMs: Long = 0L
+    private var dismissedOptionalVersionCode: Int = 0
+
     @Volatile
     var isAppInForeground: Boolean = false
+
+    fun checkForAppUpdate(manual: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!manual && (now - lastUpdateCheckMs) < 10 * 60_000L && _availableUpdate.value == null) {
+            return
+        }
+        if (_isCheckingUpdate.value) return
+        scope.launch {
+            _isCheckingUpdate.value = true
+            lastUpdateCheckMs = System.currentTimeMillis()
+            when (val result = AppUpdateChecker.checkForUpdate()) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val info = result.info
+                    if (info.isMandatory || info.latestVersionCode != dismissedOptionalVersionCode || manual) {
+                        _availableUpdate.value = info
+                    }
+                    if (AppUpdateChecker.shouldNotifyForVersion(appContext, info.latestVersionCode) || info.isMandatory) {
+                        notificationHelper.showUpdateAvailableNotification(
+                            versionName = info.latestVersionName,
+                            message = info.message,
+                            downloadUrl = info.downloadUrl,
+                            isMandatory = info.isMandatory
+                        )
+                        AppUpdateChecker.markVersionNotified(appContext, info.latestVersionCode)
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _availableUpdate.value = null
+                    if (manual) {
+                        _snackbarMessage.tryEmit("You're on the latest version (v${result.currentVersionName})")
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    if (manual) {
+                        _snackbarMessage.tryEmit("Could not check for updates (${result.reason})")
+                    }
+                }
+            }
+            _isCheckingUpdate.value = false
+        }
+    }
+
+    fun dismissOptionalUpdate() {
+        val current = _availableUpdate.value ?: return
+        if (!current.isMandatory) {
+            dismissedOptionalVersionCode = current.latestVersionCode
+            _availableUpdate.value = null
+        }
+    }
 
     fun emitMessage(message: String) {
         _snackbarMessage.tryEmit(message)
@@ -266,6 +328,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
             }
         }
+        if (updateCheckJob?.isActive != true) {
+            updateCheckJob = scope.launch {
+                while (isActive) {
+                    delay(6 * 60 * 60_000L) // Re-check every 6 hours in background
+                    checkForAppUpdate(manual = false)
+                }
+            }
+        }
     }
 
     fun stopServiceLoops() {
@@ -273,6 +343,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         keepAliveJob = null
         incomingListenJob?.cancel()
         incomingListenJob = null
+        updateCheckJob?.cancel()
+        updateCheckJob = null
     }
 
     private suspend fun handleIncomingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {

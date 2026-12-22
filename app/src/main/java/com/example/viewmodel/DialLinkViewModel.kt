@@ -16,6 +16,7 @@ import com.example.data.local.ThemeMode
 import com.example.data.local.extractPortalHost
 import com.example.data.local.normalizePortalUrl
 import com.example.data.remote.AmarIpBalanceFetcher
+import com.example.data.remote.AppUpdateInfo
 import com.example.data.remote.BalanceSyncResult
 import com.example.sip.SipCallManager
 import com.example.ui.components.CdrRecord
@@ -123,6 +124,8 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     val activeCall: StateFlow<ActiveCallState> = callManager.activeCall
     val snackbarMessage: SharedFlow<String> = callManager.snackbarMessage
     val serviceStatus: StateFlow<String> = callManager.serviceStatus
+    val availableUpdate: StateFlow<AppUpdateInfo?> = callManager.availableUpdate
+    val isCheckingUpdate: StateFlow<Boolean> = callManager.isCheckingUpdate
 
     private val _selectedTab = MutableStateFlow(MainTab.RECENTS)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -242,6 +245,14 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun ensureBackgroundServiceRunning(hasAccounts: Boolean) {
         callManager.startForegroundServiceIfNeeded(hasAccounts)
+    }
+
+    fun checkForAppUpdate(manual: Boolean = false) {
+        callManager.checkForAppUpdate(manual = manual)
+    }
+
+    fun dismissOptionalUpdate() {
+        callManager.dismissOptionalUpdate()
     }
 
     fun selectTab(tab: MainTab) {
