@@ -1,13 +1,27 @@
 package com.example.sip
 
+import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.media.ToneGenerator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * Generates crisp DTMF tones for keypad feedback and in-call DTMF dialing.
+ * Generates DTMF keypad tones, realistic looped outgoing ringback tone,
+ * and busy/failed call tones routed through the active voice communication output.
  */
-class PhoneTonePlayer {
-    private var toneGenerator: ToneGenerator? = null
+class PhoneTonePlayer(private val context: Context? = null) {
+    private var dtmfGenerator: ToneGenerator? = null
+    private var callToneGenerator: ToneGenerator? = null
+    private var ringbackJob: Job? = null
+    private var busyJob: Job? = null
 
     fun playDigit(digit: Char, enabled: Boolean) {
         if (!enabled) return
@@ -27,15 +41,75 @@ class PhoneTonePlayer {
             else -> return
         }
         runCatching {
-            val gen = toneGenerator ?: ToneGenerator(AudioManager.STREAM_DTMF, 65).also {
-                toneGenerator = it
+            val gen = dtmfGenerator ?: ToneGenerator(AudioManager.STREAM_DTMF, 65).also {
+                dtmfGenerator = it
             }
             gen.startTone(toneType, 100)
         }
     }
 
+    fun startRingback(scope: CoroutineScope) {
+        if (ringbackJob?.isActive == true) return
+        stopBusyTone()
+        ringbackJob = scope.launch(Dispatchers.IO) {
+            val gen = runCatching {
+                callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 82).also {
+                    callToneGenerator = it
+                }
+            }.getOrNull() ?: return@launch
+
+            // Standard ITU ringback cadence: ~1.5s tone on, ~2.5s silence
+            while (isActive) {
+                runCatching { gen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1500) }
+                delay(1500L)
+                runCatching { gen.stopTone() }
+                delay(2500L)
+            }
+        }
+    }
+
+    fun stopRingback() {
+        ringbackJob?.cancel()
+        ringbackJob = null
+        runCatching { callToneGenerator?.stopTone() }
+    }
+
+    fun playBusyTone(scope: CoroutineScope) {
+        stopRingback()
+        stopBusyTone()
+        busyJob = scope.launch(Dispatchers.IO) {
+            val gen = runCatching {
+                callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 78).also {
+                    callToneGenerator = it
+                }
+            }.getOrNull() ?: return@launch
+
+            repeat(3) {
+                if (!isActive) return@launch
+                runCatching { gen.startTone(ToneGenerator.TONE_SUP_BUSY, 320) }
+                delay(320L)
+                runCatching { gen.stopTone() }
+                delay(280L)
+            }
+        }
+    }
+
+    fun stopBusyTone() {
+        busyJob?.cancel()
+        busyJob = null
+        runCatching { callToneGenerator?.stopTone() }
+    }
+
+    fun stopAllCallTones() {
+        stopRingback()
+        stopBusyTone()
+    }
+
     fun release() {
-        runCatching { toneGenerator?.release() }
-        toneGenerator = null
+        stopAllCallTones()
+        runCatching { dtmfGenerator?.release() }
+        dtmfGenerator = null
+        runCatching { callToneGenerator?.release() }
+        callToneGenerator = null
     }
 }

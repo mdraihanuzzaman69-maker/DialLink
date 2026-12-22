@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -199,6 +200,22 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         } else {
             pendingCallTarget = number to name
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Permission result handled gracefully by CallNotificationHelper */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasNotif = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasNotif) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -416,6 +433,18 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 onToggleHold = viewModel::toggleHold,
                 onToggleRecording = viewModel::toggleRecording,
                 onSendDtmf = viewModel::sendInCallDtmf,
+                onRetrySipCall = {
+                    val number = activeCall.phoneNumber
+                    val name = activeCall.displayName
+                    viewModel.endActiveCall()
+                    initiateSipCall(number, name.takeIf { it != number })
+                },
+                onFallbackSimCall = {
+                    val number = activeCall.phoneNumber
+                    val name = activeCall.displayName
+                    viewModel.endActiveCall()
+                    viewModel.placeSimCall(number, name.takeIf { it != number })
+                },
                 onEndCall = viewModel::endActiveCall
             )
         }

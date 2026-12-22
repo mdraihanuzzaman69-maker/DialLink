@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,20 +22,26 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,6 +68,7 @@ import com.example.ui.theme.DarkCallBgBottom
 import com.example.ui.theme.DarkCallBgTop
 import com.example.ui.theme.EmeraldBadgeText
 import com.example.ui.theme.EmeraldContainerLight
+import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.HoldAmber
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LightCallBgBottom
@@ -80,6 +87,8 @@ fun ActiveCallScreen(
     onToggleHold: () -> Unit,
     onToggleRecording: () -> Unit,
     onSendDtmf: (Char) -> Unit,
+    onRetrySipCall: () -> Unit,
+    onFallbackSimCall: () -> Unit,
     onEndCall: () -> Unit
 ) {
     BackHandler {
@@ -96,13 +105,16 @@ fun ActiveCallScreen(
     val pulseTransition = rememberInfiniteTransition(label = "ring_pulse")
     val pulseScale by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = if (isWaiting) 1.18f else 1f,
+        targetValue = if (isWaiting) 1.2f else 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(900),
+            animation = tween(850),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_scale"
     )
+
+    val showSubtitle = callState.displayName.isNotBlank() &&
+        callState.displayName.trim() != callState.phoneNumber.trim()
 
     Box(
         modifier = Modifier
@@ -117,7 +129,7 @@ fun ActiveCallScreen(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top SIP Status Pill (matches screenshot 1)
+            // Top SIP Status Pill
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = if (callState.phase == CallPhase.FAILED) {
@@ -137,17 +149,17 @@ fun ActiveCallScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(38.dp))
+            Spacer(modifier = Modifier.height(44.dp))
 
-            // Large Circular Avatar with optional pulsing ring
+            // Large Circular Avatar with pulsing ring while dialing/ringing
             Box(contentAlignment = Alignment.Center) {
                 if (isWaiting) {
                     Box(
                         modifier = Modifier
-                            .size(116.dp)
+                            .size(120.dp)
                             .scale(pulseScale)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
                     )
                 }
                 ContactAvatar(
@@ -169,17 +181,18 @@ fun ActiveCallScreen(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (showSubtitle) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = callState.phoneNumber,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
 
-            Text(
-                text = callState.phoneNumber,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             val statusDisplay = when (callState.phase) {
                 CallPhase.CONNECTED -> if (callState.isOnHold) "On hold • ${formatCallTimer(callState.durationSeconds)}"
@@ -191,7 +204,7 @@ fun ActiveCallScreen(
                 text = statusDisplay,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
+                fontSize = if (callState.phase == CallPhase.FAILED) 15.sp else 20.sp,
                 color = when (callState.phase) {
                     CallPhase.FAILED -> MissedRed
                     else -> if (callState.isOnHold) HoldAmber else MaterialTheme.colorScheme.primary
@@ -199,6 +212,33 @@ fun ActiveCallScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+
+            if (callState.isSpeakerOn && callState.phase != CallPhase.FAILED) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VolumeUp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Loud Speaker ON",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
 
             if (callState.isRecording) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -225,6 +265,35 @@ fun ActiveCallScreen(
                 }
             }
 
+            // Helpful Retry / SIM fallback buttons when call fails
+            if (callState.phase == CallPhase.FAILED) {
+                Spacer(modifier = Modifier.height(22.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onRetrySipCall,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                        modifier = Modifier.testTag("call_retry_button")
+                    ) {
+                        Icon(Icons.Filled.Call, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry SIP")
+                    }
+                    OutlinedButton(
+                        onClick = onFallbackSimCall,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.testTag("call_sim_fallback_button")
+                    ) {
+                        Icon(Icons.Filled.SimCard, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Call via SIM")
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.weight(1f))
 
             // Optional In-Call DTMF Keypad Overlay
@@ -236,7 +305,7 @@ fun ActiveCallScreen(
                 )
             }
 
-            // 5-button circular action row (matches screenshot 1)
+            // 5-button circular action row with clear Loudspeaker button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,9 +326,10 @@ fun ActiveCallScreen(
                     testTag = "call_keypad_button"
                 )
                 CallControlCircle(
-                    icon = if (callState.isSpeakerOn) Icons.Filled.VolumeUp else Icons.Filled.Hearing,
-                    label = if (callState.isSpeakerOn) stringResource(R.string.call_speaker) else stringResource(R.string.call_earpiece),
+                    icon = if (callState.isSpeakerOn) Icons.Filled.VolumeUp else Icons.Outlined.VolumeUp,
+                    label = stringResource(R.string.call_speaker),
                     active = callState.isSpeakerOn,
+                    highlightColor = EmeraldPrimary,
                     onClick = onToggleSpeaker,
                     testTag = "call_speaker_button"
                 )
@@ -311,14 +381,16 @@ private fun CallControlCircle(
     label: String,
     active: Boolean,
     isRecordButton: Boolean = false,
+    highlightColor: Color? = null,
     onClick: () -> Unit,
     testTag: String
 ) {
+    val activeBg = highlightColor ?: MaterialTheme.colorScheme.primary
     val bgColor = when {
         isRecordButton && active -> MissedRed
         isRecordButton -> MaterialTheme.colorScheme.surface
-        active -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+        active -> activeBg
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
     }
     val iconColor = when {
         isRecordButton && active -> Color.White
@@ -328,6 +400,8 @@ private fun CallControlCircle(
     }
     val borderMod = if (isRecordButton) {
         Modifier.border(1.5.dp, MissedRed, CircleShape)
+    } else if (active && highlightColor != null) {
+        Modifier.border(2.dp, highlightColor.copy(alpha = 0.45f), CircleShape)
     } else {
         Modifier
     }
@@ -350,7 +424,7 @@ private fun CallControlCircle(
                 imageVector = icon,
                 contentDescription = label,
                 tint = iconColor,
-                modifier = Modifier.size(25.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -360,7 +434,11 @@ private fun CallControlCircle(
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 fontSize = 11.5.sp
             ),
-            color = if (isRecordButton && active) MissedRed else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                isRecordButton && active -> MissedRed
+                active && highlightColor != null -> highlightColor
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
             maxLines = 1
         )
     }

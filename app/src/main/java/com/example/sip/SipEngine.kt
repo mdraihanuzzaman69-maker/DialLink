@@ -30,28 +30,42 @@ data class SipCallDialog(
     val callId: String,
     val fromTag: String,
     var toTag: String = "",
-    val targetUri: String,
+    val callerUri: String,
+    val toUri: String,
+    var remoteTargetUri: String,
     val remoteAddress: InetAddress,
     val remotePort: Int,
     val localIp: String,
     val localSipPort: Int,
     val lastCSeq: AtomicInteger = AtomicInteger(1),
+    var lastInviteBranch: String = "",
     var remoteSdp: SipSdpEndpoint? = null
 )
 
 /**
- * Pure Kotlin RFC 3261 SIP over UDP client supporting REGISTER with MD5 Digest auth,
- * OPTIONS latency ping, INVITE/ACK/BYE/CANCEL call control, and SIP INFO DTMF relay.
+ * Pure Kotlin RFC 3261 SIP over UDP client supporting:
+ * - REGISTER with RFC 2617 MD5 Digest auth + NAT keepalive
+ * - OPTIONS server reachability ping
+ * - INVITE with proper From/To/Contact/Via-branch dialog tracking, 180 Ringing, 183 early media SDP
+ * - ACK (matching branch for non-2xx, fresh branch for 2xx), BYE, CANCEL, and SIP INFO DTMF relay
  */
 class SipEngine {
     private var socket: DatagramSocket? = null
     private var localIpCache: String = "127.0.0.1"
     private var localSipPort: Int = 0
+    private var lastRegisteredAccountId: Long? = null
+    private var lastRegisteredAtMs: Long = 0L
 
     private fun ensureSocket(): DatagramSocket {
         val current = socket
-        if (current != null && !current.isClosed) return current
-        val created = DatagramSocket(0).apply { soTimeout = 3500 }
+        if (current != null && !current.isClosed) {
+            localIpCache = detectLocalIpv4()
+            return current
+        }
+        val created = DatagramSocket(0).apply {
+            soTimeout = 3500
+            reuseAddress = true
+        }
         socket = created
         localSipPort = created.localPort
         localIpCache = detectLocalIpv4()
@@ -76,22 +90,39 @@ class SipEngine {
         }.getOrDefault("127.0.0.1")
     }
 
-    suspend fun pingServer(account: SipAccountEntity): SipRegistrationResult = withContext(Dispatchers.IO) {
+    fun isRecentlyRegistered(accountId: Long, maxAgeMs: Long = 120_000L): Boolean {
+        return lastRegisteredAccountId == accountId &&
+            (System.currentTimeMillis() - lastRegisteredAtMs) < maxAgeMs &&
+            socket != null && socket?.isClosed == false
+    }
+
+    suspend fun sendNatKeepAlive(account: SipAccountEntity) = withContext(Dispatchers.IO) {
         runCatching {
             val udp = ensureSocket()
             val remote = InetAddress.getByName(account.domain.trim())
-            val callId = "${UUID.randomUUID()}@${localIpCache}"
-            val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val bytes = "\r\n\r\n".toByteArray(Charsets.UTF_8)
+            udp.send(DatagramPacket(bytes, bytes.size, remote, account.port))
+        }
+    }
+
+    suspend fun pingServer(account: SipAccountEntity): SipRegistrationResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val udp = ensureSocket()
+            val domain = account.domain.trim()
+            val user = account.username.trim()
+            val remote = InetAddress.getByName(domain)
+            val callId = "${UUID.randomUUID()}@$localIpCache"
+            val branch = newBranch()
             val tag = UUID.randomUUID().toString().take(8)
             val request = buildString {
-                append("OPTIONS sip:${account.domain.trim()}:${account.port} SIP/2.0\r\n")
+                append("OPTIONS sip:$domain:${account.port} SIP/2.0\r\n")
                 append("Via: SIP/2.0/UDP $localIpCache:$localSipPort;rport;branch=$branch\r\n")
                 append("Max-Forwards: 70\r\n")
-                append("From: <sip:${account.username.trim()}@${account.domain.trim()}>;tag=$tag\r\n")
-                append("To: <sip:${account.domain.trim()}>\r\n")
+                append("From: <sip:$user@$domain>;tag=$tag\r\n")
+                append("To: <sip:$domain>\r\n")
                 append("Call-ID: $callId\r\n")
                 append("CSeq: 1 OPTIONS\r\n")
-                append("User-Agent: DialLink/1.0\r\n")
+                append("User-Agent: DialLink/1.1\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             val startMs = System.currentTimeMillis()
@@ -101,7 +132,7 @@ class SipEngine {
             if (resp == null) {
                 SipRegistrationResult(
                     success = false,
-                    message = "No response from ${account.domain}:${account.port} (UDP timeout)"
+                    message = "No response from $domain:${account.port} (UDP timeout)"
                 )
             } else {
                 val code = parseStatusCode(resp)
@@ -129,7 +160,7 @@ class SipEngine {
                 val remote = InetAddress.getByName(domain)
                 val callId = "${UUID.randomUUID()}@$localIpCache"
                 val tag = UUID.randomUUID().toString().take(8)
-                val uri = "sip:$domain"
+                val uri = if (account.port != 5060) "sip:$domain:${account.port}" else "sip:$domain"
 
                 val startMs = System.currentTimeMillis()
                 val firstReq = buildRegisterRequest(
@@ -149,6 +180,9 @@ class SipEngine {
                         success = false,
                         message = "Timeout contacting $domain:${account.port}"
                     )
+
+                // Check server-reflected address in Via received/rport if present
+                updateLocalHintFromVia(resp)
 
                 var code = parseStatusCode(resp)
                 if (code == 401 || code == 407) {
@@ -190,17 +224,21 @@ class SipEngine {
 
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 when {
-                    code in 200..299 -> SipRegistrationResult(
-                        success = true,
-                        statusCode = code,
-                        message = "Registered • ${account.transport} (${latency} ms)",
-                        latencyMs = latency
-                    )
+                    code in 200..299 -> {
+                        lastRegisteredAccountId = account.id
+                        lastRegisteredAtMs = System.currentTimeMillis()
+                        SipRegistrationResult(
+                            success = true,
+                            statusCode = code,
+                            message = "Registered • ${account.transport} (${latency} ms)",
+                            latencyMs = latency
+                        )
+                    }
                     code == 401 || code == 403 || code == 407 -> SipRegistrationResult(
                         success = false,
                         authFailed = true,
                         statusCode = code,
-                        message = "Auth failed (SIP $code)"
+                        message = "Auth failed (SIP $code) — check username/password"
                     )
                     else -> SipRegistrationResult(
                         success = false,
@@ -221,58 +259,88 @@ class SipEngine {
         destination: String,
         localRtpPort: Int,
         preferredCodec: SipCodec,
-        onProgress: (String) -> Unit
+        onProgress: (statusText: String, isRinging: Boolean, earlySdp: SipSdpEndpoint?) -> Unit
     ): Result<SipCallDialog> = withContext(Dispatchers.IO) {
         runCatching {
             val udp = ensureSocket()
             val domain = account.domain.trim()
             val user = account.username.trim()
             val remote = InetAddress.getByName(domain)
-            val cleanDest = destination.trim().removePrefix("sip:")
-            val targetUri = if (cleanDest.contains("@")) "sip:$cleanDest" else "sip:$cleanDest@$domain"
+
+            // Clean spaces/dashes/parens for numeric dialing (e.g. "01949-260225" -> "01949260225")
+            val rawDest = destination.trim().removePrefix("sip:")
+            val cleanDest = if (rawDest.contains("@")) {
+                rawDest
+            } else {
+                rawDest.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+                    .ifEmpty { rawDest }
+            }
+            val portSuffix = if (account.port != 5060) ":${account.port}" else ""
+            val targetUri = if (cleanDest.contains("@")) "sip:$cleanDest" else "sip:$cleanDest@$domain$portSuffix"
+            val callerUri = "sip:$user@$domain"
+
             val callId = "${UUID.randomUUID()}@$localIpCache"
             val fromTag = UUID.randomUUID().toString().take(8)
+            val firstBranch = newBranch()
+
             val dialog = SipCallDialog(
                 callId = callId,
                 fromTag = fromTag,
-                targetUri = targetUri,
+                callerUri = callerUri,
+                toUri = targetUri,
+                remoteTargetUri = targetUri,
                 remoteAddress = remote,
                 remotePort = account.port,
                 localIp = localIpCache,
-                localSipPort = localSipPort
+                localSipPort = localSipPort,
+                lastInviteBranch = firstBranch
             )
 
             val sdp = buildSdpOffer(localIpCache, localRtpPort, preferredCodec)
             val inviteReq = buildInviteRequest(
                 targetUri = targetUri,
+                callerUri = callerUri,
                 user = user,
-                domain = domain,
                 callId = callId,
                 fromTag = fromTag,
                 cseq = 1,
+                branch = firstBranch,
                 sdp = sdp,
                 authHeaderName = null,
                 authHeaderValue = null
             )
             sendPacket(udp, inviteReq, remote, account.port)
-            onProgress("Connecting…")
+            onProgress("Connecting…", false, null)
 
-            val deadline = System.currentTimeMillis() + 30_000L
+            val deadline = System.currentTimeMillis() + 45_000L
             var authRetried = false
             while (System.currentTimeMillis() < deadline) {
                 val raw = receiveRawMessage(udp) ?: continue
                 if (!matchesCallId(raw, callId)) continue
+                updateLocalHintFromVia(raw)
+
                 val code = parseStatusCode(raw)
                 when {
-                    code == 100 -> onProgress("Trying…")
+                    code == 100 -> onProgress("Trying…", false, null)
                     code == 180 || code == 183 -> {
-                        onProgress("Ringing…")
-                        parseSdpEndpoint(raw)?.let { dialog.remoteSdp = it }
+                        val earlySdp = parseSdpEndpoint(raw)
+                        if (earlySdp != null) {
+                            dialog.remoteSdp = earlySdp
+                        }
+                        val status = if (code == 180) "Ringing…" else "Ringing (Connecting audio)…"
+                        onProgress(status, true, earlySdp)
                     }
                     (code == 401 || code == 407) && !authRetried -> {
                         authRetried = true
                         val toTag = parseTag(parseHeader(raw, "To"))
-                        sendAck(udp, dialog, 1, toTag)
+                        // RFC 3261 §17.1.1.3: ACK for non-2xx uses SAME Via branch as INVITE
+                        sendAck(
+                            udp = udp,
+                            dialog = dialog,
+                            cseq = 1,
+                            toTag = toTag,
+                            branch = dialog.lastInviteBranch
+                        )
                         val isProxy = code == 407
                         val challenge = parseHeader(raw, if (isProxy) "Proxy-Authenticate" else "WWW-Authenticate")
                             ?: error("SIP $code authentication challenge missing")
@@ -284,54 +352,70 @@ class SipEngine {
                             uri = targetUri
                         )
                         val cseq = dialog.lastCSeq.incrementAndGet()
+                        val authBranch = newBranch()
+                        dialog.lastInviteBranch = authBranch
                         val authInvite = buildInviteRequest(
                             targetUri = targetUri,
+                            callerUri = callerUri,
                             user = user,
-                            domain = domain,
                             callId = callId,
                             fromTag = fromTag,
                             cseq = cseq,
+                            branch = authBranch,
                             sdp = sdp,
                             authHeaderName = if (isProxy) "Proxy-Authorization" else "Authorization",
                             authHeaderValue = authVal
                         )
                         sendPacket(udp, authInvite, remote, account.port)
-                        onProgress("Authenticating…")
+                        onProgress("Authenticating…", false, null)
                     }
                     code in 200..299 -> {
                         val toTag = parseTag(parseHeader(raw, "To"))
                         dialog.toTag = toTag
+                        parseContactUri(raw)?.let { dialog.remoteTargetUri = it }
                         dialog.remoteSdp = parseSdpEndpoint(raw) ?: dialog.remoteSdp
-                        sendAck(udp, dialog, dialog.lastCSeq.get(), toTag)
+                        // RFC 3261: ACK for 2xx gets a NEW Via branch and targets Contact URI
+                        sendAck(
+                            udp = udp,
+                            dialog = dialog,
+                            cseq = dialog.lastCSeq.get(),
+                            toTag = toTag,
+                            branch = newBranch()
+                        )
                         return@runCatching dialog
                     }
                     code >= 300 -> {
                         val toTag = parseTag(parseHeader(raw, "To"))
-                        sendAck(udp, dialog, dialog.lastCSeq.get(), toTag)
-                        error("Call failed: ${parseStatusLine(raw)}")
+                        sendAck(
+                            udp = udp,
+                            dialog = dialog,
+                            cseq = dialog.lastCSeq.get(),
+                            toTag = toTag,
+                            branch = dialog.lastInviteBranch
+                        )
+                        error(friendlySipError(code, parseStatusLine(raw)))
                     }
                 }
             }
             sendCancel(udp, dialog)
-            error("No answer (SIP INVITE timeout)")
+            error("No answer (timeout)")
         }
     }
 
     suspend fun sendBye(dialog: SipCallDialog) = withContext(Dispatchers.IO) {
         runCatching {
             val udp = ensureSocket()
-            val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
             val cseq = dialog.lastCSeq.incrementAndGet()
             val toTagPart = if (dialog.toTag.isNotEmpty()) ";tag=${dialog.toTag}" else ""
             val req = buildString {
-                append("BYE ${dialog.targetUri} SIP/2.0\r\n")
-                append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=$branch\r\n")
+                append("BYE ${dialog.remoteTargetUri} SIP/2.0\r\n")
+                append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=${newBranch()}\r\n")
                 append("Max-Forwards: 70\r\n")
-                append("From: <${dialog.targetUri}>;tag=${dialog.fromTag}\r\n")
-                append("To: <${dialog.targetUri}>$toTagPart\r\n")
+                append("From: <${dialog.callerUri}>;tag=${dialog.fromTag}\r\n")
+                append("To: <${dialog.toUri}>$toTagPart\r\n")
                 append("Call-ID: ${dialog.callId}\r\n")
                 append("CSeq: $cseq BYE\r\n")
-                append("User-Agent: DialLink/1.0\r\n")
+                append("User-Agent: DialLink/1.1\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendPacket(udp, req, dialog.remoteAddress, dialog.remotePort)
@@ -341,16 +425,15 @@ class SipEngine {
     suspend fun sendDtmfInfo(dialog: SipCallDialog, digit: Char) = withContext(Dispatchers.IO) {
         runCatching {
             val udp = ensureSocket()
-            val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
             val cseq = dialog.lastCSeq.incrementAndGet()
             val body = "Signal=$digit\r\nDuration=160\r\n"
             val toTagPart = if (dialog.toTag.isNotEmpty()) ";tag=${dialog.toTag}" else ""
             val req = buildString {
-                append("INFO ${dialog.targetUri} SIP/2.0\r\n")
-                append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=$branch\r\n")
+                append("INFO ${dialog.remoteTargetUri} SIP/2.0\r\n")
+                append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=${newBranch()}\r\n")
                 append("Max-Forwards: 70\r\n")
-                append("From: <${dialog.targetUri}>;tag=${dialog.fromTag}\r\n")
-                append("To: <${dialog.targetUri}>$toTagPart\r\n")
+                append("From: <${dialog.callerUri}>;tag=${dialog.fromTag}\r\n")
+                append("To: <${dialog.toUri}>$toTagPart\r\n")
                 append("Call-ID: ${dialog.callId}\r\n")
                 append("CSeq: $cseq INFO\r\n")
                 append("Content-Type: application/dtmf-relay\r\n")
@@ -361,33 +444,39 @@ class SipEngine {
         }
     }
 
-    private fun sendAck(udp: DatagramSocket, dialog: SipCallDialog, cseq: Int, toTag: String) {
-        val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
+    private fun sendAck(
+        udp: DatagramSocket,
+        dialog: SipCallDialog,
+        cseq: Int,
+        toTag: String,
+        branch: String
+    ) {
         val toTagPart = if (toTag.isNotEmpty()) ";tag=$toTag" else ""
+        val reqUri = if (branch == dialog.lastInviteBranch) dialog.toUri else dialog.remoteTargetUri
         val ack = buildString {
-            append("ACK ${dialog.targetUri} SIP/2.0\r\n")
+            append("ACK $reqUri SIP/2.0\r\n")
             append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=$branch\r\n")
             append("Max-Forwards: 70\r\n")
-            append("From: <${dialog.targetUri}>;tag=${dialog.fromTag}\r\n")
-            append("To: <${dialog.targetUri}>$toTagPart\r\n")
+            append("From: <${dialog.callerUri}>;tag=${dialog.fromTag}\r\n")
+            append("To: <${dialog.toUri}>$toTagPart\r\n")
             append("Call-ID: ${dialog.callId}\r\n")
             append("CSeq: $cseq ACK\r\n")
-            append("User-Agent: DialLink/1.0\r\n")
+            append("User-Agent: DialLink/1.1\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         sendPacket(udp, ack, dialog.remoteAddress, dialog.remotePort)
     }
 
     private fun sendCancel(udp: DatagramSocket, dialog: SipCallDialog) {
-        val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val req = buildString {
-            append("CANCEL ${dialog.targetUri} SIP/2.0\r\n")
-            append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=$branch\r\n")
+            append("CANCEL ${dialog.toUri} SIP/2.0\r\n")
+            append("Via: SIP/2.0/UDP ${dialog.localIp}:${dialog.localSipPort};rport;branch=${dialog.lastInviteBranch}\r\n")
             append("Max-Forwards: 70\r\n")
-            append("From: <${dialog.targetUri}>;tag=${dialog.fromTag}\r\n")
-            append("To: <${dialog.targetUri}>\r\n")
+            append("From: <${dialog.callerUri}>;tag=${dialog.fromTag}\r\n")
+            append("To: <${dialog.toUri}>\r\n")
             append("Call-ID: ${dialog.callId}\r\n")
             append("CSeq: ${dialog.lastCSeq.get()} CANCEL\r\n")
+            append("User-Agent: DialLink/1.1\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         runCatching { sendPacket(udp, req, dialog.remoteAddress, dialog.remotePort) }
@@ -404,18 +493,17 @@ class SipEngine {
         authHeaderName: String?,
         authHeaderValue: String?
     ): String = buildString {
-        val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
         append("REGISTER $uri SIP/2.0\r\n")
-        append("Via: SIP/2.0/UDP $localIpCache:$localSipPort;rport;branch=$branch\r\n")
+        append("Via: SIP/2.0/UDP $localIpCache:$localSipPort;rport;branch=${newBranch()}\r\n")
         append("Max-Forwards: 70\r\n")
         append("From: <sip:$user@$domain>;tag=$tag\r\n")
         append("To: <sip:$user@$domain>\r\n")
         append("Call-ID: $callId\r\n")
         append("CSeq: $cseq REGISTER\r\n")
-        append("Contact: <sip:$user@$localIpCache:$localSipPort>\r\n")
+        append("Contact: <sip:$user@$localIpCache:$localSipPort;transport=udp>\r\n")
         append("Expires: $expires\r\n")
         append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-        append("User-Agent: DialLink/1.0\r\n")
+        append("User-Agent: DialLink/1.1\r\n")
         if (authHeaderName != null && authHeaderValue != null) {
             append("$authHeaderName: $authHeaderValue\r\n")
         }
@@ -424,26 +512,27 @@ class SipEngine {
 
     private fun buildInviteRequest(
         targetUri: String,
+        callerUri: String,
         user: String,
-        domain: String,
         callId: String,
         fromTag: String,
         cseq: Int,
+        branch: String,
         sdp: String,
         authHeaderName: String?,
         authHeaderValue: String?
     ): String = buildString {
-        val branch = "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
         append("INVITE $targetUri SIP/2.0\r\n")
         append("Via: SIP/2.0/UDP $localIpCache:$localSipPort;rport;branch=$branch\r\n")
         append("Max-Forwards: 70\r\n")
-        append("From: <sip:$user@$domain>;tag=$fromTag\r\n")
+        append("From: <$callerUri>;tag=$fromTag\r\n")
         append("To: <$targetUri>\r\n")
         append("Call-ID: $callId\r\n")
         append("CSeq: $cseq INVITE\r\n")
-        append("Contact: <sip:$user@$localIpCache:$localSipPort>\r\n")
+        append("Contact: <sip:$user@$localIpCache:$localSipPort;transport=udp>\r\n")
         append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-        append("User-Agent: DialLink/1.0\r\n")
+        append("Supported: replaces\r\n")
+        append("User-Agent: DialLink/1.1\r\n")
         if (authHeaderName != null && authHeaderValue != null) {
             append("$authHeaderName: $authHeaderValue\r\n")
         }
@@ -498,6 +587,34 @@ class SipEngine {
         }
     }
 
+    private fun parseContactUri(sipMessage: String): String? {
+        val contact = parseHeader(sipMessage, "Contact") ?: return null
+        val angleMatch = Regex("<(sip:[^>]+)>", RegexOption.IGNORE_CASE).find(contact)
+        return angleMatch?.groupValues?.get(1) ?: contact.substringBefore(";").trim().takeIf {
+            it.startsWith("sip:", ignoreCase = true)
+        }
+    }
+
+    private fun updateLocalHintFromVia(sipMessage: String) {
+        val via = parseHeader(sipMessage, "Via") ?: return
+        val received = Regex("received=([^;\\s]+)", RegexOption.IGNORE_CASE).find(via)?.groupValues?.get(1)
+        if (!received.isNullOrBlank()) {
+            localIpCache = received
+        }
+    }
+
+    private fun friendlySipError(code: Int, statusLine: String): String = when (code) {
+        401, 407 -> "SIP $code: Authentication failed — check username & password"
+        403 -> "SIP 403: Forbidden — check account balance or caller permission"
+        404 -> "SIP 404: Number not found — check digits or country code"
+        408 -> "SIP 408: Request timeout — server or number didn't respond"
+        480 -> "SIP 480: Number unavailable or trunk busy (check balance/number)"
+        486 -> "SIP 486: Line busy"
+        488 -> "SIP 488: Codec mismatch — try switching PCMU / PCMA"
+        503 -> "SIP 503: Provider service temporarily unavailable"
+        else -> "Call failed: $statusLine"
+    }
+
     private fun buildDigestHeader(
         challenge: String,
         username: String,
@@ -546,13 +663,16 @@ class SipEngine {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    private fun newBranch(): String =
+        "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
+
     private fun sendPacket(socket: DatagramSocket, content: String, address: InetAddress, port: Int) {
         val bytes = content.toByteArray(Charsets.UTF_8)
         socket.send(DatagramPacket(bytes, bytes.size, address, port))
     }
 
     private fun receiveResponse(socket: DatagramSocket, callId: String): String? {
-        val deadline = System.currentTimeMillis() + 4500L
+        val deadline = System.currentTimeMillis() + 5000L
         while (System.currentTimeMillis() < deadline) {
             val raw = receiveRawMessage(socket) ?: return null
             if (matchesCallId(raw, callId)) return raw
@@ -599,6 +719,7 @@ class SipEngine {
     }
 
     fun close() {
+        lastRegisteredAccountId = null
         runCatching { socket?.close() }
         socket = null
     }

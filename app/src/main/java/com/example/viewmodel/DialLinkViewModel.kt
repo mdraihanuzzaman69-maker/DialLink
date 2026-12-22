@@ -16,6 +16,7 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
+import com.example.sip.CallNotificationHelper
 import com.example.sip.PhoneTonePlayer
 import com.example.sip.RtpAudioSession
 import com.example.sip.SipCallDialog
@@ -104,11 +105,13 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val prefsRepo = PreferencesRepository(application)
     private val sipEngine = SipEngine()
     private val rtpSession = RtpAudioSession(application)
-    private val tonePlayer = PhoneTonePlayer()
+    private val tonePlayer = PhoneTonePlayer(application)
+    private val notificationHelper = CallNotificationHelper(application)
 
     private var activeDialog: SipCallDialog? = null
     private var callTimerJob: Job? = null
     private var activeInviteJob: Job? = null
+    private var keepAliveJob: Job? = null
     private var currentCallStartedAt: Long = 0L
 
     val accounts: StateFlow<List<SipAccountEntity>> = repository.accounts
@@ -342,7 +345,22 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 latencyMs = result.latencyMs,
                 registeredAt = if (result.success) System.currentTimeMillis() else account.lastRegisteredAt
             )
+            if (result.success) {
+                startNatKeepAliveLoop(account)
+            }
             _snackbarMessage.emit("${account.label}: ${result.message}")
+        }
+    }
+
+    private fun startNatKeepAliveLoop(account: SipAccountEntity) {
+        keepAliveJob?.cancel()
+        keepAliveJob = viewModelScope.launch {
+            while (isActive) {
+                delay(25_000L)
+                if (_activeCall.value.phase == CallPhase.IDLE) {
+                    sipEngine.sendNatKeepAlive(account)
+                }
+            }
         }
     }
 
@@ -375,6 +393,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
         activeInviteJob?.cancel()
         callTimerJob?.cancel()
+        tonePlayer.stopAllCallTones()
         currentCallStartedAt = System.currentTimeMillis()
 
         val codec = SipCodec.fromCode(activeAcc.preferredCodec)
@@ -397,22 +416,75 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 currencySymbol = activeAcc.currencySymbol
             )
 
+            // Prepare voice communication mode & earpiece/speaker route right away
+            rtpSession.prepareCommunicationMode(useSpeaker = false)
+            notificationHelper.showActiveCallNotification(resolvedName, "Connecting SIP call…")
+
             activeInviteJob = launch {
+                // Ensure this socket is freshly registered with the SIP server before INVITE
+                if (!sipEngine.isRecentlyRegistered(activeAcc.id)) {
+                    _activeCall.update { it.copy(statusText = "Registering SIP…") }
+                    val regResult = sipEngine.register(activeAcc)
+                    if (regResult.success) {
+                        repository.updateRegistrationStatus(
+                            accountId = activeAcc.id,
+                            status = SipRegistrationStatus.REGISTERED.name,
+                            message = regResult.message,
+                            latencyMs = regResult.latencyMs,
+                            registeredAt = System.currentTimeMillis()
+                        )
+                        startNatKeepAliveLoop(activeAcc)
+                    } else if (regResult.authFailed) {
+                        repository.updateRegistrationStatus(
+                            accountId = activeAcc.id,
+                            status = SipRegistrationStatus.AUTH_FAILED.name,
+                            message = regResult.message,
+                            latencyMs = regResult.latencyMs,
+                            registeredAt = activeAcc.lastRegisteredAt
+                        )
+                        rtpSession.stop()
+                        finishCallWithError(regResult.message)
+                        return@launch
+                    }
+                }
+
                 val localRtpPort = runCatching { rtpSession.allocateLocalPort() }.getOrDefault(0)
                 if (localRtpPort == 0) {
+                    rtpSession.stop()
                     finishCallWithError("Unable to open local RTP audio port")
                     return@launch
                 }
 
+                var earlyMediaStarted = false
                 val result = sipEngine.placeInvite(
                     account = activeAcc,
                     destination = clean,
                     localRtpPort = localRtpPort,
                     preferredCodec = codec,
-                    onProgress = { progress ->
+                    onProgress = { progress, isRinging, earlySdp ->
                         _activeCall.update {
-                            val nextPhase = if (progress.startsWith("Ringing")) CallPhase.RINGING else CallPhase.CONNECTING
+                            val nextPhase = if (isRinging) CallPhase.RINGING else CallPhase.CONNECTING
                             it.copy(phase = nextPhase, statusText = progress)
+                        }
+                        if (isRinging) {
+                            notificationHelper.showActiveCallNotification(resolvedName, progress)
+                            if (earlySdp != null && !earlyMediaStarted) {
+                                earlyMediaStarted = true
+                                // Start local ringback until real early-media RTP arrives from carrier
+                                tonePlayer.startRingback(viewModelScope)
+                                rtpSession.start(
+                                    scope = viewModelScope,
+                                    remoteHost = earlySdp.host,
+                                    remotePort = earlySdp.port,
+                                    codec = earlySdp.codec,
+                                    hasMicPermission = hasMicPermission,
+                                    onFirstAudioPacket = {
+                                        tonePlayer.stopRingback()
+                                    }
+                                )
+                            } else if (!earlyMediaStarted) {
+                                tonePlayer.startRingback(viewModelScope)
+                            }
                         }
                     }
                 )
@@ -420,6 +492,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 result.fold(
                     onSuccess = { dialog ->
                         activeDialog = dialog
+                        tonePlayer.stopAllCallTones()
                         val negotiatedCodec = dialog.remoteSdp?.codec ?: codec
                         _activeCall.update {
                             it.copy(
@@ -429,8 +502,9 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                                 durationSeconds = 0
                             )
                         }
+                        notificationHelper.showActiveCallNotification(resolvedName, "Connected • SIP Call")
                         val remoteSdp = dialog.remoteSdp
-                        if (remoteSdp != null) {
+                        if (remoteSdp != null && !earlyMediaStarted) {
                             rtpSession.start(
                                 scope = viewModelScope,
                                 remoteHost = remoteSdp.host,
@@ -446,6 +520,8 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                         startDurationTimer()
                     },
                     onFailure = { error ->
+                        tonePlayer.stopRingback()
+                        tonePlayer.playBusyTone(viewModelScope)
                         rtpSession.stop()
                         finishCallWithError(error.localizedMessage ?: "SIP server unreachable")
                     }
@@ -467,6 +543,10 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private suspend fun finishCallWithError(message: String) {
         val current = _activeCall.value
         _activeCall.update { it.copy(phase = CallPhase.FAILED, statusText = message) }
+        notificationHelper.showCallFailedNotification(
+            current.displayName.ifBlank { current.phoneNumber },
+            message
+        )
         repository.insertCallLog(
             CallLogEntity(
                 displayName = current.displayName.ifBlank { current.phoneNumber },
@@ -490,6 +570,8 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
         activeInviteJob?.cancel()
         callTimerJob?.cancel()
+        tonePlayer.stopAllCallTones()
+        notificationHelper.cancelActiveCallNotification()
 
         viewModelScope.launch {
             val savedRecording = rtpSession.stopRecording() ?: current.recordingPath
@@ -749,8 +831,10 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         super.onCleared()
         activeInviteJob?.cancel()
         callTimerJob?.cancel()
+        keepAliveJob?.cancel()
+        tonePlayer.release()
+        notificationHelper.cancelActiveCallNotification()
         rtpSession.stop()
         sipEngine.close()
-        tonePlayer.release()
     }
 }

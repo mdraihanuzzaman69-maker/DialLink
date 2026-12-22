@@ -3,11 +3,13 @@ package com.example.sip
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +27,8 @@ import kotlin.random.Random
 
 /**
  * Real UDP RTP audio session streaming 8kHz mono G.711 (PCMU/PCMA) packets with
- * live mute, hold, speaker/earpiece routing, and optional app-private WAV recording.
+ * modern Android 12+ AudioManager.setCommunicationDevice loudspeaker/earpiece routing,
+ * early media support, mute, hold, and optional app-private WAV recording.
  */
 class RtpAudioSession(private val context: Context) {
     private val sampleRate = 8000
@@ -38,11 +41,13 @@ class RtpAudioSession(private val context: Context) {
     private var txJob: Job? = null
     private var rxJob: Job? = null
     private var previousAudioMode: Int = AudioManager.MODE_NORMAL
+    private var speakerPreferred: Boolean = false
 
     private val isMuted = AtomicBoolean(false)
     private val isOnHold = AtomicBoolean(false)
     private val isRunning = AtomicBoolean(false)
     private val isRecording = AtomicBoolean(false)
+    private val receivedFirstAudio = AtomicBoolean(false)
 
     private var recordingFile: File? = null
     private var recordingStream: RandomAccessFile? = null
@@ -50,9 +55,25 @@ class RtpAudioSession(private val context: Context) {
     private val recordingLock = Any()
 
     fun allocateLocalPort(): Int {
-        val socket = DatagramSocket(0)
+        val current = rtpSocket
+        if (current != null && !current.isClosed) return current.localPort
+        val socket = DatagramSocket(0).apply { reuseAddress = true }
         rtpSocket = socket
         return socket.localPort
+    }
+
+    /**
+     * Prepare audio communication mode & loudspeaker routing immediately (even during ringing).
+     */
+    fun prepareCommunicationMode(useSpeaker: Boolean) {
+        speakerPreferred = useSpeaker
+        runCatching {
+            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                previousAudioMode = audioManager.mode
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+        }
+        applyAudioRoute(useSpeaker)
     }
 
     @SuppressLint("MissingPermission")
@@ -61,14 +82,15 @@ class RtpAudioSession(private val context: Context) {
         remoteHost: String,
         remotePort: Int,
         codec: SipCodec,
-        hasMicPermission: Boolean
+        hasMicPermission: Boolean,
+        onFirstAudioPacket: (() -> Unit)? = null
     ) {
         if (isRunning.getAndSet(true)) return
+        receivedFirstAudio.set(false)
         val socket = rtpSocket ?: DatagramSocket(0).also { rtpSocket = it }
         socket.soTimeout = 1000
 
-        previousAudioMode = audioManager.mode
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        prepareCommunicationMode(speakerPreferred)
 
         val minBufTrack = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -187,6 +209,10 @@ class RtpAudioSession(private val context: Context) {
                 val headerSize = 12 + csrcCount * 4
                 if (packet.length <= headerSize) continue
 
+                if (receivedFirstAudio.compareAndSet(false, true)) {
+                    onFirstAudioPacket?.invoke()
+                }
+
                 val pt = rxBuf[1].toInt() and 0x7F
                 val rxCodec = if (pt == SipCodec.PCMA.payloadType) SipCodec.PCMA else SipCodec.PCMU
                 val payloadLen = (packet.length - headerSize).coerceAtMost(pcmOut.size)
@@ -213,10 +239,30 @@ class RtpAudioSession(private val context: Context) {
         isOnHold.set(hold)
     }
 
-    @Suppress("DEPRECATION")
     fun setSpeakerEnabled(enabled: Boolean) {
+        speakerPreferred = enabled
+        applyAudioRoute(enabled)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyAudioRoute(useSpeaker: Boolean) {
         runCatching {
-            audioManager.isSpeakerphoneOn = enabled
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = audioManager.availableCommunicationDevices
+                val targetType = if (useSpeaker) {
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                } else {
+                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                }
+                val device = devices.firstOrNull { it.type == targetType }
+                if (device != null) {
+                    audioManager.setCommunicationDevice(device)
+                } else if (!useSpeaker) {
+                    audioManager.clearCommunicationDevice()
+                }
+            } else {
+                audioManager.isSpeakerphoneOn = useSpeaker
+            }
         }
     }
 
@@ -228,7 +274,7 @@ class RtpAudioSession(private val context: Context) {
                 val safeTag = callTag.replace(Regex("[^a-zA-Z0-9_]"), "_")
                 val file = File(dir, "call_${safeTag}_${System.currentTimeMillis()}.wav")
                 val raf = RandomAccessFile(file, "rw")
-                raf.write(ByteArray(44)) // Placeholder WAV header
+                raf.write(ByteArray(44))
                 recordingFile = file
                 recordingStream = raf
                 recordedBytes = 0L
@@ -283,7 +329,7 @@ class RtpAudioSession(private val context: Context) {
         header.put("WAVE".toByteArray())
         header.put("fmt ".toByteArray())
         header.putInt(16)
-        header.putShort(1) // PCM
+        header.putShort(1)
         header.putShort(channels.toShort())
         header.putInt(sampleRate)
         header.putInt(byteRate)
@@ -298,6 +344,8 @@ class RtpAudioSession(private val context: Context) {
     @Suppress("DEPRECATION")
     fun stop() {
         isRunning.set(false)
+        receivedFirstAudio.set(false)
+        speakerPreferred = false
         stopRecording()
         txJob?.cancel()
         rxJob?.cancel()
@@ -318,7 +366,11 @@ class RtpAudioSession(private val context: Context) {
         }
         rtpSocket = null
         runCatching {
-            audioManager.isSpeakerphoneOn = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                audioManager.isSpeakerphoneOn = false
+            }
             audioManager.mode = previousAudioMode
         }
     }
