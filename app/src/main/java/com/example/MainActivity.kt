@@ -356,6 +356,12 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     }
 
     LaunchedEffect(Unit) {
+        com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)?.let { updatedMsg ->
+            snackbarHostState.showSnackbar(updatedMsg)
+        }
+    }
+
+    LaunchedEffect(Unit) {
         viewModel.snackbarMessage.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }

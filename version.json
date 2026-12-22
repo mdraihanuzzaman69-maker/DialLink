@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 2,
-  "latestVersionName": "1.1",
-  "minSupportedVersionCode": 1,
-  "forceUpdate": false,
-  "message": "Weak network voice boost: adaptive jitter buffer, packet loss recovery, echo/noise suppression & clearer call audio.",
+  "latestVersionCode": 3,
+  "latestVersionName": "1.2",
+  "minSupportedVersionCode": 3,
+  "forceUpdate": true,
+  "message": "Lower voice call latency for faster real-time audio, smoother weak-network recovery, and mandatory update flow.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

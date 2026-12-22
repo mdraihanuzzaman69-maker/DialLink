@@ -47,21 +47,16 @@ fun AppUpdateDialog(
     onLater: () -> Unit,
     onExitApp: () -> Unit
 ) {
-    val mandatory = updateInfo.isMandatory
-
-    if (mandatory) {
-        BackHandler(enabled = true) {
-            onExitApp()
-        }
+    // Always enforce update before using the app: back press quits instead of dismissing
+    BackHandler(enabled = true) {
+        onExitApp()
     }
 
     Dialog(
-        onDismissRequest = {
-            if (!mandatory) onLater()
-        },
+        onDismissRequest = { /* Mandatory update — cannot dismiss */ },
         properties = DialogProperties(
-            dismissOnBackPress = !mandatory,
-            dismissOnClickOutside = !mandatory,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -69,7 +64,7 @@ fun AppUpdateDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                .testTag(if (mandatory) "force_update_dialog" else "optional_update_dialog"),
+                .testTag("force_update_dialog"),
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
@@ -81,7 +76,7 @@ fun AppUpdateDialog(
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val accent = if (mandatory) MissedRed else EmeraldPrimary
+                val accent = MissedRed
                 Box(
                     modifier = Modifier
                         .size(62.dp)
@@ -100,7 +95,7 @@ fun AppUpdateDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = if (mandatory) "Update Required" else "Update Available",
+                    text = "Dial Sip Update Required",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
@@ -113,7 +108,7 @@ fun AppUpdateDialog(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName}",
+                        text = "Dial Sip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName} (Build ${updateInfo.latestVersionCode})",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -129,15 +124,13 @@ fun AppUpdateDialog(
                     textAlign = TextAlign.Center
                 )
 
-                if (mandatory) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "You must update to continue using Dial Sip.",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MissedRed,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Please update Dial Sip to continue using the app.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MissedRed,
+                    textAlign = TextAlign.Center
+                )
 
                 Spacer(modifier = Modifier.height(22.dp))
 
@@ -172,17 +165,17 @@ fun AppUpdateDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedButton(
-                    onClick = { if (mandatory) onExitApp() else onLater() },
+                    onClick = onExitApp,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .testTag(if (mandatory) "exit_app_button" else "update_later_button")
+                        .testTag("quit_app_button")
                 ) {
                     Text(
-                        text = if (mandatory) "Exit App" else "Later",
+                        text = "Quit",
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (mandatory) MissedRed else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MissedRed
                     )
                 }
             }

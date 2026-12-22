@@ -21,7 +21,7 @@ data class AppUpdateInfo(
         get() = latestVersionCode > BuildConfig.VERSION_CODE
 
     val isMandatory: Boolean
-        get() = isUpdateAvailable && (forceUpdate || BuildConfig.VERSION_CODE < minSupportedVersionCode)
+        get() = isUpdateAvailable
 }
 
 sealed class UpdateCheckResult {
@@ -132,5 +132,20 @@ object AppUpdateChecker {
     fun markVersionNotified(context: Context, versionCode: Int) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putInt(KEY_NOTIFIED_VERSION, versionCode).apply()
+    }
+
+    /**
+     * Returns a one-time confirmation message right after the user installs a newer version.
+     */
+    fun consumeJustUpdatedMessage(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val previous = prefs.getInt("last_seen_version_code", -1)
+        val current = BuildConfig.VERSION_CODE
+        prefs.edit().putInt("last_seen_version_code", current).apply()
+        return if (previous in 1 until current) {
+            "Updated to Dial Sip v${BuildConfig.VERSION_NAME} (Build $current)"
+        } else {
+            null
+        }
     }
 }

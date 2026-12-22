@@ -118,14 +118,14 @@ class RtpAudioSession(private val context: Context) {
 
         prepareCommunicationMode(speakerPreferred)
 
-        // Larger 120ms AudioTrack cushion prevents choppy underruns on unstable mobile connections
+        // Tight low-latency AudioTrack buffer (40ms–60ms) + hardware low-latency path avoids deep-buffer voice delay
         val minBufTrack = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(samplesPerFrame * 2 * 6)
+        ).coerceAtLeast(samplesPerFrame * 2 * 2)
 
-        val track = AudioTrack.Builder()
+        val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -141,7 +141,10 @@ class RtpAudioSession(private val context: Context) {
             )
             .setBufferSizeInBytes(minBufTrack)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        val track = trackBuilder.build()
         audioTrack = track
         runCatching { track.play() }
 
@@ -150,7 +153,7 @@ class RtpAudioSession(private val context: Context) {
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(samplesPerFrame * 2 * 4)
+            ).coerceAtLeast(samplesPerFrame * 2 * 2)
             runCatching {
                 val rec = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -171,7 +174,7 @@ class RtpAudioSession(private val context: Context) {
 
         val remoteAddr = runCatching { InetAddress.getByName(remoteHost) }.getOrNull() ?: return
 
-        // TX loop: captures mic with hardware AEC/NS/AGC + soft DC filter, sends prioritized G.711 RTP every 20ms
+        // TX loop: hardware-clock-paced by AudioRecord.read() so zero extra sleep/queue latency builds up
         txJob = scope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val pcmBuf = ShortArray(samplesPerFrame)
@@ -179,18 +182,24 @@ class RtpAudioSession(private val context: Context) {
             val ssrc = Random.nextInt()
             var seq = Random.nextInt(0, 65535)
             var ts = Random.nextInt()
-            val frameStartNs = System.nanoTime()
-            var frameIndex = 0L
-            // Simple 1-pole high-pass filter state to cut low wind/mic rumble
             var prevIn = 0f
             var prevOut = 0f
+            var fallbackDeadlineNs = System.nanoTime()
 
             while (isActive && isRunning.get()) {
                 val rec = audioRecord
-                val readCount = if (rec != null && !isMuted.get() && !isOnHold.get()) {
-                    rec.read(pcmBuf, 0, samplesPerFrame)
+                val readCount = if (rec != null) {
+                    // Always drain hardware mic buffer even when muted so delay never accumulates on unmute
+                    val n = rec.read(pcmBuf, 0, samplesPerFrame)
+                    if (isMuted.get() || isOnHold.get()) {
+                        pcmBuf.fill(0)
+                    }
+                    n
                 } else {
                     pcmBuf.fill(0)
+                    fallbackDeadlineNs += 20_000_000L
+                    val sleepMs = (fallbackDeadlineNs - System.nanoTime()) / 1_000_000L
+                    if (sleepMs > 0) runCatching { Thread.sleep(sleepMs) }
                     samplesPerFrame
                 }
                 if (readCount > 0) {
@@ -209,7 +218,6 @@ class RtpAudioSession(private val context: Context) {
 
                     for (i in 0 until samplesPerFrame) {
                         val raw = if (i < readCount) pcmBuf[i].toFloat() else 0f
-                        // Gentle high-pass (~90Hz) + slight soft boost for quiet weak-signal speech
                         val hp = 0.93f * (prevOut + raw - prevIn)
                         prevIn = raw
                         prevOut = hp
@@ -221,13 +229,6 @@ class RtpAudioSession(private val context: Context) {
                     }
                     seq = (seq + 1) and 0xFFFF
                     ts += samplesPerFrame
-                }
-
-                frameIndex++
-                val nextNs = frameStartNs + frameIndex * 20_000_000L
-                val sleepMs = (nextNs - System.nanoTime()) / 1_000_000L
-                if (sleepMs > 0) {
-                    runCatching { Thread.sleep(sleepMs) }
                 }
             }
         }

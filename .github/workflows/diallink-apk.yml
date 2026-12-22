@@ -82,13 +82,22 @@ jobs:
           path: DialLink.apk
           if-no-files-found: error
 
+      - name: Read app version
+        id: appver
+        shell: bash
+        run: |
+          VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
+          echo "name=${VER_NAME:-1.2}" >> "$GITHUB_OUTPUT"
+          echo "code=${VER_CODE:-3}" >> "$GITHUB_OUTPUT"
+
       - name: Publish Direct APK to Releases
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: DialLink APK (Latest)
-          body: Download **DialLink.apk** below and install directly on your Android phone.
+          name: Dial Sip v${{ steps.appver.outputs.name }} (Build ${{ steps.appver.outputs.code }})
+          body: Download **Dial Sip v${{ steps.appver.outputs.name }}** (`DialLink.apk`) below and install directly on your Android phone.
           files: DialLink.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
