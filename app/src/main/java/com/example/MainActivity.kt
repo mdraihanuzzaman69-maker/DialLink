@@ -1,0 +1,486 @@
+package com.example
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.CallLogEntity
+import com.example.data.local.SipAccountEntity
+import com.example.data.local.SipRegistrationStatus
+import com.example.ui.components.DialLinkTopHeader
+import com.example.ui.screens.ActiveCallScreen
+import com.example.ui.screens.AddEditSipAccountSheet
+import com.example.ui.screens.BalancesScreen
+import com.example.ui.screens.CallDetailSheet
+import com.example.ui.screens.CallStatsSheet
+import com.example.ui.screens.ContactsScreen
+import com.example.ui.screens.DialpadScreen
+import com.example.ui.screens.RecentsScreen
+import com.example.ui.theme.DialLinkTheme
+import com.example.ui.theme.EmeraldPrimary
+import com.example.viewmodel.DialLinkViewModel
+import com.example.viewmodel.MainTab
+
+private data class NavDestination(
+    val tab: MainTab,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val NavDestinations = listOf(
+    NavDestination(
+        tab = MainTab.RECENTS,
+        labelRes = R.string.nav_recents,
+        selectedIcon = Icons.Filled.History,
+        unselectedIcon = Icons.Outlined.History,
+        testTag = "nav_recents"
+    ),
+    NavDestination(
+        tab = MainTab.CONTACTS,
+        labelRes = R.string.nav_contacts,
+        selectedIcon = Icons.Filled.Contacts,
+        unselectedIcon = Icons.Outlined.Contacts,
+        testTag = "nav_contacts"
+    ),
+    NavDestination(
+        tab = MainTab.DIALPAD,
+        labelRes = R.string.nav_dialpad,
+        selectedIcon = Icons.Filled.Dialpad,
+        unselectedIcon = Icons.Outlined.Dialpad,
+        testTag = "nav_dialpad"
+    ),
+    NavDestination(
+        tab = MainTab.BALANCES,
+        labelRes = R.string.nav_balances,
+        selectedIcon = Icons.Filled.AccountBalanceWallet,
+        unselectedIcon = Icons.Outlined.AccountBalanceWallet,
+        testTag = "nav_balances"
+    )
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: DialLinkViewModel = viewModel()
+            val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+
+            DialLinkTheme(themeMode = preferences.themeMode) {
+                DialLinkApp(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialLinkApp(viewModel: DialLinkViewModel) {
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val filteredLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val filteredContacts by viewModel.filteredContacts.collectAsStateWithLifecycle()
+    val dialpadMatches by viewModel.dialpadMatches.collectAsStateWithLifecycle()
+    val dialedNumber by viewModel.dialedNumber.collectAsStateWithLifecycle()
+    val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
+    val historySearch by viewModel.historySearch.collectAsStateWithLifecycle()
+    val contactsFilter by viewModel.contactsFilter.collectAsStateWithLifecycle()
+    val contactsSearch by viewModel.contactsSearch.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val permissionPromptDismissed by viewModel.isContactsPermissionPromptDismissed.collectAsStateWithLifecycle()
+
+    var showAddEditAccountSheet by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
+    var showAnalyticsSheet by remember { mutableStateOf(false) }
+    var selectedCallDetail by remember { mutableStateOf<CallLogEntity?>(null) }
+
+    var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+
+    var hasContactsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPermission = granted
+        if (granted) {
+            viewModel.syncPhoneContacts()
+        } else {
+            viewModel.dismissContactsPermissionPrompt()
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pendingCallTarget?.let { (number, name) ->
+            pendingCallTarget = null
+            viewModel.placeSipCall(number, name, hasMicPermission = granted)
+        }
+    }
+
+    fun initiateSipCall(number: String, name: String?) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted || accounts.isEmpty()) {
+            viewModel.placeSipCall(number, name, hasMicPermission = granted)
+        } else {
+            pendingCallTarget = number to name
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarMessage.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // Back gesture returns secondary tabs back to Recents
+    BackHandler(enabled = selectedTab != MainTab.RECENTS && !activeCall.isVisible) {
+        viewModel.selectTab(MainTab.RECENTS)
+    }
+
+    val totalBalance = remember(accounts) { accounts.sumOf { it.balance } }
+    val totalMinutes = remember(accounts) { accounts.sumOf { it.estimatedMinutes } }
+    val primaryCurrency = remember(accounts, preferences.currencySymbol) {
+        accounts.firstOrNull { it.isActive }?.currencySymbol
+            ?: accounts.firstOrNull()?.currencySymbol
+            ?: preferences.currencySymbol
+    }
+    val anyRegistered = remember(accounts) {
+        accounts.any { it.statusEnum == SipRegistrationStatus.REGISTERED }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail && !activeCall.isVisible) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        NavDestinations.forEach { dest ->
+                            val selected = selectedTab == dest.tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(dest.tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail && !activeCall.isVisible) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        NavDestinations.forEach { dest ->
+                            val selected = selectedTab == dest.tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(dest.tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.background),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Persistent top brand bar + live balance & minutes pill
+                    DialLinkTopHeader(
+                        totalBalance = totalBalance,
+                        totalMinutes = totalMinutes,
+                        currencySymbol = primaryCurrency,
+                        isRegistered = anyRegistered,
+                        hasAccounts = accounts.isNotEmpty(),
+                        onBalanceClick = { viewModel.selectTab(MainTab.BALANCES) },
+                        modifier = Modifier.widthIn(max = 720.dp)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(max = 720.dp)
+                            .fillMaxSize()
+                    ) {
+                        when (selectedTab) {
+                            MainTab.RECENTS -> RecentsScreen(
+                                callLogs = filteredLogs,
+                                favorites = favorites,
+                                searchQuery = historySearch,
+                                activeFilter = historyFilter,
+                                themeMode = preferences.themeMode,
+                                onSearchChange = viewModel::setHistorySearch,
+                                onFilterChange = viewModel::setHistoryFilter,
+                                onClearAll = viewModel::clearAllCallLogs,
+                                onDeleteLog = viewModel::deleteCallLog,
+                                onCallClick = ::initiateSipCall,
+                                onLogClick = { selectedCallDetail = it },
+                                onOpenAnalytics = { showAnalyticsSheet = true },
+                                onToggleTheme = viewModel::toggleQuickTheme,
+                                onOpenDialpad = { viewModel.selectTab(MainTab.DIALPAD) }
+                            )
+
+                            MainTab.CONTACTS -> ContactsScreen(
+                                contacts = filteredContacts,
+                                searchQuery = contactsSearch,
+                                activeFilter = contactsFilter,
+                                hasContactsPermission = hasContactsPermission,
+                                showPermissionBanner = !permissionPromptDismissed,
+                                onSearchChange = viewModel::setContactsSearch,
+                                onFilterChange = viewModel::setContactsFilter,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onCallClick = ::initiateSipCall,
+                                onRequestContactsPermission = {
+                                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                },
+                                onSyncContacts = viewModel::syncPhoneContacts,
+                                onAddContact = viewModel::addOrUpdateContact
+                            )
+
+                            MainTab.DIALPAD -> DialpadScreen(
+                                dialedNumber = dialedNumber,
+                                matchingContacts = dialpadMatches,
+                                accounts = accounts,
+                                onDigitPress = viewModel::appendDialDigit,
+                                onSetNumber = viewModel::setDialedNumber,
+                                onBackspace = viewModel::backspaceDialDigit,
+                                onClearNumber = viewModel::clearDialedNumber,
+                                onSipCall = ::initiateSipCall,
+                                onSimCall = viewModel::placeSimCall,
+                                onSelectAccount = viewModel::setActiveAccount,
+                                onOpenAddAccount = {
+                                    editingAccount = null
+                                    showAddEditAccountSheet = true
+                                }
+                            )
+
+                            MainTab.BALANCES -> BalancesScreen(
+                                accounts = accounts,
+                                preferences = preferences,
+                                onAddAccount = {
+                                    editingAccount = null
+                                    showAddEditAccountSheet = true
+                                },
+                                onEditAccount = { acc ->
+                                    editingAccount = acc
+                                    showAddEditAccountSheet = true
+                                },
+                                onSetActive = viewModel::setActiveAccount,
+                                onRegister = viewModel::registerAccount,
+                                onPing = viewModel::pingAccount,
+                                onTopUp = viewModel::topUpAccount,
+                                onDeleteAccount = viewModel::deleteAccount,
+                                onCurrencyChange = viewModel::setCurrency,
+                                onCodecChange = viewModel::setDefaultCodec,
+                                onDtmfToggle = viewModel::setDtmfTonesEnabled,
+                                onAutoRecordToggle = viewModel::setAutoRecordCalls,
+                                onThemeModeChange = viewModel::setThemeMode
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full-screen Active Call Overlay
+        AnimatedVisibility(
+            visible = activeCall.isVisible,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+        ) {
+            ActiveCallScreen(
+                callState = activeCall,
+                onToggleMute = viewModel::toggleMute,
+                onToggleKeypad = viewModel::toggleInCallKeypad,
+                onToggleSpeaker = viewModel::toggleSpeaker,
+                onToggleHold = viewModel::toggleHold,
+                onToggleRecording = viewModel::toggleRecording,
+                onSendDtmf = viewModel::sendInCallDtmf,
+                onEndCall = viewModel::endActiveCall
+            )
+        }
+    }
+
+    if (showAddEditAccountSheet) {
+        AddEditSipAccountSheet(
+            existingAccount = editingAccount,
+            defaultCurrency = preferences.currencySymbol,
+            defaultCodec = preferences.defaultCodec,
+            onDismiss = {
+                showAddEditAccountSheet = false
+                editingAccount = null
+            },
+            onSave = { id, label, username, domain, port, password, transport, codec, balance, rate, currency, setActive ->
+                viewModel.saveSipAccount(
+                    existingId = id,
+                    label = label,
+                    username = username,
+                    domain = domain,
+                    port = port,
+                    password = password,
+                    transport = transport,
+                    codec = codec,
+                    balance = balance,
+                    ratePerMinute = rate,
+                    currencySymbol = currency,
+                    setActive = setActive
+                )
+                showAddEditAccountSheet = false
+                editingAccount = null
+            }
+        )
+    }
+
+    if (showAnalyticsSheet) {
+        val analytics = remember(allCallLogs) { viewModel.computeAnalytics(allCallLogs) }
+        CallStatsSheet(
+            analytics = analytics,
+            currencySymbol = primaryCurrency,
+            onDismiss = { showAnalyticsSheet = false }
+        )
+    }
+
+    selectedCallDetail?.let { log ->
+        val isFav = favorites.any { it.phoneNumber == log.phoneNumber }
+        CallDetailSheet(
+            log = log,
+            isFavorite = isFav,
+            onDismiss = { selectedCallDetail = null },
+            onSipCall = {
+                selectedCallDetail = null
+                initiateSipCall(log.phoneNumber, log.displayName)
+            },
+            onSimCall = {
+                selectedCallDetail = null
+                viewModel.placeSimCall(log.phoneNumber, log.displayName)
+            },
+            onToggleFavorite = {
+                viewModel.toggleFavoriteByNumber(log.phoneNumber, log.displayName)
+            },
+            onDelete = {
+                viewModel.deleteCallLog(log.id)
+                selectedCallDetail = null
+            }
+        )
+    }
+}

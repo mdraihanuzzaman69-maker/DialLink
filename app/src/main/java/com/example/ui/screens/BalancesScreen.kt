@@ -1,0 +1,705 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.NetworkPing
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.local.AppPreferences
+import com.example.data.local.SipAccountEntity
+import com.example.data.local.SipRegistrationStatus
+import com.example.data.local.ThemeMode
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.formatCurrency
+import com.example.ui.components.formatMinutesSeconds
+import com.example.ui.theme.EmeraldBadgeText
+import com.example.ui.theme.EmeraldContainerLight
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.HoldAmber
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.MissedRed
+import com.example.ui.theme.PlusJakartaSansFamily
+
+@Composable
+fun BalancesScreen(
+    accounts: List<SipAccountEntity>,
+    preferences: AppPreferences,
+    onAddAccount: () -> Unit,
+    onEditAccount: (SipAccountEntity) -> Unit,
+    onSetActive: (Long) -> Unit,
+    onRegister: (SipAccountEntity) -> Unit,
+    onPing: (SipAccountEntity) -> Unit,
+    onTopUp: (SipAccountEntity, Double) -> Unit,
+    onDeleteAccount: (SipAccountEntity) -> Unit,
+    onCurrencyChange: (String) -> Unit,
+    onCodecChange: (String) -> Unit,
+    onDtmfToggle: (Boolean) -> Unit,
+    onAutoRecordToggle: (Boolean) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var topUpTarget by remember { mutableStateOf<SipAccountEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<SipAccountEntity?>(null) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Section Header (matches screenshot 3)
+        item(key = "balances_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = stringResource(R.string.balances_title),
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.balances_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    onClick = onAddAccount,
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_sip_account_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_add_sip_account),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+
+        if (accounts.isEmpty()) {
+            item(key = "accounts_empty") {
+                EmptyStateCard(
+                    icon = Icons.Filled.AccountBalanceWallet,
+                    title = stringResource(R.string.empty_accounts_title),
+                    subtitle = stringResource(R.string.empty_accounts_subtitle),
+                    primaryActionLabel = stringResource(R.string.action_add_sip_account),
+                    onPrimaryAction = onAddAccount,
+                    modifier = Modifier.padding(horizontal = 0.dp)
+                )
+            }
+        } else {
+            items(accounts, key = { it.id }) { account ->
+                SipAccountBalanceCard(
+                    account = account,
+                    onSetActive = { onSetActive(account.id) },
+                    onRegister = { onRegister(account) },
+                    onPing = { onPing(account) },
+                    onTopUp = { topUpTarget = account },
+                    onEdit = { onEditAccount(account) },
+                    onDelete = { deleteTarget = account }
+                )
+            }
+        }
+
+        // Clean Audio Codecs & Calling Preferences Card (replaces third-party developer card)
+        item(key = "audio_settings_card") {
+            CallingPreferencesCard(
+                preferences = preferences,
+                onCurrencyChange = onCurrencyChange,
+                onCodecChange = onCodecChange,
+                onDtmfToggle = onDtmfToggle,
+                onAutoRecordToggle = onAutoRecordToggle,
+                onThemeModeChange = onThemeModeChange
+            )
+        }
+    }
+
+    topUpTarget?.let { acc ->
+        TopUpBalanceDialog(
+            account = acc,
+            onDismiss = { topUpTarget = null },
+            onConfirm = { amount ->
+                onTopUp(acc, amount)
+                topUpTarget = null
+            }
+        )
+    }
+
+    deleteTarget?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete ${acc.label}?") },
+            text = { Text("This removes the saved SIP credentials and balance tracking for ${acc.sipUri}.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteAccount(acc)
+                        deleteTarget = null
+                    }
+                ) {
+                    Text(stringResource(R.string.action_delete), color = MissedRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SipAccountBalanceCard(
+    account: SipAccountEntity,
+    onSetActive: () -> Unit,
+    onRegister: () -> Unit,
+    onPing: () -> Unit,
+    onTopUp: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val statusColor = when (account.statusEnum) {
+        SipRegistrationStatus.REGISTERED -> EmeraldPrimary
+        SipRegistrationStatus.REGISTERING -> HoldAmber
+        SipRegistrationStatus.AUTH_FAILED, SipRegistrationStatus.ERROR -> MissedRed
+        SipRegistrationStatus.UNREGISTERED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (account.isActive) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = EmeraldPrimary.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(22.dp)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .testTag("sip_account_card_${account.id}"),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = account.label,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (account.isActive) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = EmeraldContainerLight
+                            ) {
+                                Text(
+                                    text = "Active",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldBadgeText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = account.sipUri,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Registration status dot
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(statusColor.copy(alpha = 0.12f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    if (account.statusEnum == SipRegistrationStatus.REGISTERING) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(10.dp),
+                            strokeWidth = 1.5.dp,
+                            color = statusColor
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(statusColor)
+                        )
+                    }
+                    Text(
+                        text = when (account.statusEnum) {
+                            SipRegistrationStatus.REGISTERED -> "Online"
+                            SipRegistrationStatus.REGISTERING -> "Syncing"
+                            SipRegistrationStatus.AUTH_FAILED -> "Auth Error"
+                            SipRegistrationStatus.ERROR -> "Offline"
+                            SipRegistrationStatus.UNREGISTERED -> "Ready"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Big Emerald Balance + Blue Approx Minutes (matches screenshot 3)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = formatCurrency(account.balance, account.currencySymbol),
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 30.sp,
+                    color = EmeraldPrimary,
+                    letterSpacing = (-0.8).sp
+                )
+                Text(
+                    text = "≈ ${formatMinutesSeconds(account.estimatedMinutes)}",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            val rateCaption = if (account.currencySymbol == "৳" && account.ratePerMinute < 1.0) {
+                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • ${account.transport} • ${account.preferredCodec}"
+            } else {
+                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • ${account.transport} • ${account.preferredCodec}"
+            }
+            Text(
+                text = rateCaption,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (account.lastStatusMessage.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = account.lastStatusMessage,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Action row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onRegister) {
+                        Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_register), fontSize = 12.sp)
+                    }
+                    TextButton(onClick = onPing) {
+                        Icon(Icons.Filled.NetworkPing, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_ping), fontSize = 12.sp)
+                    }
+                    TextButton(onClick = onTopUp) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_top_up), fontSize = 12.sp)
+                    }
+                }
+                Row {
+                    if (!account.isActive) {
+                        IconButton(onClick = onSetActive) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "Set active account",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onEdit) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.action_edit),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.action_delete),
+                            tint = MissedRed.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallingPreferencesCard(
+    preferences: AppPreferences,
+    onCurrencyChange: (String) -> Unit,
+    onCodecChange: (String) -> Unit,
+    onDtmfToggle: (Boolean) -> Unit,
+    onAutoRecordToggle: (Boolean) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit
+) {
+    val currencies = listOf("৳", "$", "€", "₹")
+    val codecs = listOf("PCMU" to "G.711u", "PCMA" to "G.711a")
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Currency selector
+            Text(
+                text = "Billing Currency",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                currencies.forEach { symbol ->
+                    val selected = preferences.currencySymbol == symbol
+                    Surface(
+                        onClick = { onCurrencyChange(symbol) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = symbol,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Default Audio Codec
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.GraphicEq,
+                    contentDescription = null,
+                    tint = EmeraldPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Preferred VoIP Codec",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                codecs.forEach { (code, label) ->
+                    val selected = preferences.defaultCodec == code
+                    Surface(
+                        onClick = { onCodecChange(code) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = "$code ($label)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Appearance Theme
+            Text(
+                text = "Appearance",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    val selected = preferences.themeMode == mode
+                    Surface(
+                        onClick = { onThemeModeChange(mode) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = mode.name.lowercase().replaceFirstChar { it.uppercase() },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Switches
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onDtmfToggle(!preferences.dtmfTonesEnabled) }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Dialpad DTMF Tones", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Play keypad feedback tones when dialing",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.dtmfTonesEnabled,
+                    onCheckedChange = onDtmfToggle,
+                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPrimary)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onAutoRecordToggle(!preferences.autoRecordCalls) }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-record SIP Calls", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Save WAV recordings privately on this device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.autoRecordCalls,
+                    onCheckedChange = onAutoRecordToggle,
+                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPrimary)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopUpBalanceDialog(
+    account: SipAccountEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    var amountText by remember { mutableStateOf("50") }
+    val presets = listOf("20", "50", "100", "200")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Top up ${account.label}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Current balance: ${formatCurrency(account.balance, account.currencySymbol)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Amount (${account.currencySymbol})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    presets.forEach { preset ->
+                        Surface(
+                            onClick = { amountText = preset },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = "+${account.currencySymbol}$preset",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val value = amountText.toDoubleOrNull() ?: 0.0
+                    if (value > 0.0) onConfirm(value)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+            ) {
+                Text("Add Balance")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
