@@ -161,6 +161,51 @@ class SipCallManager private constructor(private val appContext: Context) {
         return result
     }
 
+    suspend fun switchToAccount(newAccount: SipAccountEntity, silent: Boolean = false): Boolean {
+        if (_activeCall.value.phase != CallPhase.IDLE) {
+            _snackbarMessage.emit("End the current call before switching SIP accounts")
+            return false
+        }
+        stopServiceLoops()
+        registeredAccount = null
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            sipEngine.close()
+        }
+        val all = repository.accounts.first()
+        all.filter { it.id != newAccount.id }.forEach { other ->
+            repository.updateRegistrationStatus(
+                accountId = other.id,
+                status = SipRegistrationStatus.UNREGISTERED.name,
+                message = "Standby • Tap to switch",
+                latencyMs = other.lastLatencyMs,
+                registeredAt = other.lastRegisteredAt
+            )
+        }
+        repository.setActiveAccount(newAccount.id)
+        startForegroundServiceIfNeeded(true)
+        registerAccount(newAccount.copy(isActive = true), silent = silent)
+        return true
+    }
+
+    suspend fun onAccountDeleted(deletedAccount: SipAccountEntity) {
+        val remaining = repository.accounts.first()
+        if (registeredAccount?.id == deletedAccount.id || remaining.isEmpty()) {
+            stopServiceLoops()
+            registeredAccount = null
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                sipEngine.close()
+            }
+        }
+        if (remaining.isEmpty()) {
+            startForegroundServiceIfNeeded(false)
+            _serviceStatus.value = "No SIP account configured"
+        } else if (remaining.none { it.isActive } || deletedAccount.isActive) {
+            val fallback = remaining.first()
+            repository.setActiveAccount(fallback.id)
+            registerAccount(fallback.copy(isActive = true), silent = true)
+        }
+    }
+
     private fun startBackgroundLoops(account: SipAccountEntity) {
         registeredAccount = account
         if (keepAliveJob?.isActive != true) {

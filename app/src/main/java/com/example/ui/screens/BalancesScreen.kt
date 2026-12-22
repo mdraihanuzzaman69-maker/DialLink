@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -96,7 +98,7 @@ fun BalancesScreen(
     serviceStatus: String,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onRecharge: () -> Unit,
+    onRecharge: (SipAccountEntity) -> Unit,
     onSyncCdr: () -> Unit,
     onCdrRowClick: (CdrRecord) -> Unit,
     onAddAccount: () -> Unit,
@@ -118,26 +120,35 @@ fun BalancesScreen(
     var topUpTarget by remember { mutableStateOf<SipAccountEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<SipAccountEntity?>(null) }
 
+    val activeAcc = remember(accounts) {
+        accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+    }
+    val maxReached = accounts.size >= 3
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Section Header (matches screenshot 3)
+        // Section Header
         item(key = "balances_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.balances_title),
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = stringResource(R.string.balances_subtitle),
+                        text = if (accounts.isEmpty()) {
+                            stringResource(R.string.balances_subtitle)
+                        } else {
+                            "${accounts.size}/3 SIP accounts • Switch anytime"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -147,19 +158,36 @@ fun BalancesScreen(
                     Surface(
                         onClick = onAddAccount,
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.primary,
+                        color = if (maxReached) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (maxReached) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("add_sip_account_button")
                     ) {
                         Text(
-                            text = stringResource(R.string.action_add_sip_account),
+                            text = if (maxReached) "3/3 Saved" else stringResource(R.string.action_add_sip_account),
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
                 }
+            }
+        }
+
+        if (accounts.size > 1) {
+            item(key = "account_switcher_strip") {
+                AccountSwitcherStrip(
+                    accounts = accounts,
+                    onSelectAccount = onSetActive
+                )
             }
         }
 
@@ -193,16 +221,18 @@ fun BalancesScreen(
             }
         }
 
-        // Direct Recharge option linking to https://amarip.net/#recharge
-        item(key = "recharge_card") {
-            RechargeCard(onRecharge = onRecharge)
+        // Dynamic Recharge card opening the active provider's recharge/portal URL
+        if (activeAcc != null && activeAcc.rechargeUrl.isNotBlank()) {
+            item(key = "recharge_card") {
+                RechargeCard(
+                    account = activeAcc,
+                    onRecharge = { onRecharge(activeAcc) }
+                )
+            }
         }
 
         // Recent CDR table (DATE | CALLER | CALLEE | DURATION | COST | STATUS)
         item(key = "recent_cdr_card") {
-            val activeAcc = remember(accounts) {
-                accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
-            }
             val isAnySyncing = activeAcc != null && syncingBalanceIds.contains(activeAcc.id)
             RecentCdrCard(
                 remoteCdrRows = remoteCdrRows,
@@ -268,7 +298,101 @@ fun BalancesScreen(
 }
 
 @Composable
-private fun RechargeCard(onRecharge: () -> Unit) {
+private fun AccountSwitcherStrip(
+    accounts: List<SipAccountEntity>,
+    onSelectAccount: (Long) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sip_account_switcher"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Switch Active SIP Line",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${accounts.size}/3 slots used",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                accounts.forEach { acc ->
+                    val dotColor = when {
+                        acc.isActive && acc.statusEnum == SipRegistrationStatus.REGISTERED -> EmeraldPrimary
+                        acc.statusEnum == SipRegistrationStatus.REGISTERING -> HoldAmber
+                        acc.isActive && (acc.statusEnum == SipRegistrationStatus.ERROR || acc.statusEnum == SipRegistrationStatus.AUTH_FAILED) -> MissedRed
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    }
+                    Surface(
+                        onClick = { onSelectAccount(acc.id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (acc.isActive) EmeraldContainerLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .then(
+                                if (acc.isActive) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = EmeraldPrimary.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                } else Modifier
+                            )
+                            .testTag("switch_sip_pill_${acc.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = acc.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (acc.isActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (acc.isActive) EmeraldBadgeText else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RechargeCard(
+    account: SipAccountEntity,
+    onRecharge: () -> Unit
+) {
+    val host = account.portalHost.ifBlank { "provider portal" }
     Surface(
         onClick = onRecharge,
         modifier = Modifier
@@ -316,7 +440,7 @@ private fun RechargeCard(onRecharge: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(R.string.recharge_subtitle),
+                        text = "$host • Instant online recharge",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -468,7 +592,7 @@ private fun SipAccountBalanceCard(
                             SipRegistrationStatus.REGISTERING -> "Syncing"
                             SipRegistrationStatus.AUTH_FAILED -> "Auth Error"
                             SipRegistrationStatus.ERROR -> "Offline"
-                            SipRegistrationStatus.UNREGISTERED -> "Ready"
+                            SipRegistrationStatus.UNREGISTERED -> if (account.isActive) "Ready" else "Standby"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -535,7 +659,7 @@ private fun SipAccountBalanceCard(
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.Sync,
-                                contentDescription = "Sync balance from amarip.net",
+                                contentDescription = "Sync balance from ${account.portalHost.ifBlank { "provider" }}",
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -636,15 +760,34 @@ private fun SipAccountBalanceCard(
                         Text(stringResource(R.string.action_top_up), fontSize = 12.sp, maxLines = 1)
                     }
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!account.isActive) {
-                        IconButton(onClick = onSetActive) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "Set active account",
-                                tint = EmeraldPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        Surface(
+                            onClick = onSetActive,
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldContainerLight,
+                            contentColor = EmeraldBadgeText,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("activate_sip_button_${account.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Switch to ${account.label}",
+                                    tint = EmeraldBadgeText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Switch",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onEdit) {

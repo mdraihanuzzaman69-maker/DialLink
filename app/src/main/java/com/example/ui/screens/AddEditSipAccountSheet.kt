@@ -66,11 +66,15 @@ fun AddEditSipAccountSheet(
         balance: Double,
         ratePerMinute: Double,
         currencySymbol: String,
-        setActive: Boolean
+        setActive: Boolean,
+        portalUrl: String
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var portalUrl by remember(existingAccount) {
+        mutableStateOf(existingAccount?.portalUrl?.ifBlank { existingAccount.effectivePortalUrl }.orEmpty())
+    }
     var label by remember(existingAccount) { mutableStateOf(existingAccount?.label.orEmpty()) }
     var username by remember(existingAccount) { mutableStateOf(existingAccount?.username.orEmpty()) }
     var domain by remember(existingAccount) { mutableStateOf(existingAccount?.domain.orEmpty()) }
@@ -110,9 +114,23 @@ fun AddEditSipAccountSheet(
             )
 
             OutlinedTextField(
+                value = portalUrl,
+                onValueChange = { portalUrl = it },
+                label = { Text("Provider Website URL (e.g. amarip.net)") },
+                supportingText = {
+                    Text("Used to auto-sync balance, Recent CDR & recharge link for any SIP provider.")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sip_portal_url_input")
+            )
+
+            OutlinedTextField(
                 value = label,
                 onValueChange = { label = it },
-                label = { Text("Account Name (e.g. Personal SIP)") },
+                label = { Text("Account Name (optional)") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -266,7 +284,8 @@ fun AddEditSipAccountSheet(
                         balanceText.toDoubleOrNull() ?: 0.0,
                         rateText.toDoubleOrNull() ?: 0.30,
                         existingAccount?.currencySymbol ?: defaultCurrency,
-                        setActive
+                        setActive,
+                        portalUrl
                     )
                 },
                 enabled = canSave,

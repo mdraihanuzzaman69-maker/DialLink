@@ -13,6 +13,8 @@ import com.example.data.local.ContactEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
+import com.example.data.local.extractPortalHost
+import com.example.data.local.normalizePortalUrl
 import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.data.remote.BalanceSyncResult
 import com.example.sip.SipCallManager
@@ -94,6 +96,10 @@ data class CallAnalytics(
 )
 
 class DialLinkViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        const val MAX_SIP_ACCOUNTS = 3
+    }
+
     private val callManager = SipCallManager.getInstance(application)
     private val repository = callManager.repository
     private val prefsRepo = callManager.prefsRepo
@@ -286,6 +292,10 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         _dialedNumber.value = ""
     }
 
+    fun notifyMaxAccountsReached() {
+        callManager.emitMessage("Maximum $MAX_SIP_ACCOUNTS SIP accounts allowed — delete one to add another")
+    }
+
     fun saveSipAccount(
         existingId: Long = 0L,
         label: String,
@@ -299,13 +309,27 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         ratePerMinute: Double,
         currencySymbol: String,
         setActive: Boolean,
+        portalUrl: String = "",
         autoRegister: Boolean = true
     ) {
         viewModelScope.launch {
+            if (existingId == 0L && accounts.value.size >= MAX_SIP_ACCOUNTS) {
+                notifyMaxAccountsReached()
+                return@launch
+            }
             val existing = if (existingId > 0L) repository.getAccountById(existingId) else null
+            val previousActiveId = accounts.value.firstOrNull { it.isActive }?.id
+            val cleanPortalUrl = normalizePortalUrl(portalUrl)
+            val portalHostLabel = extractPortalHost(cleanPortalUrl)
+            val fallbackLabel = when {
+                portalHostLabel.isNotBlank() -> portalHostLabel
+                domain.trim().isNotBlank() -> domain.trim()
+                else -> "SIP Account"
+            }
+            val shouldBeActive = setActive || accounts.value.isEmpty() || existing?.isActive == true
             val account = SipAccountEntity(
                 id = existingId,
-                label = label.trim().ifEmpty { "SIP Account" },
+                label = label.trim().ifEmpty { fallbackLabel },
                 username = username.trim(),
                 domain = domain.trim(),
                 port = port.coerceIn(1, 65535),
@@ -315,37 +339,59 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 balance = balance.coerceAtLeast(0.0),
                 ratePerMinute = ratePerMinute.coerceAtLeast(0.0),
                 currencySymbol = currencySymbol,
-                isActive = setActive || accounts.value.isEmpty(),
+                isActive = shouldBeActive,
                 registrationStatus = existing?.registrationStatus ?: SipRegistrationStatus.UNREGISTERED.name,
-                lastStatusMessage = existing?.lastStatusMessage ?: "Ready to register",
+                lastStatusMessage = existing?.lastStatusMessage ?: if (shouldBeActive) "Ready to register" else "Standby • Tap to switch",
                 lastLatencyMs = existing?.lastLatencyMs,
                 lastRegisteredAt = existing?.lastRegisteredAt,
-                createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                portalUrl = cleanPortalUrl
             )
-            val savedId = repository.saveAccount(account, setActive || accounts.value.isEmpty())
+            val savedId = repository.saveAccount(account, shouldBeActive)
             val finalAccount = account.copy(id = if (existingId > 0L) existingId else savedId)
             callManager.emitMessage("Saved ${finalAccount.label}")
             callManager.startForegroundServiceIfNeeded(true)
-            if (autoRegister) {
-                registerAccount(finalAccount)
+
+            val portalChanged = existing != null && existing.effectivePortalUrl != finalAccount.effectivePortalUrl
+            if (shouldBeActive) {
+                if (previousActiveId != finalAccount.id || portalChanged) {
+                    _remoteCdrRows.value = emptyList()
+                }
+                if (autoRegister) {
+                    if (previousActiveId != null && previousActiveId != finalAccount.id) {
+                        callManager.switchToAccount(finalAccount, silent = false)
+                    } else {
+                        registerAccount(finalAccount)
+                    }
+                }
+                if (finalAccount.effectivePortalUrl.isNotBlank()) {
+                    syncBalanceFromAmarIp(finalAccount, silent = true)
+                }
             }
-            syncBalanceFromAmarIp(finalAccount, silent = true)
         }
     }
 
     fun syncBalanceFromAmarIp(account: SipAccountEntity, silent: Boolean = false) {
         if (_syncingBalanceIds.value.contains(account.id)) return
+        val portalUrl = account.effectivePortalUrl
+        if (portalUrl.isBlank()) {
+            val note = "No provider website URL set — edit account to add"
+            _balanceSyncNotes.update { it + (account.id to note) }
+            if (!silent) callManager.emitMessage(note)
+            return
+        }
+        val host = account.portalHost.ifBlank { "provider" }
         viewModelScope.launch {
             _syncingBalanceIds.update { it + account.id }
             _balanceNeedsVerifyIds.update { it - account.id }
-            _balanceSyncNotes.update { it + (account.id to "Connecting to amarip.net…") }
+            _balanceSyncNotes.update { it + (account.id to "Connecting to $host…") }
 
-            when (val result = amarIpFetcher.fetchBalance(account.username, account.password)) {
+            when (val result = amarIpFetcher.fetchBalance(account.username, account.password, portalUrl)) {
                 is BalanceSyncResult.Success -> {
                     _syncingBalanceIds.update { it - account.id }
                     repository.setBalance(account.id, result.balance)
                     val formatted = "${account.currencySymbol}${String.format("%.2f", result.balance)}"
-                    _balanceSyncNotes.update { it + (account.id to "Synced from amarip.net • $formatted") }
+                    _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted") }
                     if (!silent) {
                         callManager.emitMessage("Balance updated: $formatted")
                     }
@@ -368,9 +414,17 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     fun syncCdrFromAmarIp(account: SipAccountEntity? = null) {
         val target = account ?: accounts.value.firstOrNull { it.isActive } ?: accounts.value.firstOrNull() ?: return
         if (_syncingBalanceIds.value.contains(target.id)) return
+        val portalUrl = target.effectivePortalUrl
+        if (portalUrl.isBlank()) {
+            val note = "Edit ${target.label} to add its website URL for CDR sync"
+            _balanceSyncNotes.update { it + (target.id to note) }
+            callManager.emitMessage(note)
+            return
+        }
+        val host = target.portalHost.ifBlank { "provider" }
         _syncingBalanceIds.update { it + target.id }
         _balanceNeedsVerifyIds.update { it - target.id }
-        _balanceSyncNotes.update { it + (target.id to "Loading balance & Recent CDR from amarip.net…") }
+        _balanceSyncNotes.update { it + (target.id to "Loading balance & Recent CDR from $host…") }
         _webFallbackAccount.value = target
     }
 
@@ -383,15 +437,17 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         _webFallbackAccount.value = null
         _syncingBalanceIds.update { it - account.id }
         _balanceNeedsVerifyIds.update { it - account.id }
-        if (cdrRows.isNotEmpty()) {
+        val activeId = accounts.value.firstOrNull { it.isActive }?.id ?: accounts.value.firstOrNull()?.id
+        if (cdrRows.isNotEmpty() && activeId == account.id) {
             _remoteCdrRows.value = cdrRows
         }
+        val host = account.portalHost.ifBlank { "provider" }
         viewModelScope.launch {
             repository.setBalance(account.id, balance)
             val formatted = "${account.currencySymbol}${String.format("%.2f", balance)}"
             val cdrSuffix = if (cdrRows.isNotEmpty()) " • ${cdrRows.size} CDR rows" else ""
-            _balanceSyncNotes.update { it + (account.id to "Synced from amarip.net • $formatted$cdrSuffix") }
-            callManager.emitMessage("Synced from amarip.net: $formatted$cdrSuffix")
+            _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted$cdrSuffix") }
+            callManager.emitMessage("Synced from $host: $formatted$cdrSuffix")
         }
     }
 
@@ -404,20 +460,39 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun syncActiveAccountBalanceOnLaunch() {
         val active = accounts.value.firstOrNull { it.isActive } ?: accounts.value.firstOrNull() ?: return
-        syncBalanceFromAmarIp(active, silent = true)
+        if (active.effectivePortalUrl.isNotBlank()) {
+            syncBalanceFromAmarIp(active, silent = true)
+        }
     }
 
     fun setActiveAccount(accountId: Long) {
         viewModelScope.launch {
-            repository.setActiveAccount(accountId)
-            callManager.ensureActiveAccountListening()
-            callManager.emitMessage("Active SIP account updated")
+            val target = accounts.value.firstOrNull { it.id == accountId } ?: return@launch
+            if (target.isActive && target.statusEnum == SipRegistrationStatus.REGISTERED) {
+                callManager.emitMessage("${target.label} is already online")
+                return@launch
+            }
+            val switched = callManager.switchToAccount(target, silent = false)
+            if (switched) {
+                _webFallbackAccount.value = null
+                _remoteCdrRows.value = emptyList()
+                if (target.effectivePortalUrl.isNotBlank()) {
+                    syncBalanceFromAmarIp(target.copy(isActive = true), silent = true)
+                }
+            }
         }
     }
 
     fun deleteAccount(account: SipAccountEntity) {
         viewModelScope.launch {
+            if (account.isActive) {
+                _remoteCdrRows.value = emptyList()
+            }
+            if (_webFallbackAccount.value?.id == account.id) {
+                _webFallbackAccount.value = null
+            }
             repository.deleteAccount(account)
+            callManager.onAccountDeleted(account)
             callManager.emitMessage("Deleted ${account.label}")
         }
     }
@@ -431,10 +506,23 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun registerAccount(account: SipAccountEntity) {
         viewModelScope.launch {
+            if (!account.isActive) {
+                val switched = callManager.switchToAccount(account, silent = false)
+                if (switched) {
+                    _webFallbackAccount.value = null
+                    _remoteCdrRows.value = emptyList()
+                    if (account.effectivePortalUrl.isNotBlank()) {
+                        syncBalanceFromAmarIp(account.copy(isActive = true), silent = true)
+                    }
+                }
+                return@launch
+            }
             val result = callManager.registerAccount(account, silent = false)
             if (result.success) {
                 callManager.startForegroundServiceIfNeeded(true)
-                syncBalanceFromAmarIp(account, silent = true)
+                if (account.effectivePortalUrl.isNotBlank()) {
+                    syncBalanceFromAmarIp(account, silent = true)
+                }
             }
         }
     }

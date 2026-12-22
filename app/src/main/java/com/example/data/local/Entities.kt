@@ -2,6 +2,8 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import java.net.URI
+import java.util.Locale
 
 enum class SipRegistrationStatus {
     UNREGISTERED,
@@ -29,7 +31,8 @@ data class SipAccountEntity(
     val lastStatusMessage: String = "Not registered yet",
     val lastLatencyMs: Long? = null,
     val lastRegisteredAt: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val portalUrl: String = ""
 ) {
     val sipUri: String
         get() = "$username@$domain:$port"
@@ -40,6 +43,63 @@ data class SipAccountEntity(
     val statusEnum: SipRegistrationStatus
         get() = runCatching { SipRegistrationStatus.valueOf(registrationStatus) }
             .getOrDefault(SipRegistrationStatus.UNREGISTERED)
+
+    val effectivePortalUrl: String
+        get() {
+            val cleaned = normalizePortalUrl(portalUrl)
+            if (cleaned.isNotBlank()) return cleaned
+            return if (
+                label.contains("bangla call", ignoreCase = true) ||
+                domain.trim() == "103.170.231.10"
+            ) {
+                "https://amarip.net"
+            } else {
+                ""
+            }
+        }
+
+    val portalHost: String
+        get() = extractPortalHost(effectivePortalUrl)
+
+    val rechargeUrl: String
+        get() {
+            val base = effectivePortalUrl
+            if (base.isBlank()) return ""
+            return if (portalHost.equals("amarip.net", ignoreCase = true)) {
+                "https://amarip.net/#recharge"
+            } else {
+                base
+            }
+        }
+}
+
+fun normalizePortalUrl(raw: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isBlank()) return ""
+    val withScheme = if (
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    return runCatching {
+        val uri = URI(withScheme)
+        val host = uri.host
+        if (host.isNullOrBlank()) "" else withScheme.trimEnd('/')
+    }.getOrDefault("")
+}
+
+fun extractPortalHost(rawUrl: String): String {
+    val normalized = normalizePortalUrl(rawUrl)
+    if (normalized.isBlank()) return ""
+    return runCatching {
+        URI(normalized).host
+            ?.removePrefix("www.")
+            ?.lowercase(Locale.US)
+            .orEmpty()
+    }.getOrDefault("")
 }
 
 enum class CallDirection {

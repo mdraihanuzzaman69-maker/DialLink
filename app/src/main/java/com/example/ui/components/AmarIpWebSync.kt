@@ -44,10 +44,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.ui.theme.EmeraldPrimary
+import com.example.data.local.extractPortalHost
+import com.example.data.local.normalizePortalUrl
 import org.json.JSONArray
 import org.json.JSONObject
-
-private const val AMARIP_URL = "https://amarip.net"
 
 private const val EXTRACT_CDR_JS_SNIPPET = """
 function extractCdrRows() {
@@ -181,25 +181,32 @@ private fun decodeJsString(raw: String?): String {
 
 /**
  * Tiny invisible Chromium WebView mounted while syncing balance and Recent CDR rows
- * from amarip.net after plain OkHttp couldn't execute the portal's JavaScript/AJAX flow.
+ * from the active SIP provider's website after plain OkHttp couldn't execute the portal's JavaScript/AJAX flow.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun HiddenAmarIpWebSync(
+    portalUrl: String,
     username: String,
     password: String,
     onBalanceFound: (Double, String, List<CdrRecord>) -> Unit,
     onNeedsManualVerify: (String) -> Unit
 ) {
-    var finished by remember(username, password) { mutableStateOf(false) }
+    val cleanUrl = remember(portalUrl) { normalizePortalUrl(portalUrl) }
+    val host = remember(cleanUrl) { extractPortalHost(cleanUrl).ifBlank { "provider" } }
+    var finished by remember(cleanUrl, username, password) { mutableStateOf(false) }
     val handler = remember { Handler(Looper.getMainLooper()) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    DisposableEffect(username, password) {
+    DisposableEffect(cleanUrl, username, password) {
+        if (cleanUrl.isBlank()) {
+            finished = true
+            onNeedsManualVerify("Add a provider website URL to sync")
+        }
         val timeoutRunnable = Runnable {
             if (!finished) {
                 finished = true
-                onNeedsManualVerify("Tap Verify to sign in once on amarip.net")
+                onNeedsManualVerify("Tap Verify to sign in once on $host")
             }
         }
         handler.postDelayed(timeoutRunnable, 18_000L)
@@ -212,6 +219,8 @@ fun HiddenAmarIpWebSync(
             webViewRef = null
         }
     }
+
+    if (cleanUrl.isBlank()) return
 
     AndroidView(
         modifier = Modifier
@@ -245,7 +254,7 @@ fun HiddenAmarIpWebSync(
                         when (state) {
                             "captcha" -> {
                                 finished = true
-                                onNeedsManualVerify("amarip.net needs verification — tap Verify")
+                                onNeedsManualVerify("$host needs verification — tap Verify")
                             }
                             "ready" -> {
                                 val found = AmarIpBalanceFetcher.extractBalanceFromPlainText(text)
@@ -270,7 +279,7 @@ fun HiddenAmarIpWebSync(
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1300L)
                                 } else {
                                     finished = true
-                                    onNeedsManualVerify("Tap Verify to complete amarip.net login")
+                                    onNeedsManualVerify("Tap Verify to complete $host login")
                                 }
                             }
                             else -> {
@@ -293,7 +302,7 @@ fun HiddenAmarIpWebSync(
                         }
                     }
                 }
-                loadUrl(AMARIP_URL)
+                loadUrl(cleanUrl)
             }
         }
     )
@@ -307,15 +316,18 @@ fun HiddenAmarIpWebSync(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun AmarIpVerifySheet(
+    portalUrl: String,
     username: String,
     password: String,
     onBalanceFound: (Double, String, List<CdrRecord>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val cleanUrl = remember(portalUrl) { normalizePortalUrl(portalUrl) }
+    val host = remember(cleanUrl) { extractPortalHost(cleanUrl).ifBlank { "provider" } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var statusText by remember { mutableStateOf("Sign in to amarip.net once to sync balance & CDR") }
+    var statusText by remember(host) { mutableStateOf("Sign in to $host once to sync balance & CDR") }
     var synced by remember { mutableStateOf(false) }
 
     fun scanBalanceAndCdr(view: WebView?) {
@@ -357,7 +369,7 @@ fun AmarIpVerifySheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Verify amarip.net",
+                        text = "Verify $host",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
@@ -438,7 +450,7 @@ fun AmarIpVerifySheet(
                                     scanBalanceAndCdr(view)
                                 }
                             }
-                            loadUrl(AMARIP_URL)
+                            loadUrl(cleanUrl)
                         }
                     }
                 )

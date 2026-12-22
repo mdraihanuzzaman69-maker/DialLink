@@ -56,7 +56,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Unified Call Detail Record model matching amarip.net's Recent CDR columns:
+ * Unified Call Detail Record model supporting SIP provider web portals:
  * DATE | CALLER | CALLEE | DURATION | COST | STATUS
  */
 data class CdrRecord(
@@ -126,7 +126,8 @@ fun RecentCdrCard(
     val startIdx = safePage * pageSize
     val endIdx = (startIdx + pageSize).coerceAtMost(rows.size)
     val pageRows = if (rows.isNotEmpty()) rows.subList(startIdx, endIdx) else emptyList()
-    val sourceLabel = if (remoteCdrRows.isNotEmpty()) "amarip.net" else "Local SIP"
+    val providerHost = activeAccount?.portalHost.orEmpty()
+    val sourceLabel = if (remoteCdrRows.isNotEmpty()) providerHost.ifBlank { "Provider" } else "Local SIP"
 
     Surface(
         modifier = modifier
@@ -227,7 +228,11 @@ fun RecentCdrCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No CDR records yet. Make a call or tap Sync to load from amarip.net.",
+                        text = if (providerHost.isNotBlank()) {
+                            "No CDR records yet. Make a call or tap Sync to load from $providerHost."
+                        } else {
+                            "No CDR records yet. Make a call or add a provider website URL to sync."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -246,7 +251,7 @@ fun RecentCdrCard(
                             shape = RoundedCornerShape(12.dp)
                         )
                 ) {
-                    // Header row matching amarip.net: DATE | CALLER | CALLEE | DURATION | COST | STATUS
+                    // Header row: DATE | CALLER | CALLEE | DURATION | COST | STATUS
                     Row(
                         modifier = Modifier
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))

@@ -370,16 +370,13 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         viewModel.selectTab(MainTab.RECENTS)
     }
 
-    val totalBalance = remember(accounts) { accounts.sumOf { it.balance } }
-    val totalMinutes = remember(accounts) { accounts.sumOf { it.estimatedMinutes } }
-    val primaryCurrency = remember(accounts, preferences.currencySymbol) {
-        accounts.firstOrNull { it.isActive }?.currencySymbol
-            ?: accounts.firstOrNull()?.currencySymbol
-            ?: preferences.currencySymbol
+    val activeAccount = remember(accounts) {
+        accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
     }
-    val anyRegistered = remember(accounts) {
-        accounts.any { it.statusEnum == SipRegistrationStatus.REGISTERED }
-    }
+    val totalBalance = activeAccount?.balance ?: 0.0
+    val totalMinutes = activeAccount?.estimatedMinutes ?: 0.0
+    val primaryCurrency = activeAccount?.currencySymbol ?: preferences.currencySymbol
+    val anyRegistered = activeAccount?.statusEnum == SipRegistrationStatus.REGISTERED
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -526,8 +523,12 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 onSimCall = viewModel::placeSimCall,
                                 onSelectAccount = viewModel::setActiveAccount,
                                 onOpenAddAccount = {
-                                    editingAccount = null
-                                    showAddEditAccountSheet = true
+                                    if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                        viewModel.notifyMaxAccountsReached()
+                                    } else {
+                                        editingAccount = null
+                                        showAddEditAccountSheet = true
+                                    }
                                 }
                             )
 
@@ -548,20 +549,23 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
-                                onRecharge = {
-                                    runCatching {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://amarip.net/#recharge")
-                                        ).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                onRecharge = { acc ->
+                                    val url = acc.rechargeUrl
+                                    if (url.isNotBlank()) {
+                                        runCatching {
+                                            val intent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse(url)
+                                            ).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
                                         }
-                                        context.startActivity(intent)
                                     }
                                 },
                                 onSyncCdr = { viewModel.syncCdrFromAmarIp() },
                                 onCdrRowClick = { rec ->
-                                    val activeUser = accounts.firstOrNull { it.isActive }?.username.orEmpty()
+                                    val activeUser = activeAccount?.username.orEmpty()
                                     val numberToCall = if (rec.caller == activeUser && rec.callee != "—") {
                                         rec.callee
                                     } else {
@@ -572,8 +576,12 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                     }
                                 },
                                 onAddAccount = {
-                                    editingAccount = null
-                                    showAddEditAccountSheet = true
+                                    if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                        viewModel.notifyMaxAccountsReached()
+                                    } else {
+                                        editingAccount = null
+                                        showAddEditAccountSheet = true
+                                    }
                                 },
                                 onEditAccount = { acc ->
                                     editingAccount = acc
@@ -652,7 +660,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 showAddEditAccountSheet = false
                 editingAccount = null
             },
-            onSave = { id, label, username, domain, port, password, transport, codec, balance, rate, currency, setActive ->
+            onSave = { id, label, username, domain, port, password, transport, codec, balance, rate, currency, setActive, portalUrl ->
                 viewModel.saveSipAccount(
                     existingId = id,
                     label = label,
@@ -665,7 +673,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                     balance = balance,
                     ratePerMinute = rate,
                     currencySymbol = currency,
-                    setActive = setActive
+                    setActive = setActive,
+                    portalUrl = portalUrl
                 )
                 showAddEditAccountSheet = false
                 editingAccount = null
@@ -706,31 +715,39 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    // Invisible Chromium WebView sync runs while amarip.net requires JS/AJAX execution (balance + Recent CDR)
+    // Invisible Chromium WebView sync runs while provider portal requires JS/AJAX execution (balance + Recent CDR)
     webFallbackAccount?.let { acc ->
-        HiddenAmarIpWebSync(
-            username = acc.username,
-            password = acc.password,
-            onBalanceFound = { balance, raw, cdrRows ->
-                viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
-            },
-            onNeedsManualVerify = { reason ->
-                viewModel.onWebSyncNeedsVerify(acc, reason)
-            }
-        )
+        if (acc.effectivePortalUrl.isNotBlank()) {
+            HiddenAmarIpWebSync(
+                portalUrl = acc.effectivePortalUrl,
+                username = acc.username,
+                password = acc.password,
+                onBalanceFound = { balance, raw, cdrRows ->
+                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
+                },
+                onNeedsManualVerify = { reason ->
+                    viewModel.onWebSyncNeedsVerify(acc, reason)
+                }
+            )
+        }
     }
 
     // One-time verification sheet only opened if user taps "Verify" on the Profile card
     verifyAmarIpAccount?.let { acc ->
-        AmarIpVerifySheet(
-            username = acc.username,
-            password = acc.password,
-            onBalanceFound = { balance, raw, cdrRows ->
-                viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
-                verifyAmarIpAccount = null
-            },
-            onDismiss = { verifyAmarIpAccount = null }
-        )
+        if (acc.effectivePortalUrl.isNotBlank()) {
+            AmarIpVerifySheet(
+                portalUrl = acc.effectivePortalUrl,
+                username = acc.username,
+                password = acc.password,
+                onBalanceFound = { balance, raw, cdrRows ->
+                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
+                    verifyAmarIpAccount = null
+                },
+                onDismiss = { verifyAmarIpAccount = null }
+            )
+        } else {
+            verifyAmarIpAccount = null
+        }
     }
 
     if (showOverlayPromptDialog && !hasOverlayPermission) {

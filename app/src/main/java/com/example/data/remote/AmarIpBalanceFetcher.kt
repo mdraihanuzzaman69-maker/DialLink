@@ -18,14 +18,12 @@ sealed class BalanceSyncResult {
 }
 
 /**
- * Fast HTTPS balance fetcher for https://amarip.net (supports standard PHP/HTML forms,
+ * Fast HTTPS balance fetcher for any SIP provider web portal (supports standard PHP/HTML forms,
  * Laravel CSRF tokens, and common MagnusBilling/VoIP panel endpoints).
  * When the portal uses JavaScript/SPA rendering or session cookies that OkHttp cannot execute,
- * returns [BalanceSyncResult.NeedsWebEngine] so DialLink seamlessly finishes syncing via Chromium WebView.
+ * returns [BalanceSyncResult.NeedsWebEngine] so Dial Sip seamlessly finishes syncing via Chromium WebView.
  */
 class AmarIpBalanceFetcher {
-    private val baseUrl = "https://amarip.net"
-
     private fun createClient(): OkHttpClient {
         val cookieJar = object : CookieJar {
             private val store = mutableMapOf<String, MutableList<Cookie>>()
@@ -53,22 +51,37 @@ class AmarIpBalanceFetcher {
             .build()
     }
 
-    suspend fun fetchBalance(username: String, password: String): BalanceSyncResult =
+    suspend fun fetchBalance(
+        username: String,
+        password: String,
+        portalUrl: String
+    ): BalanceSyncResult =
         withContext(Dispatchers.IO) {
+            val baseUrl = com.example.data.local.normalizePortalUrl(portalUrl)
+            if (baseUrl.isBlank()) {
+                return@withContext BalanceSyncResult.Failure("No provider website URL set")
+            }
+            val host = com.example.data.local.extractPortalHost(baseUrl).ifBlank { "provider" }
+            val origin = runCatching {
+                val uri = URI(baseUrl)
+                val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                "${uri.scheme}://${uri.host}$portPart"
+            }.getOrDefault(baseUrl)
+
             if (username.isBlank() || password.isBlank()) {
                 return@withContext BalanceSyncResult.Failure("SIP username & password required")
             }
 
             runCatching {
                 val client = createClient()
-                val userAgent = "Mozilla/5.0 (Linux; Android 14; DialLink) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                val userAgent = "Mozilla/5.0 (Linux; Android 14; DialSip) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
 
                 val loginCandidates = listOf(
                     baseUrl,
-                    "$baseUrl/login",
-                    "$baseUrl/index.php",
-                    "$baseUrl/user/login"
-                )
+                    "$origin/login",
+                    "$origin/index.php",
+                    "$origin/user/login"
+                ).distinct()
 
                 var loginPageHtml = ""
                 var pageUrl = baseUrl
@@ -94,7 +107,7 @@ class AmarIpBalanceFetcher {
                 }
 
                 if (loginPageHtml.isBlank()) {
-                    return@withContext BalanceSyncResult.NeedsWebEngine("Connecting via amarip.net browser engine…")
+                    return@withContext BalanceSyncResult.NeedsWebEngine("Connecting via $host browser engine…")
                 }
 
                 val csrfMeta = Regex("<meta[^>]+name=[\"']csrf-token[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
@@ -111,7 +124,7 @@ class AmarIpBalanceFetcher {
                     .url(postUrl)
                     .header("User-Agent", userAgent)
                     .header("Referer", pageUrl)
-                    .header("Origin", baseUrl)
+                    .header("Origin", origin)
                 if (!csrfMeta.isNullOrBlank()) {
                     postBuilder.header("X-CSRF-TOKEN", csrfMeta)
                 }
@@ -123,7 +136,6 @@ class AmarIpBalanceFetcher {
                     dashboardHtml = resp.body?.string().orEmpty()
                 }
 
-                // Make sure we only trust balance if the response looks authenticated (not still the login form)
                 if (!looksLikeLoginPage(dashboardHtml)) {
                     extractBalance(dashboardHtml)?.let { (amount, raw) ->
                         return@withContext BalanceSyncResult.Success(amount, raw)
@@ -143,7 +155,7 @@ class AmarIpBalanceFetcher {
                 )
                 for (path in candidatePaths) {
                     val req = Request.Builder()
-                        .url("$baseUrl$path")
+                        .url("$origin$path")
                         .header("User-Agent", userAgent)
                         .header("Referer", finalUrl)
                         .get()
@@ -163,14 +175,14 @@ class AmarIpBalanceFetcher {
                 val lower = dashboardHtml.lowercase()
                 when {
                     lower.contains("captcha") || lower.contains("recaptcha") || lower.contains("cf-turnstile") ->
-                        BalanceSyncResult.NeedsWebEngine("Verification required on amarip.net")
+                        BalanceSyncResult.NeedsWebEngine("Verification required on $host")
                     lower.contains("invalid") || lower.contains("incorrect") || lower.contains("wrong password") ->
-                        BalanceSyncResult.Failure("amarip.net login failed — check SIP ID & password")
+                        BalanceSyncResult.Failure("$host login failed — check SIP ID & password")
                     else ->
-                        BalanceSyncResult.NeedsWebEngine("Loading amarip.net balance…")
+                        BalanceSyncResult.NeedsWebEngine("Loading $host balance…")
                 }
             }.getOrElse {
-                BalanceSyncResult.NeedsWebEngine("Retrying amarip.net in background…")
+                BalanceSyncResult.NeedsWebEngine("Retrying $host in background…")
             }
         }
 
@@ -187,9 +199,9 @@ class AmarIpBalanceFetcher {
             if (text.isBlank()) return null
             val clean = text.replace("&nbsp;", " ").replace(Regex("\\s+"), " ")
             val patterns = listOf(
-                Regex("(?:balance|credit|available|wallet|remaining|current\\s*balance|total\\s*balance)\\s*[:\\-]?\\s*(?:৳|bdt\\.?|tk\\.?|\\$|€|usd)?\\s*(\\d+(?:,\\d{3})*(?:\\.\\d{1,4})?)", RegexOption.IGNORE_CASE),
-                Regex("(?:৳|bdt\\.?|tk\\.?)\\s*(\\d+(?:,\\d{3})*(?:\\.\\d{1,4})?)", RegexOption.IGNORE_CASE),
-                Regex("(\\d+(?:,\\d{3})*(?:\\.\\d{1,4})?)\\s*(?:৳|bdt|tk\\.?)", RegexOption.IGNORE_CASE)
+                Regex("(?:balance|credit|available|wallet|remaining|current\\s*balance|total\\s*balance)\\s*[:\\-]?\\s*(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹|usd|eur|inr)?\\s*(\\d+(?:,\\d{3})*(?:\\.\\d{1,4})?)", RegexOption.IGNORE_CASE),
+                Regex("(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹)\\s*(\\d+(?:,\\d{3})*(?:\\.\\d{1,4})?)", RegexOption.IGNORE_CASE),
+                Regex("(\\d+(?:,\\d{3})*(?:\\.\\d{1,4})?)\\s*(?:৳|bdt|tk\\.?|usd|eur|inr)", RegexOption.IGNORE_CASE)
             )
             for (pattern in patterns) {
                 val match = pattern.find(clean) ?: continue
