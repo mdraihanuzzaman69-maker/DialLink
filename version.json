@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 1,
-  "latestVersionName": "1.0",
+  "latestVersionCode": 2,
+  "latestVersionName": "1.1",
   "minSupportedVersionCode": 1,
   "forceUpdate": false,
-  "message": "A new version of Dial Sip is available with bug fixes and improvements.",
+  "message": "Weak network voice boost: adaptive jitter buffer, packet loss recovery, echo/noise suppression & clearer call audio.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
