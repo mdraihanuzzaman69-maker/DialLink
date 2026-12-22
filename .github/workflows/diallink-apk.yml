@@ -17,41 +17,63 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 37
+      - name: Set up Android SDK & install API 37
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" || \
-            sdkmanager "platforms;android-37" "build-tools;36.0.0" || true
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
+          SDKMGR="$(command -v sdkmanager || find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMGR" ]; then
+            echo "Downloading Android command-line tools..."
+            mkdir -p "$SDK/cmdline-tools"
+            curl -sSL -o /tmp/cmdtools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q -o /tmp/cmdtools.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          yes | "$SDKMGR" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+
+          "$SDKMGR" --sdk_root="$SDK" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
+            "$SDKMGR" --sdk_root="$SDK" "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
+            "$SDKMGR" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Prepare debug keystore
+        shell: bash
         run: |
           if [ -f "debug.keystore.base64" ]; then
             tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
-          elif [ ! -f "debug.keystore" ]; then
-            keytool -genkey -v -keystore debug.keystore \
+          fi
+          if [ ! -s "debug.keystore" ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey \
               -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          ls -lh debug.keystore
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk DialLink.apk
+        shell: bash
+        run: |
+          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          else
+            echo "Gradle wrapper missing; downloading Gradle 9.3.1..."
+            curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
+            unzip -q -o /tmp/gradle.zip -d /tmp
+            /tmp/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --stacktrace
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk DialLink.apk
+          ls -lh DialLink.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -61,6 +83,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish Direct APK to Releases
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
