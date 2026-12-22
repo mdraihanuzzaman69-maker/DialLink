@@ -16,6 +16,7 @@ import com.example.data.local.ThemeMode
 import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.data.remote.BalanceSyncResult
 import com.example.sip.SipCallManager
+import com.example.ui.components.CdrRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -148,9 +149,12 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val _balanceNeedsVerifyIds = MutableStateFlow<Set<Long>>(emptySet())
     val balanceNeedsVerifyIds: StateFlow<Set<Long>> = _balanceNeedsVerifyIds.asStateFlow()
 
-    // Triggers invisible Chromium WebView balance sync when OkHttp hits JS/SPA/session portal
+    // Triggers invisible Chromium WebView balance + CDR sync when OkHttp hits JS/SPA/session portal
     private val _webFallbackAccount = MutableStateFlow<SipAccountEntity?>(null)
     val webFallbackAccount: StateFlow<SipAccountEntity?> = _webFallbackAccount.asStateFlow()
+
+    private val _remoteCdrRows = MutableStateFlow<List<CdrRecord>>(emptyList())
+    val remoteCdrRows: StateFlow<List<CdrRecord>> = _remoteCdrRows.asStateFlow()
 
     val filteredCallLogs: StateFlow<List<CallLogEntity>> = combine(
         callLogs,
@@ -361,15 +365,33 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun onWebBalanceFound(account: SipAccountEntity, balance: Double, rawText: String) {
+    fun syncCdrFromAmarIp(account: SipAccountEntity? = null) {
+        val target = account ?: accounts.value.firstOrNull { it.isActive } ?: accounts.value.firstOrNull() ?: return
+        if (_syncingBalanceIds.value.contains(target.id)) return
+        _syncingBalanceIds.update { it + target.id }
+        _balanceNeedsVerifyIds.update { it - target.id }
+        _balanceSyncNotes.update { it + (target.id to "Loading balance & Recent CDR from amarip.net…") }
+        _webFallbackAccount.value = target
+    }
+
+    fun onWebBalanceFound(
+        account: SipAccountEntity,
+        balance: Double,
+        rawText: String,
+        cdrRows: List<CdrRecord> = emptyList()
+    ) {
         _webFallbackAccount.value = null
         _syncingBalanceIds.update { it - account.id }
         _balanceNeedsVerifyIds.update { it - account.id }
+        if (cdrRows.isNotEmpty()) {
+            _remoteCdrRows.value = cdrRows
+        }
         viewModelScope.launch {
             repository.setBalance(account.id, balance)
             val formatted = "${account.currencySymbol}${String.format("%.2f", balance)}"
-            _balanceSyncNotes.update { it + (account.id to "Synced from amarip.net • $formatted") }
-            callManager.emitMessage("Balance updated: $formatted")
+            val cdrSuffix = if (cdrRows.isNotEmpty()) " • ${cdrRows.size} CDR rows" else ""
+            _balanceSyncNotes.update { it + (account.id to "Synced from amarip.net • $formatted$cdrSuffix") }
+            callManager.emitMessage("Synced from amarip.net: $formatted$cdrSuffix")
         }
     }
 

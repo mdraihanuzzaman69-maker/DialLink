@@ -65,10 +65,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.AppPreferences
+import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
+import com.example.ui.components.CdrRecord
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.RecentCdrCard
 import com.example.ui.components.formatCurrency
 import com.example.ui.components.formatMinutesSeconds
 import com.example.ui.theme.EmeraldBadgeText
@@ -82,6 +85,8 @@ import com.example.ui.theme.PlusJakartaSansFamily
 @Composable
 fun BalancesScreen(
     accounts: List<SipAccountEntity>,
+    callLogs: List<CallLogEntity>,
+    remoteCdrRows: List<CdrRecord>,
     preferences: AppPreferences,
     syncingBalanceIds: Set<Long>,
     balanceSyncNotes: Map<Long, String>,
@@ -92,6 +97,8 @@ fun BalancesScreen(
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRecharge: () -> Unit,
+    onSyncCdr: () -> Unit,
+    onCdrRowClick: (CdrRecord) -> Unit,
     onAddAccount: () -> Unit,
     onEditAccount: (SipAccountEntity) -> Unit,
     onSetActive: (Long) -> Unit,
@@ -189,6 +196,22 @@ fun BalancesScreen(
         // Direct Recharge option linking to https://amarip.net/#recharge
         item(key = "recharge_card") {
             RechargeCard(onRecharge = onRecharge)
+        }
+
+        // Recent CDR table (DATE | CALLER | CALLEE | DURATION | COST | STATUS)
+        item(key = "recent_cdr_card") {
+            val activeAcc = remember(accounts) {
+                accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+            }
+            val isAnySyncing = activeAcc != null && syncingBalanceIds.contains(activeAcc.id)
+            RecentCdrCard(
+                remoteCdrRows = remoteCdrRows,
+                localCallLogs = callLogs,
+                activeAccount = activeAcc,
+                isSyncing = isAnySyncing,
+                onSyncClick = if (activeAcc != null) onSyncCdr else null,
+                onRowClick = onCdrRowClick
+            )
         }
 
         // Clean Audio Codecs, Background Service & Calling Preferences Card
@@ -660,7 +683,6 @@ private fun CallingPreferencesCard(
     onAutoRecordToggle: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit
 ) {
-    val currencies = listOf("৳", "$", "€", "₹")
     val codecs = listOf("PCMU" to "G.711u", "PCMA" to "G.711a")
 
     Surface(
@@ -693,34 +715,6 @@ private fun CallingPreferencesCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Currency selector
-            Text(
-                text = "Billing Currency",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                currencies.forEach { symbol ->
-                    val selected = preferences.currencySymbol == symbol
-                    Surface(
-                        onClick = { onCurrencyChange(symbol) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text(
-                            text = symbol,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                        )
-                    }
-                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

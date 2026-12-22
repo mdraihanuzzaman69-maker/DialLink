@@ -44,9 +44,50 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.ui.theme.EmeraldPrimary
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val AMARIP_URL = "https://amarip.net"
+
+private const val EXTRACT_CDR_JS_SNIPPET = """
+function extractCdrRows() {
+    var result = [];
+    var tables = document.querySelectorAll('table');
+    for (var ti = 0; ti < tables.length; ti++) {
+        var table = tables[ti];
+        var ths = Array.prototype.slice.call(table.querySelectorAll('thead th, tr:first-child th'));
+        if (ths.length < 3) continue;
+        var headers = ths.map(function(h) { return (h.innerText || '').trim().toLowerCase(); });
+        var dateIdx = headers.findIndex(function(h) { return h.indexOf('date') !== -1 || h.indexOf('time') !== -1; });
+        var callerIdx = headers.findIndex(function(h) { return h.indexOf('caller') !== -1 || h.indexOf('src') !== -1 || h === 'from'; });
+        var calleeIdx = headers.findIndex(function(h) { return h.indexOf('callee') !== -1 || h.indexOf('dst') !== -1 || h.indexOf('dest') !== -1 || h === 'to'; });
+        var durIdx = headers.findIndex(function(h) { return h.indexOf('duration') !== -1 || h.indexOf('dur') !== -1; });
+        var costIdx = headers.findIndex(function(h) { return h.indexOf('cost') !== -1 || h.indexOf('charge') !== -1 || h.indexOf('price') !== -1 || h.indexOf('amount') !== -1 || h.indexOf('bill') !== -1; });
+        var statusIdx = headers.findIndex(function(h) { return h.indexOf('status') !== -1 || h.indexOf('disposition') !== -1 || h.indexOf('state') !== -1; });
+        if (callerIdx === -1 && calleeIdx === -1) continue;
+        var bodyRows = table.querySelectorAll('tbody tr');
+        var rows = bodyRows.length > 0 ? bodyRows : table.querySelectorAll('tr');
+        for (var ri = 0; ri < rows.length && result.length < 30; ri++) {
+            var tds = rows[ri].querySelectorAll('td');
+            if (tds.length < 3) continue;
+            function cell(idx) { return (idx >= 0 && idx < tds.length) ? (tds[idx].innerText || '').replace(/\s+/g, ' ').trim() : ''; }
+            var rec = {
+                date: cell(dateIdx),
+                caller: cell(callerIdx),
+                callee: cell(calleeIdx),
+                duration: cell(durIdx),
+                cost: cell(costIdx),
+                status: cell(statusIdx)
+            };
+            if (rec.caller || rec.callee) {
+                result.push(rec);
+            }
+        }
+        if (result.length > 0) break;
+    }
+    return result;
+}
+"""
 
 private fun buildAutoLoginAndInspectJs(username: String, password: String): String {
     val safeUser = JSONObject.quote(username)
@@ -54,6 +95,7 @@ private fun buildAutoLoginAndInspectJs(username: String, password: String): Stri
     return """
         (function() {
             try {
+                $EXTRACT_CDR_JS_SNIPPET
                 var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
                 var lower = bodyText.toLowerCase();
                 var passInput = document.querySelector('input[type="password"]');
@@ -78,7 +120,7 @@ private fun buildAutoLoginAndInspectJs(username: String, password: String): Stri
 
                     var hasCaptcha = !!document.querySelector('.g-recaptcha, .cf-turnstile, iframe[src*="captcha"], iframe[src*="recaptcha"]');
                     if (hasCaptcha) {
-                        return JSON.stringify({ state: 'captcha', text: bodyText.slice(0, 600) });
+                        return JSON.stringify({ state: 'captcha', text: bodyText.slice(0, 600), cdr: [] });
                     }
 
                     window.__dialLinkSubmitted = true;
@@ -92,18 +134,42 @@ private fun buildAutoLoginAndInspectJs(username: String, password: String): Stri
                     } else if (passInput.form) {
                         passInput.form.submit();
                     }
-                    return JSON.stringify({ state: 'submitted', text: '' });
+                    return JSON.stringify({ state: 'submitted', text: '', cdr: [] });
                 }
 
                 if (!passInput || hasLogout) {
-                    return JSON.stringify({ state: 'ready', text: bodyText.slice(0, 4000) });
+                    return JSON.stringify({ state: 'ready', text: bodyText.slice(0, 4000), cdr: extractCdrRows() });
                 }
-                return JSON.stringify({ state: 'waiting', text: bodyText.slice(0, 600) });
+                return JSON.stringify({ state: 'waiting', text: bodyText.slice(0, 600), cdr: [] });
             } catch (e) {
-                return JSON.stringify({ state: 'error', text: String(e) });
+                return JSON.stringify({ state: 'error', text: String(e), cdr: [] });
             }
         })();
     """.trimIndent()
+}
+
+private fun parseCdrJsonArray(arr: JSONArray?): List<CdrRecord> {
+    if (arr == null) return emptyList()
+    val list = mutableListOf<CdrRecord>()
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val caller = obj.optString("caller").trim()
+        val callee = obj.optString("callee").trim()
+        if (caller.isEmpty() && callee.isEmpty()) continue
+        list.add(
+            CdrRecord(
+                id = "remote_${i}_${obj.optString("date")}_${caller}_$callee",
+                date = obj.optString("date").ifBlank { "—" },
+                caller = caller.ifBlank { "—" },
+                callee = callee.ifBlank { "—" },
+                duration = obj.optString("duration").ifBlank { "00:00" },
+                cost = obj.optString("cost").ifBlank { "—" },
+                status = obj.optString("status").uppercase().ifBlank { "COMPLETED" },
+                isRemote = true
+            )
+        )
+    }
+    return list
 }
 
 private fun decodeJsString(raw: String?): String {
@@ -114,15 +180,15 @@ private fun decodeJsString(raw: String?): String {
 }
 
 /**
- * Tiny invisible Chromium WebView mounted only while syncing a SIP account's balance from amarip.net
- * after plain OkHttp couldn't execute the portal's JavaScript/AJAX login flow.
+ * Tiny invisible Chromium WebView mounted while syncing balance and Recent CDR rows
+ * from amarip.net after plain OkHttp couldn't execute the portal's JavaScript/AJAX flow.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun HiddenAmarIpWebSync(
     username: String,
     password: String,
-    onBalanceFound: (Double, String) -> Unit,
+    onBalanceFound: (Double, String, List<CdrRecord>) -> Unit,
     onNeedsManualVerify: (String) -> Unit
 ) {
     var finished by remember(username, password) { mutableStateOf(false) }
@@ -174,6 +240,7 @@ fun HiddenAmarIpWebSync(
                         val obj = runCatching { JSONObject(decoded) }.getOrNull()
                         val state = obj?.optString("state").orEmpty()
                         val text = obj?.optString("text").orEmpty()
+                        val cdrRows = parseCdrJsonArray(obj?.optJSONArray("cdr"))
 
                         when (state) {
                             "captcha" -> {
@@ -183,9 +250,14 @@ fun HiddenAmarIpWebSync(
                             "ready" -> {
                                 val found = AmarIpBalanceFetcher.extractBalanceFromPlainText(text)
                                 if (found != null) {
-                                    finished = true
-                                    cm.flush()
-                                    onBalanceFound(found.first, found.second)
+                                    // Give table an extra brief tick to hydrate if balance appeared before CDR rows
+                                    if (cdrRows.isEmpty() && attempt < 2) {
+                                        handler.postDelayed({ inspectPage(view, attempt + 1) }, 1100L)
+                                    } else {
+                                        finished = true
+                                        cm.flush()
+                                        onBalanceFound(found.first, found.second, cdrRows)
+                                    }
                                 } else if (attempt < 10) {
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1200L)
                                 } else {
@@ -228,9 +300,8 @@ fun HiddenAmarIpWebSync(
 }
 
 /**
- * On-demand verification sheet (NO extra tab!) shown only when the user taps "Verify" on the
- * Balances card because amarip.net requires a one-time CAPTCHA or manual sign-in.
- * Cookies are persisted in CookieManager so future background syncs succeed automatically.
+ * On-demand verification sheet shown only when the user taps "Verify" on the Profile card.
+ * Cookies are persisted in CookieManager so future background balance & CDR syncs run automatically.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -238,20 +309,28 @@ fun HiddenAmarIpWebSync(
 fun AmarIpVerifySheet(
     username: String,
     password: String,
-    onBalanceFound: (Double, String) -> Unit,
+    onBalanceFound: (Double, String, List<CdrRecord>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var statusText by remember { mutableStateOf("Sign in to amarip.net once to sync your live balance") }
+    var statusText by remember { mutableStateOf("Sign in to amarip.net once to sync balance & CDR") }
     var synced by remember { mutableStateOf(false) }
 
-    fun scanBalance(view: WebView?) {
+    fun scanBalanceAndCdr(view: WebView?) {
         if (view == null || synced) return
-        val js = "(function(){ return (document.body && document.body.innerText) ? document.body.innerText.slice(0,4000) : ''; })();"
+        val js = """
+            (function(){
+                $EXTRACT_CDR_JS_SNIPPET
+                var text = (document.body && document.body.innerText) ? document.body.innerText.slice(0,4000) : '';
+                return JSON.stringify({ text: text, cdr: extractCdrRows() });
+            })();
+        """.trimIndent()
         view.evaluateJavascript(js) { raw ->
-            val text = decodeJsString(raw)
+            val obj = runCatching { JSONObject(decodeJsString(raw)) }.getOrNull() ?: return@evaluateJavascript
+            val text = obj.optString("text")
+            val cdrRows = parseCdrJsonArray(obj.optJSONArray("cdr"))
             val found = AmarIpBalanceFetcher.extractBalanceFromPlainText(text)
             val lower = text.lowercase()
             val loggedIn = lower.contains("logout") || lower.contains("log out") || lower.contains("dashboard") || !lower.contains("password")
@@ -259,7 +338,7 @@ fun AmarIpVerifySheet(
                 synced = true
                 CookieManager.getInstance().flush()
                 statusText = "Balance synced: ${found.second}"
-                onBalanceFound(found.first, found.second)
+                onBalanceFound(found.first, found.second, cdrRows)
             }
         }
     }
@@ -288,10 +367,10 @@ fun AmarIpVerifySheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { scanBalance(webViewRef) }) {
+                    TextButton(onClick = { scanBalanceAndCdr(webViewRef) }) {
                         Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp), tint = EmeraldPrimary)
                         Spacer(Modifier.width(4.dp))
-                        Text("Read ৳", color = EmeraldPrimary)
+                        Text("Read", color = EmeraldPrimary)
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = "Close")
@@ -335,7 +414,6 @@ fun AmarIpVerifySheet(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
-                                    // Pre-fill saved SIP ID & password to save typing
                                     view?.evaluateJavascript(
                                         """
                                         (function() {
@@ -357,7 +435,7 @@ fun AmarIpVerifySheet(
                                         """.trimIndent(),
                                         null
                                     )
-                                    scanBalance(view)
+                                    scanBalanceAndCdr(view)
                                 }
                             }
                             loadUrl(AMARIP_URL)

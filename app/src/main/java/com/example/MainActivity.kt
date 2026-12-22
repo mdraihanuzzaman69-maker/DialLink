@@ -205,6 +205,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val balanceSyncNotes by viewModel.balanceSyncNotes.collectAsStateWithLifecycle()
     val balanceNeedsVerifyIds by viewModel.balanceNeedsVerifyIds.collectAsStateWithLifecycle()
     val webFallbackAccount by viewModel.webFallbackAccount.collectAsStateWithLifecycle()
+    val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
     val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
 
     var showAddEditAccountSheet by remember { mutableStateOf(false) }
@@ -532,6 +533,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
 
                             MainTab.BALANCES -> BalancesScreen(
                                 accounts = accounts,
+                                callLogs = allCallLogs,
+                                remoteCdrRows = remoteCdrRows,
                                 preferences = preferences,
                                 syncingBalanceIds = syncingBalanceIds,
                                 balanceSyncNotes = balanceSyncNotes,
@@ -554,6 +557,18 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
                                         context.startActivity(intent)
+                                    }
+                                },
+                                onSyncCdr = { viewModel.syncCdrFromAmarIp() },
+                                onCdrRowClick = { rec ->
+                                    val activeUser = accounts.firstOrNull { it.isActive }?.username.orEmpty()
+                                    val numberToCall = if (rec.caller == activeUser && rec.callee != "—") {
+                                        rec.callee
+                                    } else {
+                                        rec.caller
+                                    }
+                                    if (numberToCall.isNotBlank() && numberToCall != "—") {
+                                        initiateSipCall(numberToCall, null)
                                     }
                                 },
                                 onAddAccount = {
@@ -691,13 +706,13 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    // Invisible Chromium WebView sync runs only while amarip.net requires JS/AJAX execution
+    // Invisible Chromium WebView sync runs while amarip.net requires JS/AJAX execution (balance + Recent CDR)
     webFallbackAccount?.let { acc ->
         HiddenAmarIpWebSync(
             username = acc.username,
             password = acc.password,
-            onBalanceFound = { balance, raw ->
-                viewModel.onWebBalanceFound(acc, balance, raw)
+            onBalanceFound = { balance, raw, cdrRows ->
+                viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
             },
             onNeedsManualVerify = { reason ->
                 viewModel.onWebSyncNeedsVerify(acc, reason)
@@ -705,13 +720,13 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    // One-time verification sheet only opened if user taps "Verify" on the Balances card
+    // One-time verification sheet only opened if user taps "Verify" on the Profile card
     verifyAmarIpAccount?.let { acc ->
         AmarIpVerifySheet(
             username = acc.username,
             password = acc.password,
-            onBalanceFound = { balance, raw ->
-                viewModel.onWebBalanceFound(acc, balance, raw)
+            onBalanceFound = { balance, raw, cdrRows ->
+                viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
                 verifyAmarIpAccount = null
             },
             onDismiss = { verifyAmarIpAccount = null }
