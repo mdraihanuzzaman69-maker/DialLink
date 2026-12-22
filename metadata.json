@@ -1,5 +1,5 @@
 {
-  "name": "DialLink",
+  "name": "Dial Sip",
   "description": "Clean SIP VoIP calling app with smart T9 dialpad, call history, contacts favorites, balance & minutes tracker, and real-time UDP calling.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

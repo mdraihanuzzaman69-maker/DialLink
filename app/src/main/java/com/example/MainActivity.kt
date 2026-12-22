@@ -35,14 +35,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -134,9 +134,9 @@ private val NavDestinations = listOf(
     NavDestination(
         tab = MainTab.BALANCES,
         labelRes = R.string.nav_balances,
-        selectedIcon = Icons.Filled.AccountBalanceWallet,
-        unselectedIcon = Icons.Outlined.AccountBalanceWallet,
-        testTag = "nav_balances"
+        selectedIcon = Icons.Filled.Person,
+        unselectedIcon = Icons.Outlined.Person,
+        testTag = "nav_profile"
     )
 )
 
@@ -545,6 +545,17 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
+                                onRecharge = {
+                                    runCatching {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://amarip.net/#recharge")
+                                        ).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    }
+                                },
                                 onAddAccount = {
                                     editingAccount = null
                                     showAddEditAccountSheet = true
@@ -715,7 +726,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             },
             title = { Text("Show incoming calls over apps") },
             text = {
-                Text("Allow \"Display over other apps\" so incoming SIP calls pop up immediately even when DialLink is closed or you're using another app.")
+                Text("Allow \"Display over other apps\" so incoming SIP calls pop up immediately even when Dial Sip is closed or you're using another app.")
             },
             confirmButton = {
                 Button(

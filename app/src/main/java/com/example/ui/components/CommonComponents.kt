@@ -147,7 +147,7 @@ fun DialLinkTopHeader(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Call,
-                    contentDescription = "DialLink logo",
+                    contentDescription = "Dial Sip logo",
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
@@ -162,7 +162,7 @@ fun DialLinkTopHeader(
                     letterSpacing = (-0.5).sp
                 )
                 Text(
-                    text = "Link",
+                    text = " Sip",
                     fontFamily = PlusJakartaSansFamily,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 22.sp,

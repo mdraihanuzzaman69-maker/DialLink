@@ -470,7 +470,7 @@ private fun AddContactDialog(
                         checked = isFavorite,
                         onCheckedChange = { isFavorite = it }
                     )
-                    Text("Add to DialLink favorites")
+                    Text("Add to Dial Sip favorites")
                 }
             }
         },

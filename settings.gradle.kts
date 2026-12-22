@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "DialLink"
+rootProject.name = "Dial Sip"
 
 include(":app")

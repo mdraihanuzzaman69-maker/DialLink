@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -90,6 +91,7 @@ fun BalancesScreen(
     serviceStatus: String,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onRecharge: () -> Unit,
     onAddAccount: () -> Unit,
     onEditAccount: (SipAccountEntity) -> Unit,
     onSetActive: (Long) -> Unit,
@@ -184,6 +186,11 @@ fun BalancesScreen(
             }
         }
 
+        // Direct Recharge option linking to https://amarip.net/#recharge
+        item(key = "recharge_card") {
+            RechargeCard(onRecharge = onRecharge)
+        }
+
         // Clean Audio Codecs, Background Service & Calling Preferences Card
         item(key = "audio_settings_card") {
             CallingPreferencesCard(
@@ -234,6 +241,92 @@ fun BalancesScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun RechargeCard(onRecharge: () -> Unit) {
+    Surface(
+        onClick = onRecharge,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = EmeraldPrimary.copy(alpha = 0.38f),
+                shape = RoundedCornerShape(20.dp)
+            )
+            .testTag("recharge_amarip_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EmeraldPrimary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.recharge_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.recharge_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            Button(
+                onClick = onRecharge,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.testTag("recharge_amarip_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.action_recharge),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Spacer(Modifier.width(5.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = "Open recharge link",
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
     }
 }
 

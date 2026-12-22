@@ -136,11 +136,39 @@ class PhoneTonePlayer(private val context: Context? = null) {
         stopRingback()
         stopIncomingRingtone()
         toneScope.launch {
+            // Brief gap so cancelling incoming ring vibration doesn't suppress the connect pulse
+            delay(40L)
+            vibrateOnce(durationMs = 180L)
             runCatching {
                 val gen = callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also {
                     callToneGenerator = it
                 }
                 gen.startTone(ToneGenerator.TONE_PROP_ACK, 160)
+            }
+        }
+    }
+
+    private fun vibrateOnce(durationMs: Long) {
+        val ctx = context ?: return
+        runCatching {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vib?.hasVibrator() == true) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(
+                        VibrationEffect.createOneShot(
+                            durationMs,
+                            VibrationEffect.DEFAULT_AMPLITUDE
+                        )
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(durationMs)
+                }
             }
         }
     }

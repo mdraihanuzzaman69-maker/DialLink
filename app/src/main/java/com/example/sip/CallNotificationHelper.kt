@@ -97,7 +97,7 @@ class CallNotificationHelper(private val context: Context) {
                 "SIP Background Calling Service",
                 NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Keeps DialLink connected so you receive incoming SIP calls in background"
+                description = "Keeps Dial Sip connected so you receive incoming SIP calls in background"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
@@ -153,7 +153,7 @@ class CallNotificationHelper(private val context: Context) {
     fun buildServiceNotification(statusText: String): Notification {
         return NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("DialLink")
+            .setContentTitle("Dial Sip")
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)

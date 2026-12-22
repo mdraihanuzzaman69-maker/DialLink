@@ -382,7 +382,7 @@ fun RecentsScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear call history?") },
-            text = { Text("This will remove all saved call records from DialLink.") },
+            text = { Text("This will remove all saved call records from Dial Sip.") },
             confirmButton = {
                 TextButton(
                     onClick = {

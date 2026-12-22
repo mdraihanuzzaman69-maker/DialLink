@@ -1,11 +1,11 @@
 <resources>
-    <string name="app_name">DialLink</string>
+    <string name="app_name">Dial Sip</string>
 
     <!-- Navigation -->
     <string name="nav_recents">Recents</string>
     <string name="nav_contacts">Contacts</string>
     <string name="nav_dialpad">Dialpad</string>
-    <string name="nav_balances">Balances</string>
+    <string name="nav_balances">Profile</string>
 
     <!-- Recents -->
     <string name="search_history_hint">Search history</string>
@@ -24,7 +24,7 @@
 
     <!-- Contacts -->
     <string name="search_contacts_hint">Search contacts…</string>
-    <string name="contacts_favorite_note">Tap the star beside a name to add/remove a favorite in DialLink — phone contacts stay unchanged.</string>
+    <string name="contacts_favorite_note">Tap the star beside a name to add/remove a favorite in Dial Sip — phone contacts stay unchanged.</string>
     <string name="contacts_permission_title">Import phone contacts</string>
     <string name="contacts_permission_desc">Allow contacts access to view your phone book with one-tap SIP calling and local favorites.</string>
     <string name="action_allow_contacts">Allow Access</string>
@@ -41,9 +41,12 @@
     <string name="action_paste">Paste</string>
     <string name="action_backspace">Backspace</string>
 
-    <!-- Balances & Accounts -->
-    <string name="balances_title">Balances</string>
-    <string name="balances_subtitle">SIP balances</string>
+    <!-- Profile & Accounts -->
+    <string name="balances_title">Profile</string>
+    <string name="balances_subtitle">SIP account &amp; recharge</string>
+    <string name="recharge_title">Recharge Balance</string>
+    <string name="recharge_subtitle">amarip.net • Instant online recharge</string>
+    <string name="action_recharge">Recharge</string>
     <string name="action_add_sip_account">+ Add SIP Account</string>
     <string name="empty_accounts_title">No SIP accounts configured</string>
     <string name="empty_accounts_subtitle">Add your SIP provider credentials to place VoIP calls over UDP/TCP and track live balance &amp; minutes.</string>
@@ -72,9 +75,9 @@
     <string name="action_top_up">Top Up</string>
     <string name="action_register">Register</string>
     <string name="action_ping">Ping</string>
-    <string name="cd_brand_logo">DialLink logo</string>
+    <string name="cd_brand_logo">Dial Sip logo</string>
     <string name="cd_call_analytics">Call analytics</string>
     <string name="cd_theme_toggle">Switch theme accent</string>
-    <string name="cd_balance_pill">Open balances and SIP accounts</string>
+    <string name="cd_balance_pill">Open profile and SIP accounts</string>
     <string name="cd_toggle_favorite">Toggle favorite</string>
 </resources>
