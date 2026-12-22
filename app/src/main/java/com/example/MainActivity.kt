@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -34,10 +35,12 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -70,16 +73,20 @@ import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.ui.components.DialLinkTopHeader
+import com.example.sip.CallNotificationHelper
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AddEditSipAccountSheet
+import com.example.ui.screens.AmarIpPortalScreen
 import com.example.ui.screens.BalancesScreen
 import com.example.ui.screens.CallDetailSheet
 import com.example.ui.screens.CallStatsSheet
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.DialpadScreen
+import com.example.ui.screens.IncomingCallScreen
 import com.example.ui.screens.RecentsScreen
 import com.example.ui.theme.DialLinkTheme
 import com.example.ui.theme.EmeraldPrimary
+import com.example.viewmodel.CallPhase
 import com.example.viewmodel.DialLinkViewModel
 import com.example.viewmodel.MainTab
 
@@ -114,6 +121,13 @@ private val NavDestinations = listOf(
         testTag = "nav_dialpad"
     ),
     NavDestination(
+        tab = MainTab.AMARIP,
+        labelRes = R.string.nav_amarip,
+        selectedIcon = Icons.Filled.Public,
+        unselectedIcon = Icons.Outlined.Public,
+        testTag = "nav_amarip"
+    ),
+    NavDestination(
         tab = MainTab.BALANCES,
         labelRes = R.string.nav_balances,
         selectedIcon = Icons.Filled.AccountBalanceWallet,
@@ -123,17 +137,43 @@ private val NavDestinations = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingNotificationAction = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingNotificationAction.value = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
         setContent {
             val viewModel: DialLinkViewModel = viewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+            val notifAction by pendingNotificationAction
+
+            LaunchedEffect(notifAction) {
+                val action = notifAction ?: return@LaunchedEffect
+                pendingNotificationAction.value = null
+                when (action) {
+                    CallNotificationHelper.ACTION_ANSWER_CALL -> {
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        viewModel.answerIncomingCall(hasMicPermission = hasMic)
+                    }
+                    CallNotificationHelper.ACTION_DECLINE_CALL -> viewModel.declineIncomingCall()
+                    CallNotificationHelper.ACTION_HANGUP_CALL -> viewModel.endActiveCall()
+                }
+            }
 
             DialLinkTheme(themeMode = preferences.themeMode) {
                 DialLinkApp(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingNotificationAction.value = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
     }
 }
 
@@ -391,6 +431,18 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 }
                             )
 
+                            MainTab.AMARIP -> AmarIpPortalScreen(
+                                accounts = accounts,
+                                callLogs = allCallLogs,
+                                currencySymbol = primaryCurrency,
+                                onUpdateAccountBalance = viewModel::setAccountBalance,
+                                onAddSipAccount = {
+                                    editingAccount = null
+                                    showAddEditAccountSheet = true
+                                },
+                                onCallClick = ::initiateSipCall
+                            )
+
                             MainTab.BALANCES -> BalancesScreen(
                                 accounts = accounts,
                                 preferences = preferences,
@@ -419,34 +471,48 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             }
         }
 
-        // Full-screen Active Call Overlay
+        // Full-screen Incoming / Active Call Overlay
         AnimatedVisibility(
             visible = activeCall.isVisible,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
         ) {
-            ActiveCallScreen(
-                callState = activeCall,
-                onToggleMute = viewModel::toggleMute,
-                onToggleKeypad = viewModel::toggleInCallKeypad,
-                onToggleSpeaker = viewModel::toggleSpeaker,
-                onToggleHold = viewModel::toggleHold,
-                onToggleRecording = viewModel::toggleRecording,
-                onSendDtmf = viewModel::sendInCallDtmf,
-                onRetrySipCall = {
-                    val number = activeCall.phoneNumber
-                    val name = activeCall.displayName
-                    viewModel.endActiveCall()
-                    initiateSipCall(number, name.takeIf { it != number })
-                },
-                onFallbackSimCall = {
-                    val number = activeCall.phoneNumber
-                    val name = activeCall.displayName
-                    viewModel.endActiveCall()
-                    viewModel.placeSimCall(number, name.takeIf { it != number })
-                },
-                onEndCall = viewModel::endActiveCall
-            )
+            if (activeCall.phase == CallPhase.INCOMING) {
+                IncomingCallScreen(
+                    callState = activeCall,
+                    onAnswer = {
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        viewModel.answerIncomingCall(hasMicPermission = hasMic)
+                    },
+                    onDecline = viewModel::declineIncomingCall
+                )
+            } else {
+                ActiveCallScreen(
+                    callState = activeCall,
+                    onToggleMute = viewModel::toggleMute,
+                    onToggleKeypad = viewModel::toggleInCallKeypad,
+                    onToggleSpeaker = viewModel::toggleSpeaker,
+                    onToggleHold = viewModel::toggleHold,
+                    onToggleRecording = viewModel::toggleRecording,
+                    onSendDtmf = viewModel::sendInCallDtmf,
+                    onRetrySipCall = {
+                        val number = activeCall.phoneNumber
+                        val name = activeCall.displayName
+                        viewModel.endActiveCall()
+                        initiateSipCall(number, name.takeIf { it != number })
+                    },
+                    onFallbackSimCall = {
+                        val number = activeCall.phoneNumber
+                        val name = activeCall.displayName
+                        viewModel.endActiveCall()
+                        viewModel.placeSimCall(number, name.takeIf { it != number })
+                    },
+                    onEndCall = viewModel::endActiveCall
+                )
+            }
         }
     }
 

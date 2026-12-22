@@ -3,9 +3,13 @@ package com.example.sip
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,14 +18,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Generates DTMF keypad tones, realistic looped outgoing ringback tone,
- * and busy/failed call tones routed through the active voice communication output.
+ * Generates DTMF keypad tones, realistic outgoing ringback tone, connect chime,
+ * busy/failed call tones, and plays the device's real default calling ringtone + vibration
+ * for incoming SIP calls.
  */
 class PhoneTonePlayer(private val context: Context? = null) {
     private var dtmfGenerator: ToneGenerator? = null
     private var callToneGenerator: ToneGenerator? = null
     private var ringbackJob: Job? = null
     private var busyJob: Job? = null
+    private var incomingRingtone: Ringtone? = null
+    private var vibrator: Vibrator? = null
 
     fun playDigit(digit: Char, enabled: Boolean) {
         if (!enabled) return
@@ -48,9 +55,57 @@ class PhoneTonePlayer(private val context: Context? = null) {
         }
     }
 
+    /**
+     * Plays the device's real default incoming call ringtone + calling vibration pattern.
+     */
+    fun startIncomingRingtone() {
+        stopAllCallTones()
+        val ctx = context ?: return
+        runCatching {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = RingtoneManager.getRingtone(ctx, uri)
+            if (ringtone != null) {
+                ringtone.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ringtone.isLooping = true
+                }
+                ringtone.play()
+                incomingRingtone = ringtone
+            }
+        }
+        runCatching {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            vibrator = vib
+            val pattern = longArrayOf(0L, 900L, 700L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+            } else {
+                @Suppress("DEPRECATION")
+                vib?.vibrate(pattern, 0)
+            }
+        }
+    }
+
+    fun stopIncomingRingtone() {
+        runCatching { incomingRingtone?.stop() }
+        incomingRingtone = null
+        runCatching { vibrator?.cancel() }
+        vibrator = null
+    }
+
     fun startRingback(scope: CoroutineScope) {
         if (ringbackJob?.isActive == true) return
         stopBusyTone()
+        stopIncomingRingtone()
         ringbackJob = scope.launch(Dispatchers.IO) {
             val gen = runCatching {
                 callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 82).also {
@@ -58,13 +113,23 @@ class PhoneTonePlayer(private val context: Context? = null) {
                 }
             }.getOrNull() ?: return@launch
 
-            // Standard ITU ringback cadence: ~1.5s tone on, ~2.5s silence
             while (isActive) {
                 runCatching { gen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1500) }
                 delay(1500L)
                 runCatching { gen.stopTone() }
                 delay(2500L)
             }
+        }
+    }
+
+    fun playConnectedChime() {
+        stopRingback()
+        stopIncomingRingtone()
+        runCatching {
+            val gen = callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also {
+                callToneGenerator = it
+            }
+            gen.startTone(ToneGenerator.TONE_PROP_ACK, 160)
         }
     }
 
@@ -76,6 +141,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
 
     fun playBusyTone(scope: CoroutineScope) {
         stopRingback()
+        stopIncomingRingtone()
         stopBusyTone()
         busyJob = scope.launch(Dispatchers.IO) {
             val gen = runCatching {
@@ -101,6 +167,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
     }
 
     fun stopAllCallTones() {
+        stopIncomingRingtone()
         stopRingback()
         stopBusyTone()
     }

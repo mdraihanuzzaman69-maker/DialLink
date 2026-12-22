@@ -17,6 +17,7 @@ import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
 import com.example.sip.CallNotificationHelper
+import com.example.sip.IncomingSipInvite
 import com.example.sip.PhoneTonePlayer
 import com.example.sip.RtpAudioSession
 import com.example.sip.SipCallDialog
@@ -41,6 +42,7 @@ enum class MainTab {
     RECENTS,
     CONTACTS,
     DIALPAD,
+    AMARIP,
     BALANCES
 }
 
@@ -58,6 +60,7 @@ enum class ContactsFilter(val label: String) {
 
 enum class CallPhase {
     IDLE,
+    INCOMING,
     CONNECTING,
     RINGING,
     CONNECTED,
@@ -109,9 +112,11 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val notificationHelper = CallNotificationHelper(application)
 
     private var activeDialog: SipCallDialog? = null
+    private var pendingIncomingInvite: IncomingSipInvite? = null
     private var callTimerJob: Job? = null
     private var activeInviteJob: Job? = null
     private var keepAliveJob: Job? = null
+    private var incomingListenJob: Job? = null
     private var currentCallStartedAt: Long = 0L
 
     val accounts: StateFlow<List<SipAccountEntity>> = repository.accounts
@@ -325,6 +330,13 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setAccountBalance(accountId: Long, newBalance: Double) {
+        viewModelScope.launch {
+            repository.setBalance(accountId, newBalance)
+            _snackbarMessage.emit("Balance synced from amarip.net")
+        }
+    }
+
     fun registerAccount(account: SipAccountEntity) {
         viewModelScope.launch {
             repository.updateRegistrationStatus(
@@ -361,6 +373,130 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                     sipEngine.sendNatKeepAlive(account)
                 }
             }
+        }
+        startIncomingCallListener(account)
+    }
+
+    private fun startIncomingCallListener(account: SipAccountEntity) {
+        incomingListenJob?.cancel()
+        incomingListenJob = viewModelScope.launch {
+            while (isActive) {
+                if (_activeCall.value.phase == CallPhase.IDLE) {
+                    val invite = sipEngine.pollIncomingInvite()
+                    if (invite != null) {
+                        handleIncomingInvite(account, invite)
+                    }
+                } else {
+                    delay(400L)
+                }
+            }
+        }
+    }
+
+    private suspend fun handleIncomingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {
+        pendingIncomingInvite = invite
+        currentCallStartedAt = System.currentTimeMillis()
+        val contact = repository.findContactByNumber(invite.callerNumber)
+        val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
+        val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(account.preferredCodec)
+
+        sipEngine.sendIncomingRinging(invite)
+
+        _activeCall.value = ActiveCallState(
+            phase = CallPhase.INCOMING,
+            displayName = resolvedName,
+            phoneNumber = invite.callerNumber,
+            transportLabel = account.transport,
+            codecLabel = codec.displayName,
+            statusText = "Incoming SIP call…",
+            accountId = account.id,
+            accountLabel = account.label,
+            ratePerMinute = account.ratePerMinute,
+            currencySymbol = account.currencySymbol
+        )
+
+        tonePlayer.startIncomingRingtone()
+        notificationHelper.showIncomingCallNotification(resolvedName, invite.callerNumber)
+    }
+
+    fun answerIncomingCall(hasMicPermission: Boolean) {
+        val invite = pendingIncomingInvite ?: return
+        pendingIncomingInvite = null
+        tonePlayer.stopIncomingRingtone()
+        notificationHelper.cancelIncomingCallNotification()
+
+        viewModelScope.launch {
+            val activeAcc = accounts.value.firstOrNull { it.id == _activeCall.value.accountId }
+                ?: accounts.value.firstOrNull { it.isActive }
+                ?: accounts.value.firstOrNull()
+            val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(activeAcc?.preferredCodec ?: "PCMU")
+            val localRtpPort = runCatching { rtpSession.allocateLocalPort() }.getOrDefault(0)
+            if (localRtpPort == 0) {
+                rtpSession.stop()
+                finishCallWithError("Unable to open audio port")
+                return@launch
+            }
+            rtpSession.prepareCommunicationMode(useSpeaker = false)
+            val dialog = sipEngine.answerIncomingInvite(invite, localRtpPort, codec)
+            activeDialog = dialog
+
+            _activeCall.update {
+                it.copy(
+                    phase = CallPhase.CONNECTED,
+                    codecLabel = codec.displayName,
+                    statusText = "Connected",
+                    durationSeconds = 0
+                )
+            }
+            notificationHelper.showActiveCallNotification(
+                _activeCall.value.displayName,
+                "Connected • Incoming SIP Call",
+                isOutgoingStart = false
+            )
+            tonePlayer.playConnectedChime()
+
+            invite.remoteSdp?.let { remoteSdp ->
+                rtpSession.start(
+                    scope = viewModelScope,
+                    remoteHost = remoteSdp.host,
+                    remotePort = remoteSdp.port,
+                    codec = remoteSdp.codec,
+                    hasMicPermission = hasMicPermission
+                )
+            }
+            if (preferences.value.autoRecordCalls) {
+                val path = rtpSession.startRecording(invite.callerNumber)
+                _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
+            }
+            startDurationTimer()
+        }
+    }
+
+    fun declineIncomingCall() {
+        val invite = pendingIncomingInvite ?: return
+        pendingIncomingInvite = null
+        tonePlayer.stopAllCallTones()
+        notificationHelper.cancelIncomingCallNotification()
+
+        viewModelScope.launch {
+            sipEngine.declineIncomingInvite(invite)
+            val current = _activeCall.value
+            repository.insertCallLog(
+                CallLogEntity(
+                    displayName = current.displayName.ifBlank { invite.callerNumber },
+                    phoneNumber = invite.callerNumber,
+                    direction = CallDirection.MISSED.name,
+                    callType = CallTransportType.SIP.name,
+                    timestamp = currentCallStartedAt,
+                    durationSeconds = 0,
+                    accountId = current.accountId,
+                    accountLabel = current.accountLabel,
+                    codecUsed = current.codecLabel,
+                    cost = 0.0,
+                    currencySymbol = current.currencySymbol
+                )
+            )
+            _activeCall.value = ActiveCallState()
         }
     }
 
@@ -418,7 +554,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
             // Prepare voice communication mode & earpiece/speaker route right away
             rtpSession.prepareCommunicationMode(useSpeaker = false)
-            notificationHelper.showActiveCallNotification(resolvedName, "Connecting SIP call…")
+            notificationHelper.showActiveCallNotification(resolvedName, "Calling via SIP…", isOutgoingStart = true)
 
             activeInviteJob = launch {
                 // Ensure this socket is freshly registered with the SIP server before INVITE
@@ -492,7 +628,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 result.fold(
                     onSuccess = { dialog ->
                         activeDialog = dialog
-                        tonePlayer.stopAllCallTones()
+                        tonePlayer.playConnectedChime()
                         val negotiatedCodec = dialog.remoteSdp?.codec ?: codec
                         _activeCall.update {
                             it.copy(
@@ -502,7 +638,11 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                                 durationSeconds = 0
                             )
                         }
-                        notificationHelper.showActiveCallNotification(resolvedName, "Connected • SIP Call")
+                        notificationHelper.showActiveCallNotification(
+                            resolvedName,
+                            "Connected • SIP Call",
+                            isOutgoingStart = false
+                        )
                         val remoteSdp = dialog.remoteSdp
                         if (remoteSdp != null && !earlyMediaStarted) {
                             rtpSession.start(
@@ -832,6 +972,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         activeInviteJob?.cancel()
         callTimerJob?.cancel()
         keepAliveJob?.cancel()
+        incomingListenJob?.cancel()
         tonePlayer.release()
         notificationHelper.cancelActiveCallNotification()
         rtpSession.stop()
