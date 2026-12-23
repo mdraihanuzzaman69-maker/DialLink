@@ -33,7 +33,8 @@ import kotlin.math.abs
  */
 class CallNotificationHelper(private val context: Context) {
     companion object {
-        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_ringtone"
+        private const val OLD_CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_ringtone"
+        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v2"
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
         const val CHANNEL_SERVICE_STANDBY_ID = "diallink_service_standby_channel"
@@ -58,22 +59,16 @@ class CallNotificationHelper(private val context: Context) {
     private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val ringtoneAudioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_ID)
 
             val incomingChannel = NotificationChannel(
                 CHANNEL_INCOMING_CALLS_ID,
                 "Incoming SIP Calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Full-screen incoming call alerts with your device's default ringtone"
-                setSound(ringtoneUri, ringtoneAudioAttrs)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 900L, 700L)
+                description = "Full-screen incoming call alerts (ringtone & vibration managed directly by Dial Sip)"
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -248,8 +243,7 @@ class CallNotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-            .setVibrate(longArrayOf(0L, 900L, 700L))
+            .setSilent(false)
             .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
             .setStyle(
@@ -261,7 +255,9 @@ class CallNotificationHelper(private val context: Context) {
                     .setAnswerButtonColorHint(Color.parseColor("#10B981"))
                     .setDeclineButtonColorHint(Color.parseColor("#EF4444"))
             )
-            .build()
+            .build().apply {
+                flags = flags or Notification.FLAG_INSISTENT or Notification.FLAG_NO_CLEAR
+            }
         runCatching {
             NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
         }

@@ -65,6 +65,10 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     private var activeDialog: SipCallDialog? = null
     private var pendingIncomingInvite: IncomingSipInvite? = null
+    @Volatile
+    private var lastDeclinedCallId: String? = null
+    @Volatile
+    private var lastDeclinedAtMs: Long = 0L
     private var currentCallIsIncoming: Boolean = false
     private val cancelRequested = AtomicBoolean(false)
 
@@ -297,7 +301,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                         val event = sipEngine.pollIncomingSipEvent()
                         when (event) {
                             is SipIncomingEvent.Invite -> {
-                                if (_activeCall.value.phase == CallPhase.IDLE) {
+                                val isRecentlyDeclined = event.invite.callId == lastDeclinedCallId &&
+                                    (System.currentTimeMillis() - lastDeclinedAtMs) < 45_000L
+                                if (isRecentlyDeclined) {
+                                    // Server retransmitted INVITE after user declined — reject again quietly
+                                    sipEngine.declineIncomingInvite(event.invite)
+                                } else if (_activeCall.value.phase == CallPhase.IDLE) {
                                     handleIncomingInvite(acc, event.invite)
                                 } else if (pendingIncomingInvite?.callId != event.invite.callId &&
                                     activeDialog?.callId != event.invite.callId
@@ -382,11 +391,14 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     @SuppressLint("InvalidWakeLockTag")
     private fun wakeScreenAndBringUiToFront() {
-        // Briefly hold a partial wake lock so the incoming call notification & full-screen intent fire promptly
+        // Wake locked/sleeping display briefly so the full-screen incoming call UI appears immediately
         runCatching {
             val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
             val wl = pm?.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
                 "DialLink:IncomingCallWake"
             )
             wl?.acquire(15_000L)
@@ -504,13 +516,18 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     fun declineIncomingCall() {
-        val invite = pendingIncomingInvite ?: return
+        val invite = pendingIncomingInvite
         pendingIncomingInvite = null
+        if (invite != null) {
+            lastDeclinedCallId = invite.callId
+            lastDeclinedAtMs = System.currentTimeMillis()
+        }
         tonePlayer.stopAllCallTones()
         notificationHelper.cancelIncomingCallNotification()
         val current = _activeCall.value
         _activeCall.value = ActiveCallState()
 
+        if (invite == null) return
         scope.launch {
             sipEngine.declineIncomingInvite(invite)
             repository.insertCallLog(

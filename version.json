@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 5,
-  "latestVersionName": "1.4",
-  "minSupportedVersionCode": 5,
+  "latestVersionCode": 6,
+  "latestVersionName": "1.5",
+  "minSupportedVersionCode": 6,
   "forceUpdate": true,
-  "message": "New animated swipe-or-tap incoming call screen, native red/green call notification buttons, live calling waveform animation, and DialSip.apk release name.",
+  "message": "Fixed lockscreen full-screen wake-up, default incoming call ringtone loop, and instant SIP 603 Decline on lockscreen.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

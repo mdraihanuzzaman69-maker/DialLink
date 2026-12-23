@@ -912,19 +912,19 @@ class SipEngine {
                 "${invite.toHeader};tag=${invite.toTag}"
             }
             val resp = buildString {
-                append("SIP/2.0 486 Busy Here\r\n")
+                append("SIP/2.0 603 Decline\r\n")
                 append("Via: ${invite.viaHeader}\r\n")
                 append("From: ${invite.fromHeader}\r\n")
                 append("To: $toWithTag\r\n")
                 append("Call-ID: ${invite.callId}\r\n")
                 append("CSeq: ${invite.cseqHeader}\r\n")
-                append("User-Agent: DialLink/1.3\r\n")
+                append("User-Agent: DialSip/1.5\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
-            val attempts = if (invite.transport == "TCP") 1 else 2
+            val attempts = if (invite.transport == "TCP") 1 else 3
             repeat(attempts) { attempt ->
                 sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
-                if (attempt + 1 < attempts) delay(120L)
+                if (attempt + 1 < attempts) delay(if (attempt == 0) 150L else 250L)
             }
         }
     }
