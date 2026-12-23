@@ -2,13 +2,11 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -88,6 +86,7 @@ import com.example.ui.components.AmarIpVerifySheet
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DialLinkTopHeader
 import com.example.ui.components.HiddenAmarIpWebSync
+import com.example.sip.BackgroundPermissionHelper
 import com.example.sip.CallNotificationHelper
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AddEditSipAccountSheet
@@ -221,17 +220,18 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
 
-    fun canUseFullScreenCalls(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
-        } else {
-            true
-        }
+    var hasFullScreenIntentPermission by remember {
+        mutableStateOf(BackgroundPermissionHelper.canUseFullScreenCalls(context))
     }
-
-    var hasFullScreenIntentPermission by remember { mutableStateOf(canUseFullScreenCalls()) }
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(BackgroundPermissionHelper.isBatteryUnrestricted(context))
+    }
+    var hasConfirmedBackgroundPopup by remember {
+        mutableStateOf(BackgroundPermissionHelper.isBackgroundPopupConfirmed(context))
+    }
     var showFullScreenPromptDialog by remember { mutableStateOf(false) }
     var fullScreenPromptDismissed by remember { mutableStateOf(false) }
+    var showBackgroundPopupDialog by remember { mutableStateOf(false) }
     var hasNotificationPermission by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -241,28 +241,25 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    fun openFullScreenIntentSettings() {
-        val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }.isSuccess
-        } else {
-            false
-        }
-        if (!opened) {
-            runCatching {
-                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(fallback)
-            }
+    fun evaluateStartupBackgroundPrompts() {
+        val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(context)
+        val batteryOk = BackgroundPermissionHelper.isBatteryUnrestricted(context)
+        val popupConfirmed = BackgroundPermissionHelper.isBackgroundPopupConfirmed(context)
+        val popupDismissed = BackgroundPermissionHelper.isBackgroundPopupDismissed(context)
+
+        hasFullScreenIntentPermission = canFullScreen
+        isBatteryUnrestricted = batteryOk
+        hasConfirmedBackgroundPopup = popupConfirmed
+
+        if (!canFullScreen && !fullScreenPromptDismissed) {
+            showFullScreenPromptDialog = true
+            showBackgroundPopupDialog = false
+        } else if (
+            !popupConfirmed &&
+            !popupDismissed &&
+            (BackgroundPermissionHelper.isOemWithBackgroundPopupToggle() || !batteryOk)
+        ) {
+            showBackgroundPopupDialog = true
         }
     }
 
@@ -273,11 +270,17 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.setAppInForeground(true)
                     viewModel.checkForAppUpdate(manual = false)
-                    hasFullScreenIntentPermission = canUseFullScreenCalls()
+                    hasFullScreenIntentPermission = BackgroundPermissionHelper.canUseFullScreenCalls(context)
+                    isBatteryUnrestricted = BackgroundPermissionHelper.isBatteryUnrestricted(context)
+                    hasConfirmedBackgroundPopup = BackgroundPermissionHelper.isBackgroundPopupConfirmed(context)
                     hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                             PackageManager.PERMISSION_GRANTED
                     } else true
+                    if (hasFullScreenIntentPermission && showFullScreenPromptDialog) {
+                        showFullScreenPromptDialog = false
+                        evaluateStartupBackgroundPrompts()
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
                 else -> Unit
@@ -356,9 +359,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotificationPermission = granted
-        if (!canUseFullScreenCalls() && !fullScreenPromptDismissed) {
-            showFullScreenPromptDialog = true
-        }
+        evaluateStartupBackgroundPrompts()
     }
 
     LaunchedEffect(Unit) {
@@ -370,11 +371,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             hasNotificationPermission = hasNotif
             if (!hasNotif) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else if (!canUseFullScreenCalls() && !fullScreenPromptDismissed) {
-                showFullScreenPromptDialog = true
+            } else {
+                evaluateStartupBackgroundPrompts()
             }
-        } else if (!canUseFullScreenCalls() && !fullScreenPromptDismissed) {
-            showFullScreenPromptDialog = true
+        } else {
+            evaluateStartupBackgroundPrompts()
         }
     }
 
@@ -575,10 +576,21 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 balanceNeedsVerifyIds = balanceNeedsVerifyIds,
                                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                                 hasNotificationPermission = hasNotificationPermission,
+                                isBatteryUnrestricted = isBatteryUnrestricted,
+                                hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                                 serviceStatus = serviceStatus,
                                 isCheckingUpdate = isCheckingUpdate,
                                 onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                                onRequestFullScreenIntentPermission = { openFullScreenIntentSettings() },
+                                onRequestFullScreenIntentPermission = {
+                                    BackgroundPermissionHelper.openFullScreenIntentSettings(context)
+                                },
+                                onOpenBackgroundPopupSettings = {
+                                    BackgroundPermissionHelper.openBackgroundPopupSettings(context)
+                                    hasConfirmedBackgroundPopup = true
+                                },
+                                onOpenBatterySettings = {
+                                    BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
+                                },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -808,6 +820,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             onDismissRequest = {
                 fullScreenPromptDismissed = true
                 showFullScreenPromptDialog = false
+                evaluateStartupBackgroundPrompts()
             },
             icon = {
                 Icon(
@@ -828,7 +841,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 Button(
                     onClick = {
                         showFullScreenPromptDialog = false
-                        openFullScreenIntentSettings()
+                        BackgroundPermissionHelper.openFullScreenIntentSettings(context)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                     modifier = Modifier.testTag("fullscreen_prompt_allow_button")
@@ -841,8 +854,57 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                     onClick = {
                         fullScreenPromptDismissed = true
                         showFullScreenPromptDialog = false
+                        evaluateStartupBackgroundPrompts()
                     },
                     modifier = Modifier.testTag("fullscreen_prompt_later_button")
+                ) {
+                    Text(text = "Later")
+                }
+            }
+        )
+    }
+
+    if (showBackgroundPopupDialog && !showFullScreenPromptDialog && availableUpdate?.isMandatory != true) {
+        AlertDialog(
+            onDismissRequest = {
+                BackgroundPermissionHelper.markBackgroundPopupDismissed(context)
+                showBackgroundPopupDialog = false
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.NotificationsActive,
+                    contentDescription = null,
+                    tint = EmeraldPrimary
+                )
+            },
+            title = {
+                Text(text = "Allow display over background")
+            },
+            text = {
+                Text(
+                    text = "In the next screen, turn on 'Display pop-up windows while running in the background' and 'Show on Lock screen' so incoming calls wake your phone even when Dial Sip is closed."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBackgroundPopupDialog = false
+                        BackgroundPermissionHelper.openBackgroundPopupSettings(context)
+                        hasConfirmedBackgroundPopup = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.testTag("background_popup_allow_button")
+                ) {
+                    Text(text = "Open Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        BackgroundPermissionHelper.markBackgroundPopupDismissed(context)
+                        showBackgroundPopupDialog = false
+                    },
+                    modifier = Modifier.testTag("background_popup_later_button")
                 ) {
                     Text(text = "Later")
                 }

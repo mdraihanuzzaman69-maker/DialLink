@@ -95,10 +95,14 @@ fun BalancesScreen(
     balanceNeedsVerifyIds: Set<Long>,
     hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
+    isBatteryUnrestricted: Boolean,
+    hasConfirmedBackgroundPopup: Boolean,
     serviceStatus: String,
     isCheckingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
+    onOpenBackgroundPopupSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRecharge: (SipAccountEntity) -> Unit,
     onSyncCdr: () -> Unit,
@@ -252,10 +256,14 @@ fun BalancesScreen(
                 preferences = preferences,
                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                 hasNotificationPermission = hasNotificationPermission,
+                isBatteryUnrestricted = isBatteryUnrestricted,
+                hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                 serviceStatus = serviceStatus,
                 isCheckingUpdate = isCheckingUpdate,
                 onCheckUpdate = onCheckUpdate,
                 onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
+                onOpenBackgroundPopupSettings = onOpenBackgroundPopupSettings,
+                onOpenBatterySettings = onOpenBatterySettings,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onCurrencyChange = onCurrencyChange,
                 onCodecChange = onCodecChange,
@@ -823,10 +831,14 @@ private fun CallingPreferencesCard(
     preferences: AppPreferences,
     hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
+    isBatteryUnrestricted: Boolean,
+    hasConfirmedBackgroundPopup: Boolean,
     serviceStatus: String,
     isCheckingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
+    onOpenBackgroundPopupSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onCurrencyChange: (String) -> Unit,
     onCodecChange: (String) -> Unit,
@@ -1009,6 +1021,20 @@ private fun CallingPreferencesCard(
                 onClick = onRequestFullScreenIntentPermission
             )
             PermissionStatusRow(
+                title = "Display over background",
+                subtitle = if (hasConfirmedBackgroundPopup) "Tap anytime to review background pop-up & lockscreen permissions" else "Allow 'Display pop-up while running in background' & 'Show on lock screen'",
+                isGranted = hasConfirmedBackgroundPopup,
+                allowClickWhenGranted = true,
+                grantedLabel = "Review",
+                onClick = onOpenBackgroundPopupSettings
+            )
+            PermissionStatusRow(
+                title = "Unrestricted battery",
+                subtitle = if (isBatteryUnrestricted) "Battery optimization disabled for Dial Sip" else "Allow unrestricted background running so calls aren't missed",
+                isGranted = isBatteryUnrestricted,
+                onClick = onOpenBatterySettings
+            )
+            PermissionStatusRow(
                 title = "Call notifications",
                 subtitle = if (hasNotificationPermission) "Ringtone & lockscreen alerts active" else "Tap to enable incoming call alerts",
                 isGranted = hasNotificationPermission,
@@ -1099,13 +1125,15 @@ private fun PermissionStatusRow(
     title: String,
     subtitle: String,
     isGranted: Boolean,
+    allowClickWhenGranted: Boolean = false,
+    grantedLabel: String = "Allowed",
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !isGranted, onClick = onClick)
+            .clickable(enabled = !isGranted || allowClickWhenGranted, onClick = onClick)
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1124,7 +1152,7 @@ private fun PermissionStatusRow(
             color = if (isGranted) EmeraldPrimary.copy(alpha = 0.14f) else HoldAmber.copy(alpha = 0.16f)
         ) {
             Text(
-                text = if (isGranted) "Allowed" else "Allow",
+                text = if (isGranted) grantedLabel else "Allow",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isGranted) EmeraldPrimary else HoldAmber,

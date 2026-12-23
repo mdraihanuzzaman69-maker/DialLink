@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 10,
-  "latestVersionName": "1.9",
-  "minSupportedVersionCode": 10,
+  "latestVersionCode": 11,
+  "latestVersionName": "2.0",
+  "minSupportedVersionCode": 11,
   "forceUpdate": true,
-  "message": "Added Auto mode for both SIP Transport (UDP/TCP) and Codec (PCMU/PCMA) with UDP retransmission and smart fallback to keep your account Online.",
+  "message": "Added automatic startup prompt & settings rows for Display over background (OEM pop-up & lockscreen permissions) and unrestricted battery.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
