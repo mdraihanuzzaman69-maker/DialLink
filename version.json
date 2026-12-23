@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 13,
-  "latestVersionName": "2.2",
-  "minSupportedVersionCode": 13,
+  "latestVersionCode": 16,
+  "latestVersionName": "2.5",
+  "minSupportedVersionCode": 16,
   "forceUpdate": true,
-  "message": "Added mandatory full-screen permissions gate on startup: Dial Sip opens only after all required call & background permissions are allowed (with Quit App option).",
+  "message": "Restored SYSTEM_ALERT_WINDOW so Dial Sip appears in Display over other apps settings and links directly to its toggle with live Allowed status.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

@@ -495,14 +495,11 @@ class SipCallManager private constructor(private val appContext: Context) {
             wl?.acquire(15_000L)
         }
 
-        val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            appContext.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
-        } else {
-            true
-        }
+        val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
+        val canOverlay = BackgroundPermissionHelper.canDrawOverlays(appContext)
 
-        // Launch full-screen call UI immediately when foregrounded or permitted via official full-screen intent
-        if (isAppInForeground || canFullScreen) {
+        // Launch full-screen call UI immediately when foregrounded or permitted via full-screen intent / overlay
+        if (isAppInForeground || canFullScreen || canOverlay) {
             runCatching {
                 val intent = Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or

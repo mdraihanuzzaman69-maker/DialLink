@@ -96,6 +96,7 @@ fun BalancesScreen(
     hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
     isBatteryUnrestricted: Boolean,
+    hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
     serviceStatus: String,
     isCheckingUpdate: Boolean,
@@ -257,6 +258,7 @@ fun BalancesScreen(
                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                 hasNotificationPermission = hasNotificationPermission,
                 isBatteryUnrestricted = isBatteryUnrestricted,
+                hasOpenedBatterySettings = hasOpenedBatterySettings,
                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                 serviceStatus = serviceStatus,
                 isCheckingUpdate = isCheckingUpdate,
@@ -832,6 +834,7 @@ private fun CallingPreferencesCard(
     hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
     isBatteryUnrestricted: Boolean,
+    hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
     serviceStatus: String,
     isCheckingUpdate: Boolean,
@@ -1021,17 +1024,21 @@ private fun CallingPreferencesCard(
                 onClick = onRequestFullScreenIntentPermission
             )
             PermissionStatusRow(
-                title = "Display over background",
-                subtitle = if (hasConfirmedBackgroundPopup) "Tap anytime to review background pop-up & lockscreen permissions" else "Allow 'Display pop-up while running in background' & 'Show on lock screen'",
+                title = "Display over other apps",
+                subtitle = if (hasConfirmedBackgroundPopup) "Incoming calls can appear over other apps & background" else "Tap to enable Dial Sip in Display over other apps",
                 isGranted = hasConfirmedBackgroundPopup,
-                allowClickWhenGranted = true,
-                grantedLabel = "Review",
                 onClick = onOpenBackgroundPopupSettings
             )
             PermissionStatusRow(
                 title = "Unrestricted battery",
-                subtitle = if (isBatteryUnrestricted) "Battery optimization disabled for Dial Sip" else "Allow unrestricted background running so calls aren't missed",
-                isGranted = isBatteryUnrestricted,
+                subtitle = if (isBatteryUnrestricted) {
+                    "Battery optimization disabled for Dial Sip"
+                } else {
+                    "On Nothing/Android 14+: tap 'Allow background usage' text → Unrestricted"
+                },
+                isGranted = isBatteryUnrestricted || hasOpenedBatterySettings,
+                allowClickWhenGranted = !isBatteryUnrestricted,
+                grantedLabel = if (isBatteryUnrestricted) "Allowed" else "Review",
                 onClick = onOpenBatterySettings
             )
             PermissionStatusRow(

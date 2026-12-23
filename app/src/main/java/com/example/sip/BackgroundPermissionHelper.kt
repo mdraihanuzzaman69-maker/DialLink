@@ -19,6 +19,19 @@ object BackgroundPermissionHelper {
     private const val PREFS_NAME = "diallink_bg_prefs"
     private const val KEY_BG_POPUP_OPENED = "bg_popup_opened"
     private const val KEY_BG_POPUP_DISMISSED = "bg_popup_dismissed"
+    private const val KEY_BATTERY_OPENED = "battery_settings_opened"
+
+    fun isBatterySettingsOpened(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BATTERY_OPENED, false)
+    }
+
+    fun markBatterySettingsOpened(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BATTERY_OPENED, true)
+            .apply()
+    }
 
     fun canUseFullScreenCalls(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -26,6 +39,10 @@ object BackgroundPermissionHelper {
         } else {
             true
         }
+    }
+
+    fun canDrawOverlays(context: Context): Boolean {
+        return Settings.canDrawOverlays(context)
     }
 
     fun isBatteryUnrestricted(context: Context): Boolean {
@@ -97,34 +114,18 @@ object BackgroundPermissionHelper {
     }
 
     /**
-     * Opens OEM "Other permissions / Display pop-up windows while running in the background"
-     * directly on Xiaomi/Redmi/POCO (MIUI/HyperOS), or App Info as a safe universal fallback.
+     * Opens Android's "Display over other apps" toggle directly for Dial Sip,
+     * falling back to the overlay apps list, OEM permission editor, or App Info.
      */
     fun openBackgroundPopupSettings(context: Context) {
         val pkg = context.packageName
-        val mfg = Build.MANUFACTURER.orEmpty().lowercase(Locale.US)
         val candidates = mutableListOf<Intent>()
 
-        if (mfg.contains("xiaomi") || mfg.contains("redmi") || mfg.contains("poco")) {
-            candidates += Intent("miui.intent.action.APP_PERM_EDITOR").apply {
-                setClassName(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
-                )
-                putExtra("extra_pkgname", pkg)
-            }
-            candidates += Intent("miui.intent.action.APP_PERM_EDITOR").apply {
-                putExtra("extra_pkgname", pkg)
-            }
-        } else if (mfg.contains("oppo") || mfg.contains("realme") || mfg.contains("oneplus")) {
-            candidates += Intent().apply {
-                component = ComponentName(
-                    "com.coloros.safecenter",
-                    "com.coloros.safecenter.permission.floatwindow.FloatWindowListActivity"
-                )
-            }
-        }
-
+        candidates += Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$pkg")
+        )
+        candidates += Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
         candidates += Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.parse("package:$pkg")
         }
@@ -132,10 +133,7 @@ object BackgroundPermissionHelper {
         for (intent in candidates) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val ok = runCatching { context.startActivity(intent) }.isSuccess
-            if (ok) {
-                markBackgroundPopupConfirmed(context)
-                return
-            }
+            if (ok) return
         }
     }
 

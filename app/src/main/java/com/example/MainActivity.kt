@@ -34,9 +34,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
@@ -82,6 +85,7 @@ import com.example.ui.components.AmarIpVerifySheet
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DialLinkTopHeader
 import com.example.ui.components.HiddenAmarIpWebSync
+import com.example.ui.components.SinglePermissionPromptDialog
 import com.example.sip.BackgroundPermissionHelper
 import com.example.sip.CallNotificationHelper
 import com.example.ui.screens.ActiveCallScreen
@@ -92,13 +96,18 @@ import com.example.ui.screens.CallStatsSheet
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.DialpadScreen
 import com.example.ui.screens.IncomingCallScreen
-import com.example.ui.screens.MandatoryPermissionsGateScreen
 import com.example.ui.screens.RecentsScreen
 import com.example.ui.theme.DialLinkTheme
 import com.example.ui.theme.EmeraldPrimary
 import com.example.viewmodel.CallPhase
 import com.example.viewmodel.DialLinkViewModel
 import com.example.viewmodel.MainTab
+
+private enum class SpecialPermStep {
+    FULL_SCREEN,
+    BACKGROUND_POPUP,
+    BATTERY
+}
 
 private data class NavDestination(
     val tab: MainTab,
@@ -229,8 +238,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     var isBatteryUnrestricted by remember {
         mutableStateOf(BackgroundPermissionHelper.isBatteryUnrestricted(context))
     }
+    var hasOpenedBatterySettings by remember {
+        mutableStateOf(BackgroundPermissionHelper.isBatterySettingsOpened(context))
+    }
     var hasConfirmedBackgroundPopup by remember {
-        mutableStateOf(BackgroundPermissionHelper.isBackgroundPopupConfirmed(context))
+        mutableStateOf(BackgroundPermissionHelper.canDrawOverlays(context))
     }
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -240,6 +252,9 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             } else true
         )
     }
+    var activeSpecialPermStep by remember { mutableStateOf<SpecialPermStep?>(null) }
+    var dismissedSpecialSteps by remember { mutableStateOf(setOf<SpecialPermStep>()) }
+    var startupRuntimeFinished by remember { mutableStateOf(false) }
 
     fun refreshAllPermissions() {
         hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -250,14 +265,22 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         } else true
         hasFullScreenIntentPermission = BackgroundPermissionHelper.canUseFullScreenCalls(context)
         isBatteryUnrestricted = BackgroundPermissionHelper.isBatteryUnrestricted(context)
-        hasConfirmedBackgroundPopup = BackgroundPermissionHelper.isBackgroundPopupConfirmed(context)
+        hasOpenedBatterySettings = BackgroundPermissionHelper.isBatterySettingsOpened(context)
+        hasConfirmedBackgroundPopup = BackgroundPermissionHelper.canDrawOverlays(context)
     }
 
-    val allRequiredPermissionsGranted = hasMicPermission &&
-        hasNotificationPermission &&
-        hasFullScreenIntentPermission &&
-        hasConfirmedBackgroundPopup &&
-        isBatteryUnrestricted
+    fun showNextSpecialPermissionStep() {
+        refreshAllPermissions()
+        activeSpecialPermStep = when {
+            !hasFullScreenIntentPermission && !dismissedSpecialSteps.contains(SpecialPermStep.FULL_SCREEN) ->
+                SpecialPermStep.FULL_SCREEN
+            !hasConfirmedBackgroundPopup && !dismissedSpecialSteps.contains(SpecialPermStep.BACKGROUND_POPUP) ->
+                SpecialPermStep.BACKGROUND_POPUP
+            !isBatteryUnrestricted && !hasOpenedBatterySettings && !dismissedSpecialSteps.contains(SpecialPermStep.BATTERY) ->
+                SpecialPermStep.BATTERY
+            else -> null
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -267,6 +290,9 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                     viewModel.setAppInForeground(true)
                     viewModel.checkForAppUpdate(manual = false)
                     refreshAllPermissions()
+                    if (startupRuntimeFinished) {
+                        showNextSpecialPermissionStep()
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
                 else -> Unit
@@ -343,37 +369,67 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         }
     }
 
+    val startupMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+        startupRuntimeFinished = true
+        showNextSpecialPermissionStep()
+    }
+
+    val startupContactsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPermission = granted
+        if (granted) {
+            viewModel.syncPhoneContacts()
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            startupRuntimeFinished = true
+            showNextSpecialPermissionStep()
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotificationPermission = granted
-        refreshAllPermissions()
-    }
-
-    val startupRuntimePermissionsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        refreshAllPermissions()
-    }
-
-    LaunchedEffect(Unit) {
-        val missingRuntime = buildList {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                add(Manifest.permission.RECORD_AUDIO)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (missingRuntime.isNotEmpty()) {
-            startupRuntimePermissionsLauncher.launch(missingRuntime.toTypedArray())
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startupContactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
-            refreshAllPermissions()
+            startupRuntimeFinished = true
+            showNextSpecialPermissionStep()
+        }
+    }
+
+    // Sequential native Android popups on launch: Notifications -> Contacts -> Microphone -> Special Access
+    LaunchedEffect(Unit) {
+        val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        val needContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        val needMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+
+        when {
+            needNotif -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            needContacts -> startupContactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+            needMic -> startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            else -> {
+                startupRuntimeFinished = true
+                showNextSpecialPermissionStep()
+            }
         }
     }
 
@@ -575,6 +631,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                                 hasNotificationPermission = hasNotificationPermission,
                                 isBatteryUnrestricted = isBatteryUnrestricted,
+                                hasOpenedBatterySettings = hasOpenedBatterySettings,
                                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                                 serviceStatus = serviceStatus,
                                 isCheckingUpdate = isCheckingUpdate,
@@ -584,9 +641,10 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 },
                                 onOpenBackgroundPopupSettings = {
                                     BackgroundPermissionHelper.openBackgroundPopupSettings(context)
-                                    hasConfirmedBackgroundPopup = true
                                 },
                                 onOpenBatterySettings = {
+                                    BackgroundPermissionHelper.markBatterySettingsOpened(context)
+                                    hasOpenedBatterySettings = true
                                     BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
                                 },
                                 onRequestNotificationPermission = {
@@ -813,37 +871,50 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    // Gate blocks access to the main app until every required permission is allowed
-    if (!allRequiredPermissionsGranted && !activeCall.isVisible) {
-        MandatoryPermissionsGateScreen(
-            hasMicPermission = hasMicPermission,
-            hasNotificationPermission = hasNotificationPermission,
-            hasFullScreenIntentPermission = hasFullScreenIntentPermission,
-            hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
-            isBatteryUnrestricted = isBatteryUnrestricted,
-            onRequestMic = {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            },
-            onRequestNotifications = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    refreshAllPermissions()
+    if (availableUpdate?.isMandatory != true && !activeCall.isVisible) {
+        when (activeSpecialPermStep) {
+            SpecialPermStep.FULL_SCREEN -> SinglePermissionPromptDialog(
+                icon = Icons.Filled.Fullscreen,
+                title = "Allow Dial Sip to show full-screen call alerts?",
+                subtitle = "Lets incoming calls wake your screen with Answer & Decline.",
+                onAllow = {
+                    activeSpecialPermStep = null
+                    BackgroundPermissionHelper.openFullScreenIntentSettings(context)
+                },
+                onDeny = {
+                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.FULL_SCREEN
+                    showNextSpecialPermissionStep()
                 }
-            },
-            onRequestFullScreen = {
-                BackgroundPermissionHelper.openFullScreenIntentSettings(context)
-            },
-            onRequestBackgroundPopup = {
-                BackgroundPermissionHelper.openBackgroundPopupSettings(context)
-                hasConfirmedBackgroundPopup = true
-            },
-            onRequestBattery = {
-                BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
-            },
-            onQuitApp = {
-                (context as? Activity)?.finishAffinity()
-            }
-        )
+            )
+            SpecialPermStep.BACKGROUND_POPUP -> SinglePermissionPromptDialog(
+                icon = Icons.Filled.Layers,
+                title = "Allow Dial Sip to display over other apps?",
+                subtitle = "Enable Dial Sip in Display over other apps so calls pop up from the background. If blocked, unlock App Info → ⋮ → Allow restricted settings once.",
+                onAllow = {
+                    activeSpecialPermStep = null
+                    BackgroundPermissionHelper.openBackgroundPopupSettings(context)
+                },
+                onDeny = {
+                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.BACKGROUND_POPUP
+                    showNextSpecialPermissionStep()
+                }
+            )
+            SpecialPermStep.BATTERY -> SinglePermissionPromptDialog(
+                icon = Icons.Filled.BatteryChargingFull,
+                title = "Allow Dial Sip unrestricted battery usage?",
+                subtitle = "On Nothing/Android 14+, tap 'Allow background usage' text → Unrestricted.",
+                onAllow = {
+                    activeSpecialPermStep = null
+                    BackgroundPermissionHelper.markBatterySettingsOpened(context)
+                    hasOpenedBatterySettings = true
+                    BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
+                },
+                onDeny = {
+                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.BATTERY
+                    showNextSpecialPermissionStep()
+                }
+            )
+            null -> Unit
+        }
     }
 }
