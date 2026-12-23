@@ -116,7 +116,7 @@ fun RecentCdrCard(
         if (remoteCdrRows.isNotEmpty()) {
             remoteCdrRows
         } else {
-            localCallLogs.take(30).map { it.toCdrRecord(activeAccount?.username) }
+            localCallLogs.map { it.toCdrRecord(activeAccount?.username) }
         }
     }
     val pageSize = 5

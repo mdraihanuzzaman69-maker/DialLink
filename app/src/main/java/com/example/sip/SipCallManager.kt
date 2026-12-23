@@ -199,31 +199,52 @@ class SipCallManager private constructor(private val appContext: Context) {
         repository.updateRegistrationStatus(
             account.id,
             SipRegistrationStatus.REGISTERING.name,
-            "Registering with ${account.domain}:${account.port}…"
+            "Connecting to ${account.domain}:${account.port}…"
         )
         _serviceStatus.value = "Connecting to ${account.label}…"
-        val result = sipEngine.register(account)
+        var activeAcc = account
+        var result = sipEngine.register(activeAcc)
+
+        // Auto-fallback between UDP and TCP on timeout/network errors so users never have to toggle manually
+        if (!result.success && !result.authFailed) {
+            val altTransport = if (activeAcc.transport.equals("TCP", ignoreCase = true)) "UDP" else "TCP"
+            val altAccount = activeAcc.copy(transport = altTransport)
+            val altResult = sipEngine.register(altAccount)
+            if (altResult.success) {
+                activeAcc = altAccount
+                result = altResult
+                runCatching {
+                    repository.saveAccount(activeAcc, setActive = activeAcc.isActive)
+                }
+            }
+        }
+
         val status = when {
             result.success -> SipRegistrationStatus.REGISTERED
             result.authFailed -> SipRegistrationStatus.AUTH_FAILED
             else -> SipRegistrationStatus.ERROR
         }
         repository.updateRegistrationStatus(
-            accountId = account.id,
+            accountId = activeAcc.id,
             status = status.name,
             message = result.message,
             latencyMs = result.latencyMs,
-            registeredAt = if (result.success) System.currentTimeMillis() else account.lastRegisteredAt
+            registeredAt = if (result.success) System.currentTimeMillis() else activeAcc.lastRegisteredAt
         )
+        registeredAccount = activeAcc
         if (result.success) {
-            registeredAccount = account
-            _serviceStatus.value = "Online • ${account.label}"
-            startBackgroundLoops(account)
+            _serviceStatus.value = "Online • ${activeAcc.label} (${activeAcc.transport})"
         } else {
-            _serviceStatus.value = "Offline • ${result.message}"
+            _serviceStatus.value = if (result.authFailed) {
+                "Auth failed • ${result.message}"
+            } else {
+                "Reconnecting… • ${result.message}"
+            }
         }
+        // Always keep background loop alive so transient timeouts self-heal automatically
+        startBackgroundLoops(activeAcc)
         if (!silent) {
-            _snackbarMessage.emit("${account.label}: ${result.message}")
+            _snackbarMessage.emit("${activeAcc.label}: ${result.message}")
         }
         return result
     }
@@ -283,9 +304,28 @@ class SipCallManager private constructor(private val appContext: Context) {
                     ticks++
                     val acc = registeredAccount ?: continue
                     if (_activeCall.value.phase == CallPhase.IDLE) {
-                        if (ticks % 9 == 0) {
+                        val isOnline = _serviceStatus.value.startsWith("Online")
+                        if (!isOnline) {
+                            // Auto-reconnect automatically whenever offline (skipping auth failures only on long cadence)
+                            val isAuthFail = _serviceStatus.value.startsWith("Auth failed")
+                            if (!isAuthFail || ticks % 15 == 0) {
+                                registerAccount(acc, silent = true)
+                            }
+                        } else if (ticks % 9 == 0) {
                             // Full re-REGISTER every ~3 minutes so provider never drops contact
-                            sipEngine.register(acc)
+                            val r = sipEngine.register(acc)
+                            if (!r.success) {
+                                _serviceStatus.value = "Reconnecting… • ${r.message}"
+                                repository.updateRegistrationStatus(
+                                    accountId = acc.id,
+                                    status = if (r.authFailed) SipRegistrationStatus.AUTH_FAILED.name else SipRegistrationStatus.ERROR.name,
+                                    message = r.message,
+                                    latencyMs = r.latencyMs,
+                                    registeredAt = acc.lastRegisteredAt
+                                )
+                            } else {
+                                _serviceStatus.value = "Online • ${acc.label} (${acc.transport})"
+                            }
                         } else {
                             sipEngine.sendNatKeepAlive(acc)
                         }

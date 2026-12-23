@@ -646,14 +646,20 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                     },
                     onDecline = viewModel::declineIncomingCall,
                     onLookupTruecaller = {
-                        val digits = activeCall.phoneNumber.filter { it.isDigit() }
-                        val localNumber = when {
-                            digits.startsWith("880") -> digits.removePrefix("880")
-                            digits.startsWith("0") -> digits.removePrefix("0")
-                            else -> digits
+                        val raw = activeCall.phoneNumber.trim()
+                        val digits = raw.filter { it.isDigit() }
+                        val url = when {
+                            digits.startsWith("880") && digits.length >= 12 ->
+                                "https://www.truecaller.com/search/bd/${Uri.encode(digits.removePrefix("880"))}"
+                            digits.startsWith("01") && digits.length == 11 ->
+                                "https://www.truecaller.com/search/bd/${Uri.encode(digits.removePrefix("0"))}"
+                            raw.startsWith("+") && digits.isNotBlank() ->
+                                "https://www.truecaller.com/search/global/${Uri.encode(digits)}"
+                            digits.isNotBlank() ->
+                                "https://www.truecaller.com/search/bd/${Uri.encode(digits)}"
+                            else -> ""
                         }
-                        if (localNumber.isNotBlank()) {
-                            val url = "https://www.truecaller.com/search/bd/${Uri.encode(localNumber)}"
+                        if (url.isNotBlank()) {
                             runCatching {
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

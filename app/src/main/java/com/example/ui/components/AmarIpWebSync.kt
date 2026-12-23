@@ -50,7 +50,42 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val EXTRACT_CDR_JS_SNIPPET = """
+function expandCdrTableLength() {
+    try {
+        var selects = document.querySelectorAll('select[name$="_length"], select.form-select, select[aria-label*="entries"]');
+        for (var i = 0; i < selects.length; i++) {
+            var sel = selects[i];
+            if (sel.dataset.dialExpanded === '1') continue;
+            var bestVal = null;
+            var bestNum = -1;
+            for (var j = 0; j < sel.options.length; j++) {
+                var opt = sel.options[j];
+                var v = (opt.value || '').trim();
+                var t = (opt.text || '').trim().toLowerCase();
+                if (v === '-1' || t === 'all') {
+                    bestVal = opt.value;
+                    bestNum = 999999;
+                    break;
+                }
+                var n = parseInt(v, 10);
+                if (!isNaN(n) && n > bestNum) {
+                    bestNum = n;
+                    bestVal = opt.value;
+                }
+            }
+            if (bestVal !== null && sel.value !== bestVal) {
+                sel.dataset.dialExpanded = '1';
+                sel.value = bestVal;
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+            }
+        }
+    } catch (e) {}
+    return false;
+}
+
 function extractCdrRows() {
+    expandCdrTableLength();
     var result = [];
     var tables = document.querySelectorAll('table');
     for (var ti = 0; ti < tables.length; ti++) {
@@ -67,7 +102,7 @@ function extractCdrRows() {
         if (callerIdx === -1 && calleeIdx === -1) continue;
         var bodyRows = table.querySelectorAll('tbody tr');
         var rows = bodyRows.length > 0 ? bodyRows : table.querySelectorAll('tr');
-        for (var ri = 0; ri < rows.length && result.length < 30; ri++) {
+        for (var ri = 0; ri < rows.length && result.length < 5000; ri++) {
             var tds = rows[ri].querySelectorAll('td');
             if (tds.length < 3) continue;
             function cell(idx) { return (idx >= 0 && idx < tds.length) ? (tds[idx].innerText || '').replace(/\s+/g, ' ').trim() : ''; }
@@ -260,7 +295,7 @@ fun HiddenAmarIpWebSync(
                                 val found = AmarIpBalanceFetcher.extractBalanceFromPlainText(text)
                                 if (found != null) {
                                     // Give table an extra brief tick to hydrate if balance appeared before CDR rows
-                                    if (cdrRows.isEmpty() && attempt < 2) {
+                                    if ((cdrRows.isEmpty() && attempt < 2) || (attempt == 0 && cdrRows.isNotEmpty())) {
                                         handler.postDelayed({ inspectPage(view, attempt + 1) }, 1100L)
                                     } else {
                                         finished = true

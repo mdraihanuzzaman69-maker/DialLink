@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 7,
-  "latestVersionName": "1.6",
-  "minSupportedVersionCode": 7,
+  "latestVersionCode": 8,
+  "latestVersionName": "1.7",
+  "minSupportedVersionCode": 8,
   "forceUpdate": true,
-  "message": "Instant outgoing SIP calls without Registering/Authenticating delay, safe Back button on lockscreen, 1-tap Truecaller ID lookup, and versioned DialSip-v1.6.apk release name.",
+  "message": "Auto UDP/TCP fallback & background reconnect so accounts stay Online automatically, full CDR loading (no 30-row cap), and 1-tap Truecaller ID lookup.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

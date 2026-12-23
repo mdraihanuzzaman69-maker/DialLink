@@ -235,6 +235,11 @@ fun AddEditSipAccountSheet(
                     }
                 }
             }
+            Text(
+                text = "Auto-switches UDP/TCP & reconnects automatically if the server times out.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
