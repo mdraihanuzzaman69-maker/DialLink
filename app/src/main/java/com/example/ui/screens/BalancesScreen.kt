@@ -93,12 +93,12 @@ fun BalancesScreen(
     syncingBalanceIds: Set<Long>,
     balanceSyncNotes: Map<Long, String>,
     balanceNeedsVerifyIds: Set<Long>,
-    hasOverlayPermission: Boolean,
+    hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
     serviceStatus: String,
     isCheckingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
-    onRequestOverlayPermission: () -> Unit,
+    onRequestFullScreenIntentPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRecharge: (SipAccountEntity) -> Unit,
     onSyncCdr: () -> Unit,
@@ -250,12 +250,12 @@ fun BalancesScreen(
         item(key = "audio_settings_card") {
             CallingPreferencesCard(
                 preferences = preferences,
-                hasOverlayPermission = hasOverlayPermission,
+                hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                 hasNotificationPermission = hasNotificationPermission,
                 serviceStatus = serviceStatus,
                 isCheckingUpdate = isCheckingUpdate,
                 onCheckUpdate = onCheckUpdate,
-                onRequestOverlayPermission = onRequestOverlayPermission,
+                onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onCurrencyChange = onCurrencyChange,
                 onCodecChange = onCodecChange,
@@ -819,12 +819,12 @@ private fun SipAccountBalanceCard(
 @Composable
 private fun CallingPreferencesCard(
     preferences: AppPreferences,
-    hasOverlayPermission: Boolean,
+    hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
     serviceStatus: String,
     isCheckingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
-    onRequestOverlayPermission: () -> Unit,
+    onRequestFullScreenIntentPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onCurrencyChange: (String) -> Unit,
     onCodecChange: (String) -> Unit,
@@ -998,10 +998,10 @@ private fun CallingPreferencesCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             PermissionStatusRow(
-                title = "Display over other apps",
-                subtitle = if (hasOverlayPermission) "Incoming calls pop up over any app" else "Tap to allow full-screen incoming calls",
-                isGranted = hasOverlayPermission,
-                onClick = onRequestOverlayPermission
+                title = "Full-screen call alerts",
+                subtitle = if (hasFullScreenIntentPermission) "Incoming calls wake screen with Answer & Decline" else "Tap to allow full-screen lockscreen call alerts",
+                isGranted = hasFullScreenIntentPermission,
+                onClick = onRequestFullScreenIntentPermission
             )
             PermissionStatusRow(
                 title = "Call notifications",

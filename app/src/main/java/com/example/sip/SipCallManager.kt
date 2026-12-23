@@ -1,10 +1,11 @@
 package com.example.sip
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings
 import com.example.MainActivity
 import com.example.data.DialLinkRepository
 import com.example.data.local.CallDirection
@@ -38,7 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Process-wide singleton managing SIP registration, NAT keepalives, incoming INVITE/BYE/CANCEL/OPTIONS
- * listening, active RTP audio calls, notifications, and waking the screen / showing over other apps.
+ * listening, active RTP audio calls, notifications, and waking the screen via full-screen call alerts.
  * Lives outside ViewModel so incoming calls & reliable hangup work even when the app is in background.
  */
 class SipCallManager private constructor(private val appContext: Context) {
@@ -377,21 +378,24 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     @SuppressLint("InvalidWakeLockTag")
     private fun wakeScreenAndBringUiToFront() {
-        // Wake up locked / sleeping display briefly so full-screen call alert appears immediately
+        // Briefly hold a partial wake lock so the incoming call notification & full-screen intent fire promptly
         runCatching {
             val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            @Suppress("DEPRECATION")
             val wl = pm?.newWakeLock(
-                PowerManager.FULL_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
+                PowerManager.PARTIAL_WAKE_LOCK,
                 "DialLink:IncomingCallWake"
             )
             wl?.acquire(15_000L)
         }
 
-        // If "Display over other apps" is granted OR app is already foreground, launch UI right over current app
-        if (isAppInForeground || Settings.canDrawOverlays(appContext)) {
+        val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            appContext.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
+        } else {
+            true
+        }
+
+        // Launch full-screen call UI immediately when foregrounded or permitted via official full-screen intent
+        if (isAppInForeground || canFullScreen) {
             runCatching {
                 val intent = Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or

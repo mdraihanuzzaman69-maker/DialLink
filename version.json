@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 3,
-  "latestVersionName": "1.2",
-  "minSupportedVersionCode": 3,
+  "latestVersionCode": 4,
+  "latestVersionName": "1.3",
+  "minSupportedVersionCode": 4,
   "forceUpdate": true,
-  "message": "Lower voice call latency for faster real-time audio, smoother weak-network recovery, and mandatory update flow.",
+  "message": "Removed restricted overlay permission so installs and permissions work cleanly with full-screen incoming call alerts, plus stricter local backup security.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

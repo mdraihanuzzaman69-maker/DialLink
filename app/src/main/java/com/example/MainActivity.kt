@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -43,9 +44,6 @@ import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -219,7 +217,15 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
 
-    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    fun canUseFullScreenCalls(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
+        } else {
+            true
+        }
+    }
+
+    var hasFullScreenIntentPermission by remember { mutableStateOf(canUseFullScreenCalls()) }
     var hasNotificationPermission by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -228,18 +234,29 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             } else true
         )
     }
-    var showOverlayPromptDialog by remember { mutableStateOf(false) }
-    var overlayPromptDismissed by remember { mutableStateOf(false) }
 
-    fun openOverlaySettings() {
-        runCatching {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openFullScreenIntentSettings() {
+        val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }.isSuccess
+        } else {
+            false
+        }
+        if (!opened) {
+            runCatching {
+                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
             }
-            context.startActivity(intent)
         }
     }
 
@@ -250,7 +267,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.setAppInForeground(true)
                     viewModel.checkForAppUpdate(manual = false)
-                    hasOverlayPermission = Settings.canDrawOverlays(context)
+                    hasFullScreenIntentPermission = canUseFullScreenCalls()
                     hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                             PackageManager.PERMISSION_GRANTED
@@ -333,9 +350,6 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotificationPermission = granted
-        if (!hasOverlayPermission && !overlayPromptDismissed) {
-            showOverlayPromptDialog = true
-        }
     }
 
     LaunchedEffect(Unit) {
@@ -347,11 +361,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             hasNotificationPermission = hasNotif
             if (!hasNotif) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else if (!Settings.canDrawOverlays(context) && !overlayPromptDismissed) {
-                showOverlayPromptDialog = true
             }
-        } else if (!Settings.canDrawOverlays(context) && !overlayPromptDismissed) {
-            showOverlayPromptDialog = true
         }
     }
 
@@ -550,12 +560,12 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 syncingBalanceIds = syncingBalanceIds,
                                 balanceSyncNotes = balanceSyncNotes,
                                 balanceNeedsVerifyIds = balanceNeedsVerifyIds,
-                                hasOverlayPermission = hasOverlayPermission,
+                                hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                                 hasNotificationPermission = hasNotificationPermission,
                                 serviceStatus = serviceStatus,
                                 isCheckingUpdate = isCheckingUpdate,
                                 onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                                onRequestOverlayPermission = { openOverlaySettings() },
+                                onRequestFullScreenIntentPermission = { openFullScreenIntentSettings() },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -760,41 +770,6 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         } else {
             verifyAmarIpAccount = null
         }
-    }
-
-    if (showOverlayPromptDialog && !hasOverlayPermission && availableUpdate?.isMandatory != true) {
-        AlertDialog(
-            onDismissRequest = {
-                showOverlayPromptDialog = false
-                overlayPromptDismissed = true
-            },
-            title = { Text("Show incoming calls over apps") },
-            text = {
-                Text("Allow \"Display over other apps\" so incoming SIP calls pop up immediately even when Dial Sip is closed or you're using another app.")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showOverlayPromptDialog = false
-                        overlayPromptDismissed = true
-                        openOverlaySettings()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                ) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showOverlayPromptDialog = false
-                        overlayPromptDismissed = true
-                    }
-                ) {
-                    Text("Not now")
-                }
-            }
-        )
     }
 
     availableUpdate?.let { update ->
