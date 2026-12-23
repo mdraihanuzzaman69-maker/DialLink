@@ -8,14 +8,22 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
+import kotlin.math.abs
 
 /**
  * Manages call notifications with separate channels:
@@ -177,14 +185,63 @@ class CallNotificationHelper(private val context: Context) {
             .build()
     }
 
-    fun showIncomingCallNotification(callerName: String, callerNumber: String) {
+    private fun buildCallerAvatarIcon(name: String): IconCompat {
+        val sizePx = 128
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val palette = intArrayOf(
+            Color.parseColor("#B91C1C"),
+            Color.parseColor("#047857"),
+            Color.parseColor("#1D4ED8"),
+            Color.parseColor("#6D28D9"),
+            Color.parseColor("#B45309"),
+            Color.parseColor("#0F766E")
+        )
+        val trimmed = name.trim().ifBlank { "?" }
+        val bgColor = palette[abs(trimmed.hashCode()) % palette.size]
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
+        canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, bgPaint)
+
+        val initial = trimmed.first().uppercaseChar().toString()
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 62f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val y = sizePx / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(initial, sizePx / 2f, y, textPaint)
+        return IconCompat.createWithBitmap(bitmap)
+    }
+
+    private fun buildCallerPerson(name: String): Person {
+        return Person.Builder()
+            .setName(name.ifBlank { "Unknown Caller" })
+            .setIcon(buildCallerAvatarIcon(name))
+            .setImportant(true)
+            .build()
+    }
+
+    fun showIncomingCallNotification(
+        callerName: String,
+        callerNumber: String,
+        accountLabel: String = "Dial Sip"
+    ) {
         if (!canPostNotifications()) return
-        val subtitle = if (callerName != callerNumber) "Incoming SIP call • $callerNumber" else "Incoming SIP call"
+        val via = accountLabel.ifBlank { "Dial Sip" }
+        val subtitle = if (callerName != callerNumber) {
+            "Incoming call via $via • $callerNumber"
+        } else {
+            "Incoming call via $via"
+        }
         val fullScreenIntent = activityPendingIntent(requestCode = 14)
+        val answerIntent = activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
+        val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
+        val callerPerson = buildCallerPerson(callerName.ifBlank { callerNumber })
 
         val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(callerName)
+            .setContentTitle(callerName.ifBlank { callerNumber })
             .setContentText(subtitle)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -195,15 +252,14 @@ class CallNotificationHelper(private val context: Context) {
             .setVibrate(longArrayOf(0L, 900L, 700L))
             .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
-            .addAction(
-                R.mipmap.ic_launcher,
-                "Answer",
-                activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
-            )
-            .addAction(
-                R.mipmap.ic_launcher,
-                "Decline",
-                serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    callerPerson,
+                    declineIntent,
+                    answerIntent
+                )
+                    .setAnswerButtonColorHint(Color.parseColor("#10B981"))
+                    .setDeclineButtonColorHint(Color.parseColor("#EF4444"))
             )
             .build()
         runCatching {
@@ -220,6 +276,9 @@ class CallNotificationHelper(private val context: Context) {
     fun showActiveCallNotification(title: String, statusText: String, isOutgoingStart: Boolean = false) {
         if (!canPostNotifications()) return
         val channelId = if (isOutgoingStart) CHANNEL_OUTGOING_ALERTS_ID else CHANNEL_ACTIVE_CALLS_ID
+        val hangupIntent = serviceActionPendingIntent(SipForegroundService.ACTION_HANGUP_CALL, requestCode = 21)
+        val callerPerson = buildCallerPerson(title)
+
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
@@ -230,10 +289,12 @@ class CallNotificationHelper(private val context: Context) {
             .setPriority(if (isOutgoingStart) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(activityPendingIntent(requestCode = 20))
-            .addAction(
-                R.mipmap.ic_launcher,
-                "Hang Up",
-                serviceActionPendingIntent(SipForegroundService.ACTION_HANGUP_CALL, requestCode = 21)
+            .setStyle(
+                NotificationCompat.CallStyle.forOngoingCall(
+                    callerPerson,
+                    hangupIntent
+                )
+                    .setDeclineButtonColorHint(Color.parseColor("#EF4444"))
             )
             .build()
         runCatching {

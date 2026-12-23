@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 4,
-  "latestVersionName": "1.3",
-  "minSupportedVersionCode": 4,
+  "latestVersionCode": 5,
+  "latestVersionName": "1.4",
+  "minSupportedVersionCode": 5,
   "forceUpdate": true,
-  "message": "Removed restricted overlay permission so installs and permissions work cleanly with full-screen incoming call alerts, plus stricter local backup security.",
+  "message": "New animated swipe-or-tap incoming call screen, native red/green call notification buttons, live calling waveform animation, and DialSip.apk release name.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

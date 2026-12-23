@@ -2,11 +2,20 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,17 +57,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -97,20 +112,49 @@ fun ActiveCallScreen(
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val bgBrush = Brush.verticalGradient(
-        if (isDark) listOf(DarkCallBgTop, DarkCallBgBottom)
+        if (isDark) listOf(Color(0xFF1A1E1D), DarkCallBgTop, DarkCallBgBottom)
         else listOf(LightCallBgTop, LightCallBgBottom)
     )
 
     val isWaiting = callState.phase == CallPhase.CONNECTING || callState.phase == CallPhase.RINGING
-    val pulseTransition = rememberInfiniteTransition(label = "ring_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isWaiting) 1.2f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
+    val isLiveAudio = callState.phase == CallPhase.CONNECTED && !callState.isOnHold && !callState.isMuted
+    val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
+    val glowColor = when {
+        callState.phase == CallPhase.FAILED -> MissedRed
+        callState.isOnHold -> HoldAmber
+        else -> EmeraldPrimary
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "call_motion")
+    val ring1 by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2100, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ring1"
+    )
+    val ring2 by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2100, delayMillis = 700, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ring2"
+    )
+    val ring3 by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2100, delayMillis = 1400, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ring3"
+    )
+    val breatheScale by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.1f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breathe"
+    )
+    val recDotAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "rec_alpha"
     )
 
     val showSubtitle = callState.displayName.isNotBlank() &&
@@ -120,15 +164,46 @@ fun ActiveCallScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(bgBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
+        // Subtle ambient radial halo behind avatar
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = if (isDark) 0.16f else 0.10f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.28f),
+                    radius = size.width * 0.68f
+                ),
+                center = Offset(size.width * 0.5f, size.height * 0.28f),
+                radius = size.width * 0.68f
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Top "Call via <provider>" subtitle
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                        append("Call via ")
+                    }
+                    withStyle(SpanStyle(color = glowColor, fontWeight = FontWeight.SemiBold)) {
+                        append(viaLabel)
+                    }
+                },
+                fontFamily = PlusJakartaSansFamily,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             // Top SIP Status Pill
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -139,42 +214,67 @@ fun ActiveCallScreen(
                 }
             ) {
                 Text(
-                    text = "SIP • Direct ${callState.transportLabel} (${callState.codecLabel}) • ${stringResource(R.string.status_unencrypted)}",
-                    fontSize = 12.sp,
+                    text = "SIP • ${callState.transportLabel} (${callState.codecLabel}) • ${stringResource(R.string.status_unencrypted)}",
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = if (callState.phase == CallPhase.FAILED) MissedRed else EmeraldBadgeText,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(modifier = Modifier.height(44.dp))
+            Spacer(modifier = Modifier.height(26.dp))
 
-            // Large Circular Avatar with pulsing ring while dialing/ringing
-            Box(contentAlignment = Alignment.Center) {
+            // Avatar with animated sonar ripples while dialing/ringing, gentle halo when connected
+            Box(
+                modifier = Modifier.size(196.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 if (isWaiting) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val baseR = 52.dp.toPx()
+                        val maxExtra = 46.dp.toPx()
+                        listOf(ring1, ring2, ring3).forEach { progress ->
+                            val r = baseR + progress * maxExtra
+                            val a = (1f - progress) * 0.42f
+                            drawCircle(
+                                color = EmeraldPrimary.copy(alpha = a),
+                                radius = r,
+                                center = center,
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                            drawCircle(
+                                color = EmeraldPrimary.copy(alpha = a * 0.2f),
+                                radius = r,
+                                center = center
+                            )
+                        }
+                    }
+                } else if (callState.phase == CallPhase.CONNECTED) {
                     Box(
                         modifier = Modifier
-                            .size(120.dp)
-                            .scale(pulseScale)
+                            .size(126.dp)
+                            .scale(breatheScale)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                            .background(glowColor.copy(alpha = if (callState.isOnHold) 0.16f else 0.14f))
                     )
                 }
+
                 ContactAvatar(
                     name = callState.displayName.ifBlank { callState.phoneNumber },
                     size = 104.dp
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = callState.displayName.ifBlank { callState.phoneNumber },
                 fontFamily = PlusJakartaSansFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 28.sp,
+                fontSize = 30.sp,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -205,13 +305,23 @@ fun ActiveCallScreen(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = if (callState.phase == CallPhase.FAILED) 15.sp else 20.sp,
-                color = when (callState.phase) {
-                    CallPhase.FAILED -> MissedRed
-                    else -> if (callState.isOnHold) HoldAmber else MaterialTheme.colorScheme.primary
-                },
+                color = glowColor,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+
+            // Live Animated Voice Waveform Equalizer when connected
+            AnimatedVisibility(
+                visible = callState.phase == CallPhase.CONNECTED,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                LiveCallWaveform(
+                    active = isLiveAudio,
+                    color = if (callState.isOnHold) HoldAmber else EmeraldPrimary,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
 
             if (callState.isSpeakerOn && callState.phase != CallPhase.FAILED) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -253,6 +363,7 @@ fun ActiveCallScreen(
                     Box(
                         modifier = Modifier
                             .size(8.dp)
+                            .alpha(recDotAlpha)
                             .clip(CircleShape)
                             .background(MissedRed)
                     )
@@ -297,7 +408,11 @@ fun ActiveCallScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             // Optional In-Call DTMF Keypad Overlay
-            AnimatedVisibility(visible = callState.showKeypad) {
+            AnimatedVisibility(
+                visible = callState.showKeypad,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 InCallDtmfPad(
                     buffer = callState.dtmfBuffer,
                     onDigit = onSendDtmf,
@@ -305,7 +420,7 @@ fun ActiveCallScreen(
                 )
             }
 
-            // 5-button circular action row with clear Loudspeaker button
+            // 5-button circular action row with smooth spring feedback
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -352,25 +467,71 @@ fun ActiveCallScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Prominent Red End Call / Close Button
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(MissedRed)
-                    .clickable(onClick = onEndCall)
-                    .testTag("call_end_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CallEnd,
-                    contentDescription = stringResource(R.string.call_end),
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp)
+            // Prominent Red End Call / Close Button with soft outer glow
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(MissedRed.copy(alpha = 0.2f))
                 )
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MissedRed)
+                        .clickable(onClick = onEndCall)
+                        .testTag("call_end_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CallEnd,
+                        contentDescription = stringResource(R.string.call_end),
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun LiveCallWaveform(
+    active: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "voice_wave")
+    val barDurations = listOf(420, 560, 390, 610, 470)
+    val barMins = listOf(6f, 10f, 14f, 8f, 6f)
+    val barMaxs = listOf(18f, 26f, 30f, 24f, 16f)
+
+    Row(
+        modifier = modifier.height(32.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        barDurations.forEachIndexed { idx, duration ->
+            val animHeight by transition.animateFloat(
+                initialValue = barMins[idx],
+                targetValue = barMaxs[idx],
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = duration, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "wave_bar_$idx"
+            )
+            val displayHeight = if (active) animHeight else 5f
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(displayHeight.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(color.copy(alpha = if (active) 0.9f else 0.35f))
+            )
         }
     }
 }
@@ -405,6 +566,11 @@ private fun CallControlCircle(
     } else {
         Modifier
     }
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "ctrl_scale"
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -412,6 +578,7 @@ private fun CallControlCircle(
     ) {
         Box(
             modifier = Modifier
+                .scale(scale)
                 .size(58.dp)
                 .clip(CircleShape)
                 .background(bgColor)

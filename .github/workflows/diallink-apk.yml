@@ -1,4 +1,4 @@
-name: Build DialLink APK
+name: Build Dial Sip APK
 
 on:
   push:
@@ -80,14 +80,14 @@ jobs:
             unzip -q -o /tmp/gradle.zip -d /tmp
             /tmp/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --stacktrace
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk DialLink.apk
-          ls -lh DialLink.apk
+          cp app/build/outputs/apk/debug/app-debug.apk DialSip.apk
+          ls -lh DialSip.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DialLink-APK
-          path: DialLink.apk
+          name: DialSip-APK
+          path: DialSip.apk
           if-no-files-found: error
 
       - name: Read app version
@@ -105,7 +105,7 @@ jobs:
         with:
           tag_name: latest
           name: Dial Sip v${{ steps.appver.outputs.name }} (Build ${{ steps.appver.outputs.code }})
-          body: Download **Dial Sip v${{ steps.appver.outputs.name }}** (`DialLink.apk`) below and install directly on your Android phone.
-          files: DialLink.apk
+          body: Download **Dial Sip v${{ steps.appver.outputs.name }}** (`DialSip.apk`) below and install directly on your Android phone.
+          files: DialSip.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

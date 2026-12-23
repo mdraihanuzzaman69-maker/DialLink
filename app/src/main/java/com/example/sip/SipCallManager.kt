@@ -373,7 +373,11 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         wakeScreenAndBringUiToFront()
         tonePlayer.startIncomingRingtone()
-        notificationHelper.showIncomingCallNotification(resolvedName, invite.callerNumber)
+        notificationHelper.showIncomingCallNotification(
+            callerName = resolvedName,
+            callerNumber = invite.callerNumber,
+            accountLabel = account.label.ifBlank { "Dial Sip" }
+        )
     }
 
     @SuppressLint("InvalidWakeLockTag")
