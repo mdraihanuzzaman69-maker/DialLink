@@ -139,18 +139,18 @@ fun DialLinkTopHeader(
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .size(32.dp)
+                    .clip(CircleShape)
                     .background(
                         Brush.linearGradient(listOf(EmeraldBright, EmeraldDeep))
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Call,
+                    painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_diallink_emblem),
                     contentDescription = "Dial Sip logo",
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -170,21 +170,6 @@ fun DialLinkTopHeader(
                     color = MaterialTheme.colorScheme.onBackground,
                     letterSpacing = (-0.5).sp
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.testTag("header_app_version_badge")
-                ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
             }
         }
 
