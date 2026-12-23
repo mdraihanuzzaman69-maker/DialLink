@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 11,
-  "latestVersionName": "2.0",
-  "minSupportedVersionCode": 11,
+  "latestVersionCode": 13,
+  "latestVersionName": "2.2",
+  "minSupportedVersionCode": 13,
   "forceUpdate": true,
-  "message": "Added automatic startup prompt & settings rows for Display over background (OEM pop-up & lockscreen permissions) and unrestricted battery.",
+  "message": "Added mandatory full-screen permissions gate on startup: Dial Sip opens only after all required call & background permissions are allowed (with Quit App option).",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
