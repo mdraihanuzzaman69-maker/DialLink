@@ -25,7 +25,8 @@ data class SipRegistrationResult(
     val authFailed: Boolean = false,
     val statusCode: Int = 0,
     val message: String,
-    val latencyMs: Long? = null
+    val latencyMs: Long? = null,
+    val resolvedTransport: String = ""
 )
 
 data class SipSdpEndpoint(
@@ -133,6 +134,46 @@ class SipEngine {
 
     private fun normalizeTransport(raw: String): String =
         if (raw.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
+
+    fun resolveTransportCandidates(accountTransport: String, preferredCached: String? = null): List<String> {
+        val first = when {
+            accountTransport.equals("AUTO", ignoreCase = true) || accountTransport.isBlank() ->
+                if (preferredCached.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
+            accountTransport.equals("TCP", ignoreCase = true) -> "TCP"
+            else -> "UDP"
+        }
+        val second = if (first == "TCP") "UDP" else "TCP"
+        return listOf(first, second)
+    }
+
+    private suspend fun awaitResponseWithRetransmit(
+        callId: String,
+        request: String,
+        remote: InetAddress,
+        port: Int,
+        transport: String,
+        totalTimeoutMs: Long = 4500L
+    ): RawSipPacket? {
+        val queue = responseQueues.getOrPut(callId.trim()) { ConcurrentLinkedQueue() }
+        val start = System.currentTimeMillis()
+        val deadline = start + totalTimeoutMs
+        val retryDelays = if (transport == "UDP") longArrayOf(500L, 1200L, 2400L) else longArrayOf()
+        var nextRetryIdx = 0
+        while (System.currentTimeMillis() < deadline) {
+            queue.poll()?.let { return it }
+            val elapsed = System.currentTimeMillis() - start
+            if (nextRetryIdx < retryDelays.size && elapsed >= retryDelays[nextRetryIdx]) {
+                nextRetryIdx++
+                runCatching { sendRaw(request, remote, port, transport) }
+            }
+            val pumped = pumpOnce()
+            if (!pumped) {
+                queue.poll()?.let { return it }
+                delay(20L)
+            }
+        }
+        return queue.poll()
+    }
 
     private fun ensureTransport(transport: String, domain: String, port: Int): String {
         val norm = normalizeTransport(transport)
@@ -373,12 +414,13 @@ class SipEngine {
                 }
                 val startMs = System.currentTimeMillis()
                 sendRaw(request, remote, account.port, tr)
-                val resp = awaitResponse(callId, 5000L)?.message
+                val resp = awaitResponseWithRetransmit(callId, request, remote, account.port, tr, 4500L)?.message
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 if (resp == null) {
                     SipRegistrationResult(
                         success = false,
-                        message = "No response from $domain:${account.port} ($tr timeout)"
+                        message = "No response from $domain:${account.port} ($tr timeout)",
+                        resolvedTransport = tr
                     )
                 } else {
                     val code = parseStatusCode(resp)
@@ -386,13 +428,15 @@ class SipEngine {
                         success = code in 200..499,
                         statusCode = code,
                         message = "SIP $code • $tr (${latency} ms)",
-                        latencyMs = latency
+                        latencyMs = latency,
+                        resolvedTransport = tr
                     )
                 }
             }.getOrElse { e ->
                 SipRegistrationResult(
                     success = false,
-                    message = e.localizedMessage ?: "Network error reaching SIP server ($tr)"
+                    message = e.localizedMessage ?: "Network error reaching SIP server ($tr)",
+                    resolvedTransport = tr
                 )
             }
         } finally {
@@ -429,14 +473,15 @@ class SipEngine {
                         authHeaderValue = null
                     )
                     sendRaw(firstReq, remote, account.port, tr)
-                    var resp = awaitResponse(callId, 5000L)?.message
+                    var resp = awaitResponseWithRetransmit(callId, firstReq, remote, account.port, tr, 4500L)?.message
                         ?: return@withContext SipRegistrationResult(
                             success = false,
                             message = if (tr == "TCP") {
-                                "TCP timeout from $domain:${account.port} — try UDP"
+                                "TCP timeout from $domain:${account.port}"
                             } else {
                                 "Timeout contacting $domain:${account.port}"
-                            }
+                            },
+                            resolvedTransport = tr
                         )
 
                     updateLocalHintFromVia(resp)
@@ -449,7 +494,8 @@ class SipEngine {
                                 success = false,
                                 authFailed = true,
                                 statusCode = code,
-                                message = "Server requested authentication without challenge"
+                                message = "Server requested authentication without challenge",
+                                resolvedTransport = tr
                             )
                         val authVal = buildDigestHeader(
                             challenge = challenge,
@@ -471,11 +517,12 @@ class SipEngine {
                             authHeaderValue = authVal
                         )
                         sendRaw(authReq, remote, account.port, tr)
-                        resp = awaitResponse(callId, 5000L)?.message
+                        resp = awaitResponseWithRetransmit(callId, authReq, remote, account.port, tr, 4500L)?.message
                             ?: return@withContext SipRegistrationResult(
                                 success = false,
                                 statusCode = 408,
-                                message = "Timeout during digest authentication ($tr)"
+                                message = "Timeout during digest authentication ($tr)",
+                                resolvedTransport = tr
                             )
                         code = parseStatusCode(resp)
                     }
@@ -489,29 +536,33 @@ class SipEngine {
                                 success = true,
                                 statusCode = code,
                                 message = "Registered • $tr (${latency} ms)",
-                                latencyMs = latency
+                                latencyMs = latency,
+                                resolvedTransport = tr
                             )
                         }
                         code == 401 || code == 403 || code == 407 -> SipRegistrationResult(
                             success = false,
                             authFailed = true,
                             statusCode = code,
-                            message = "Auth failed (SIP $code) — check username/password"
+                            message = "Auth failed (SIP $code) — check username/password",
+                            resolvedTransport = tr
                         )
                         else -> SipRegistrationResult(
                             success = false,
                             statusCode = code,
-                            message = "SIP ${parseStatusLine(resp)}"
+                            message = "SIP ${parseStatusLine(resp)}",
+                            resolvedTransport = tr
                         )
                     }
                 }.getOrElse { e ->
                     SipRegistrationResult(
                         success = false,
                         message = if (tr == "TCP") {
-                            "TCP connection failed (${e.localizedMessage ?: "refused"}) — try UDP"
+                            "TCP connection failed (${e.localizedMessage ?: "refused"})"
                         } else {
                             e.localizedMessage ?: "Registration failed"
-                        }
+                        },
+                        resolvedTransport = tr
                     )
                 }
             } finally {
@@ -994,7 +1045,7 @@ class SipEngine {
 
     private fun buildSdpOffer(localIp: String, localRtpPort: Int, preferred: SipCodec): String {
         val sessionId = (System.currentTimeMillis() / 1000L).toString()
-        val payloadOrder = if (preferred == SipCodec.PCMA) "8 0 101" else "0 8 101"
+        val payloadOrder = SipCodec.sdpOfferOrder(preferred.sdpName)
         return buildString {
             append("v=0\r\n")
             append("o=DialLink $sessionId $sessionId IN IP4 $localIp\r\n")
@@ -1017,17 +1068,23 @@ class SipEngine {
         val sdp = sipMessage.substring(sdpStart + 4)
         var ip: String? = null
         var port: Int? = null
-        var codec = SipCodec.PCMU
+        var codec = SipCodec.PCMA
         sdp.lines().forEach { rawLine ->
             val line = rawLine.trim()
             if (line.startsWith("c=IN IP4 ")) {
                 ip = line.removePrefix("c=IN IP4 ").trim()
             } else if (line.startsWith("m=audio ")) {
-                val parts = line.split(" ")
+                val parts = line.split(" ").filter { it.isNotBlank() }
                 if (parts.size >= 4) {
                     port = parts[1].toIntOrNull()
-                    val firstPayload = parts[3].toIntOrNull()
-                    codec = if (firstPayload == SipCodec.PCMA.payloadType) SipCodec.PCMA else SipCodec.PCMU
+                    val payloadTypes = parts.drop(3).mapNotNull { it.toIntOrNull() }
+                    codec = when (payloadTypes.firstOrNull {
+                        it == SipCodec.PCMA.payloadType || it == SipCodec.PCMU.payloadType
+                    }) {
+                        SipCodec.PCMU.payloadType -> SipCodec.PCMU
+                        SipCodec.PCMA.payloadType -> SipCodec.PCMA
+                        else -> SipCodec.PCMA
+                    }
                 }
             }
         }

@@ -17,6 +17,7 @@ import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.remote.AppUpdateChecker
 import com.example.data.remote.AppUpdateInfo
+import com.example.data.remote.CallerInfoLookup
 import com.example.data.remote.UpdateCheckResult
 import com.example.viewmodel.ActiveCallState
 import com.example.viewmodel.CallPhase
@@ -79,6 +80,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var updateCheckJob: Job? = null
     private var registeredAccount: SipAccountEntity? = null
     private var currentCallStartedAt: Long = 0L
+    private val resolvedTransports = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    private val lastNegotiatedCodecs = java.util.concurrent.ConcurrentHashMap<Long, String>()
 
     private val _activeCall = MutableStateFlow(ActiveCallState())
     val activeCall: StateFlow<ActiveCallState> = _activeCall.asStateFlow()
@@ -180,73 +183,111 @@ class SipCallManager private constructor(private val appContext: Context) {
                 return@launch
             }
             val currentReg = registeredAccount
+            val expectedTransport = resolvedTransports[active.id]
+                ?: if (active.transport.equals("AUTO", ignoreCase = true)) null else active.transport
+            val transportChanged = !active.transport.equals("AUTO", ignoreCase = true) &&
+                currentReg?.transport != active.transport
             if (currentReg == null || currentReg.id != active.id ||
                 currentReg.password != active.password ||
                 currentReg.domain != active.domain ||
                 currentReg.port != active.port ||
-                currentReg.transport != active.transport ||
+                transportChanged ||
                 currentReg.username != active.username ||
-                !sipEngine.isRecentlyRegistered(active.id, active.transport, maxAgeMs = 150_000L)
+                !sipEngine.isRecentlyRegistered(active.id, expectedTransport, maxAgeMs = 150_000L)
             ) {
                 registerAccount(active, silent = true)
             } else {
-                startBackgroundLoops(active)
+                startBackgroundLoops(currentReg)
             }
         }
     }
 
+    suspend fun pingAccount(account: SipAccountEntity): SipRegistrationResult {
+        val candidates = sipEngine.resolveTransportCandidates(account.transport, resolvedTransports[account.id])
+        var lastResult: SipRegistrationResult? = null
+        for (tr in candidates) {
+            val res = sipEngine.pingServer(account.copy(transport = tr))
+            lastResult = res
+            if (res.success) {
+                resolvedTransports[account.id] = tr
+                return if (account.transport.equals("AUTO", ignoreCase = true)) {
+                    res.copy(message = "SIP ${res.statusCode} • Auto ($tr • ${res.latencyMs ?: 0} ms)")
+                } else {
+                    res
+                }
+            }
+        }
+        return lastResult ?: SipRegistrationResult(success = false, message = "No response from ${account.domain}:${account.port}")
+    }
+
     suspend fun registerAccount(account: SipAccountEntity, silent: Boolean = false): SipRegistrationResult {
+        val isAutoTransport = account.transport.equals("AUTO", ignoreCase = true) || account.transport.isBlank()
         repository.updateRegistrationStatus(
             account.id,
             SipRegistrationStatus.REGISTERING.name,
             "Connecting to ${account.domain}:${account.port}…"
         )
         _serviceStatus.value = "Connecting to ${account.label}…"
-        var activeAcc = account
-        var result = sipEngine.register(activeAcc)
 
-        // Auto-fallback between UDP and TCP on timeout/network errors so users never have to toggle manually
-        if (!result.success && !result.authFailed) {
-            val altTransport = if (activeAcc.transport.equals("TCP", ignoreCase = true)) "UDP" else "TCP"
-            val altAccount = activeAcc.copy(transport = altTransport)
-            val altResult = sipEngine.register(altAccount)
-            if (altResult.success) {
-                activeAcc = altAccount
-                result = altResult
+        val candidates = sipEngine.resolveTransportCandidates(account.transport, resolvedTransports[account.id])
+        var workingAcc = account.copy(transport = candidates.first())
+        var result = sipEngine.register(workingAcc)
+
+        if (!result.success && !result.authFailed && candidates.size > 1) {
+            val fallbackTransport = candidates[1]
+            val fallbackAcc = account.copy(transport = fallbackTransport)
+            val fallbackResult = sipEngine.register(fallbackAcc)
+            if (fallbackResult.success || fallbackResult.authFailed) {
+                workingAcc = fallbackAcc
+                result = fallbackResult
+            }
+        }
+
+        val usedTransport = result.resolvedTransport.ifBlank { workingAcc.transport }
+        if (result.success) {
+            resolvedTransports[account.id] = usedTransport
+            // Only rewrite DB transport when user had pinned UDP/TCP and it only worked on the other transport
+            if (!isAutoTransport && !account.transport.equals(usedTransport, ignoreCase = true)) {
                 runCatching {
-                    repository.saveAccount(activeAcc, setActive = activeAcc.isActive)
+                    repository.saveAccount(account.copy(transport = usedTransport), setActive = account.isActive)
                 }
             }
         }
 
+        val displayMessage = if (result.success && isAutoTransport) {
+            "Registered • Auto ($usedTransport • ${result.latencyMs ?: 1} ms)"
+        } else {
+            result.message
+        }
         val status = when {
             result.success -> SipRegistrationStatus.REGISTERED
             result.authFailed -> SipRegistrationStatus.AUTH_FAILED
             else -> SipRegistrationStatus.ERROR
         }
         repository.updateRegistrationStatus(
-            accountId = activeAcc.id,
+            accountId = account.id,
             status = status.name,
-            message = result.message,
+            message = displayMessage,
             latencyMs = result.latencyMs,
-            registeredAt = if (result.success) System.currentTimeMillis() else activeAcc.lastRegisteredAt
+            registeredAt = if (result.success) System.currentTimeMillis() else account.lastRegisteredAt
         )
-        registeredAccount = activeAcc
+        registeredAccount = account.copy(transport = usedTransport)
         if (result.success) {
-            _serviceStatus.value = "Online • ${activeAcc.label} (${activeAcc.transport})"
+            val modeTag = if (isAutoTransport) "Auto: $usedTransport" else usedTransport
+            _serviceStatus.value = "Online • ${account.label} ($modeTag)"
         } else {
             _serviceStatus.value = if (result.authFailed) {
-                "Auth failed • ${result.message}"
+                "Auth failed • $displayMessage"
             } else {
-                "Reconnecting… • ${result.message}"
+                "Reconnecting… • $displayMessage"
             }
         }
         // Always keep background loop alive so transient timeouts self-heal automatically
-        startBackgroundLoops(activeAcc)
+        startBackgroundLoops(registeredAccount ?: workingAcc)
         if (!silent) {
-            _snackbarMessage.emit("${activeAcc.label}: ${result.message}")
+            _snackbarMessage.emit("${account.label}: $displayMessage")
         }
-        return result
+        return result.copy(message = displayMessage, resolvedTransport = usedTransport)
     }
 
     suspend fun switchToAccount(newAccount: SipAccountEntity, silent: Boolean = false): Boolean {
@@ -312,19 +353,17 @@ class SipCallManager private constructor(private val appContext: Context) {
                                 registerAccount(acc, silent = true)
                             }
                         } else if (ticks % 9 == 0) {
-                            // Full re-REGISTER every ~3 minutes so provider never drops contact
+                            // Full re-REGISTER every ~3 minutes with automatic UDP/TCP fallback
                             val r = sipEngine.register(acc)
                             if (!r.success) {
-                                _serviceStatus.value = "Reconnecting… • ${r.message}"
-                                repository.updateRegistrationStatus(
-                                    accountId = acc.id,
-                                    status = if (r.authFailed) SipRegistrationStatus.AUTH_FAILED.name else SipRegistrationStatus.ERROR.name,
-                                    message = r.message,
-                                    latencyMs = r.latencyMs,
-                                    registeredAt = acc.lastRegisteredAt
-                                )
+                                val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc
+                                registerAccount(dbAcc, silent = true)
                             } else {
-                                _serviceStatus.value = "Online • ${acc.label} (${acc.transport})"
+                                resolvedTransports[acc.id] = r.resolvedTransport.ifBlank { acc.transport }
+                                val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id }
+                                val isAuto = dbAcc?.transport.equals("AUTO", ignoreCase = true)
+                                val modeTag = if (isAuto) "Auto: ${acc.transport}" else acc.transport
+                                _serviceStatus.value = "Online • ${acc.label} ($modeTag)"
                             }
                         } else {
                             sipEngine.sendNatKeepAlive(acc)
@@ -427,6 +466,18 @@ class SipCallManager private constructor(private val appContext: Context) {
             callerNumber = invite.callerNumber,
             accountLabel = account.label.ifBlank { "Dial Sip" }
         )
+        scope.launch {
+            val info = CallerInfoLookup.lookupLabel(invite.callerNumber)
+            if (!info.isNullOrBlank()) {
+                _activeCall.update { curr ->
+                    if (curr.phoneNumber == invite.callerNumber && curr.phase != CallPhase.IDLE) {
+                        curr.copy(callerInfoLabel = info)
+                    } else {
+                        curr
+                    }
+                }
+            }
+        }
     }
 
     @SuppressLint("InvalidWakeLockTag")
@@ -608,7 +659,15 @@ class SipCallManager private constructor(private val appContext: Context) {
         currentCallIsIncoming = false
         currentCallStartedAt = System.currentTimeMillis()
 
-        val codec = SipCodec.fromCode(activeAcc.preferredCodec)
+        val codecHint = if (activeAcc.preferredCodec.equals("AUTO", ignoreCase = true)) {
+            lastNegotiatedCodecs[activeAcc.id] ?: "AUTO"
+        } else {
+            activeAcc.preferredCodec
+        }
+        val codec = SipCodec.fromCode(codecHint)
+        val effectiveTransport = resolvedTransports[activeAcc.id]
+            ?: if (activeAcc.transport.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
+        val callAccount = activeAcc.copy(transport = effectiveTransport)
         scope.launch {
             val contactMatch = repository.findContactByNumber(clean)
             val resolvedName = displayName?.takeIf { it.isNotBlank() }
@@ -619,7 +678,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 phase = CallPhase.CONNECTING,
                 displayName = resolvedName,
                 phoneNumber = clean,
-                transportLabel = activeAcc.transport,
+                transportLabel = effectiveTransport,
                 codecLabel = codec.displayName,
                 statusText = "Calling…",
                 accountId = activeAcc.id,
@@ -632,7 +691,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             notificationHelper.showActiveCallNotification(resolvedName, "Calling…", isOutgoingStart = true)
 
             activeInviteJob = launch {
-                if (!sipEngine.isRecentlyRegistered(activeAcc.id, activeAcc.transport)) {
+                if (!sipEngine.isRecentlyRegistered(activeAcc.id, effectiveTransport)) {
                     // Refresh registration quietly in the background so outgoing INVITE goes out immediately
                     scope.launch {
                         registerAccount(activeAcc, silent = true)
@@ -648,7 +707,7 @@ class SipCallManager private constructor(private val appContext: Context) {
 
                 var earlyMediaStarted = false
                 val result = sipEngine.placeInvite(
-                    account = activeAcc,
+                    account = callAccount,
                     destination = clean,
                     localRtpPort = localRtpPort,
                     preferredCodec = codec,
@@ -693,6 +752,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                         activeDialog = dialog
                         tonePlayer.playConnectedChime()
                         val negotiatedCodec = dialog.remoteSdp?.codec ?: codec
+                        lastNegotiatedCodecs[activeAcc.id] = negotiatedCodec.sdpName
                         _activeCall.update {
                             it.copy(
                                 phase = CallPhase.CONNECTED,

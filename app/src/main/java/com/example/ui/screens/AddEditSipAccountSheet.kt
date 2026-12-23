@@ -81,8 +81,8 @@ fun AddEditSipAccountSheet(
     var portText by remember(existingAccount) { mutableStateOf((existingAccount?.port ?: 5060).toString()) }
     var password by remember(existingAccount) { mutableStateOf(existingAccount?.password.orEmpty()) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var transport by remember(existingAccount) { mutableStateOf(existingAccount?.transport ?: "UDP") }
-    var codec by remember(existingAccount) { mutableStateOf(existingAccount?.preferredCodec ?: defaultCodec) }
+    var transport by remember(existingAccount) { mutableStateOf(existingAccount?.transport ?: "AUTO") }
+    var codec by remember(existingAccount) { mutableStateOf(existingAccount?.preferredCodec ?: "AUTO") }
     var balanceText by remember(existingAccount) { mutableStateOf(existingAccount?.balance?.toString() ?: "0.00") }
     var rateText by remember(existingAccount) { mutableStateOf(existingAccount?.ratePerMinute?.toString() ?: "0.30") }
     var setActive by remember(existingAccount) { mutableStateOf(existingAccount?.isActive ?: true) }
@@ -186,49 +186,60 @@ fun AddEditSipAccountSheet(
                     .testTag("sip_password_input")
             )
 
-            // Transport & Codec chips
-            Row(
+            // Transport & Codec chips with Auto mode
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Transport", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("UDP", "TCP").forEach { t ->
-                            val selected = transport == t
+                    Text(
+                        text = "Transport",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("AUTO" to "Auto", "UDP" to "UDP", "TCP" to "TCP").forEach { (value, label) ->
+                            val selected = transport.equals(value, ignoreCase = true)
                             Surface(
-                                onClick = { transport = t },
+                                onClick = { transport = value },
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("transport_chip_${value.lowercase()}")
                             ) {
                                 Text(
-                                    text = t,
+                                    text = label,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                 )
                             }
                         }
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Codec", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("PCMU", "PCMA").forEach { c ->
-                            val selected = codec == c
+                    Text(
+                        text = "Codec",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("AUTO" to "Auto", "PCMU" to "PCMU", "PCMA" to "PCMA").forEach { (value, label) ->
+                            val selected = codec.equals(value, ignoreCase = true)
                             Surface(
-                                onClick = { codec = c },
+                                onClick = { codec = value },
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (selected) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("codec_chip_${value.lowercase()}")
                             ) {
                                 Text(
-                                    text = c,
+                                    text = label,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                 )
                             }
                         }
@@ -236,7 +247,7 @@ fun AddEditSipAccountSheet(
                 }
             }
             Text(
-                text = "Auto-switches UDP/TCP & reconnects automatically if the server times out.",
+                text = "Auto mode selects the working UDP/TCP transport and server-accepted codec automatically so your account stays Online.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 8,
-  "latestVersionName": "1.7",
-  "minSupportedVersionCode": 8,
+  "latestVersionCode": 10,
+  "latestVersionName": "1.9",
+  "minSupportedVersionCode": 10,
   "forceUpdate": true,
-  "message": "Auto UDP/TCP fallback & background reconnect so accounts stay Online automatically, full CDR loading (no 30-row cap), and 1-tap Truecaller ID lookup.",
+  "message": "Added Auto mode for both SIP Transport (UDP/TCP) and Codec (PCMU/PCMA) with UDP retransmission and smart fallback to keep your account Online.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

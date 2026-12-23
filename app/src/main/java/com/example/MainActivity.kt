@@ -39,11 +39,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -226,6 +230,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     }
 
     var hasFullScreenIntentPermission by remember { mutableStateOf(canUseFullScreenCalls()) }
+    var showFullScreenPromptDialog by remember { mutableStateOf(false) }
+    var fullScreenPromptDismissed by remember { mutableStateOf(false) }
     var hasNotificationPermission by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -350,6 +356,9 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotificationPermission = granted
+        if (!canUseFullScreenCalls() && !fullScreenPromptDismissed) {
+            showFullScreenPromptDialog = true
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -361,7 +370,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             hasNotificationPermission = hasNotif
             if (!hasNotif) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (!canUseFullScreenCalls() && !fullScreenPromptDismissed) {
+                showFullScreenPromptDialog = true
             }
+        } else if (!canUseFullScreenCalls() && !fullScreenPromptDismissed) {
+            showFullScreenPromptDialog = true
         }
     }
 
@@ -644,30 +657,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                         ) == PackageManager.PERMISSION_GRANTED
                         viewModel.answerIncomingCall(hasMicPermission = hasMic)
                     },
-                    onDecline = viewModel::declineIncomingCall,
-                    onLookupTruecaller = {
-                        val raw = activeCall.phoneNumber.trim()
-                        val digits = raw.filter { it.isDigit() }
-                        val url = when {
-                            digits.startsWith("880") && digits.length >= 12 ->
-                                "https://www.truecaller.com/search/bd/${Uri.encode(digits.removePrefix("880"))}"
-                            digits.startsWith("01") && digits.length == 11 ->
-                                "https://www.truecaller.com/search/bd/${Uri.encode(digits.removePrefix("0"))}"
-                            raw.startsWith("+") && digits.isNotBlank() ->
-                                "https://www.truecaller.com/search/global/${Uri.encode(digits)}"
-                            digits.isNotBlank() ->
-                                "https://www.truecaller.com/search/bd/${Uri.encode(digits)}"
-                            else -> ""
-                        }
-                        if (url.isNotBlank()) {
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                context.startActivity(intent)
-                            }
-                        }
-                    }
+                    onDecline = viewModel::declineIncomingCall
                 )
             } else {
                 ActiveCallScreen(
@@ -809,6 +799,53 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             onLater = { viewModel.dismissOptionalUpdate() },
             onExitApp = {
                 (context as? Activity)?.finishAffinity()
+            }
+        )
+    }
+
+    if (showFullScreenPromptDialog && !hasFullScreenIntentPermission && availableUpdate?.isMandatory != true) {
+        AlertDialog(
+            onDismissRequest = {
+                fullScreenPromptDismissed = true
+                showFullScreenPromptDialog = false
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.NotificationsActive,
+                    contentDescription = null,
+                    tint = EmeraldPrimary
+                )
+            },
+            title = {
+                Text(text = "Allow full-screen incoming calls")
+            },
+            text = {
+                Text(
+                    text = "Turn on Full-screen call alerts so incoming SIP calls appear full-screen right over your lockscreen."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showFullScreenPromptDialog = false
+                        openFullScreenIntentSettings()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier.testTag("fullscreen_prompt_allow_button")
+                ) {
+                    Text(text = "Allow")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        fullScreenPromptDismissed = true
+                        showFullScreenPromptDialog = false
+                    },
+                    modifier = Modifier.testTag("fullscreen_prompt_later_button")
+                ) {
+                    Text(text = "Later")
+                }
             }
         )
     }

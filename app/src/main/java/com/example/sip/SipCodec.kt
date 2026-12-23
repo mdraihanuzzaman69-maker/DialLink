@@ -23,8 +23,30 @@ enum class SipCodec(
     );
 
     companion object {
+        const val AUTO_CODE = "AUTO"
+
         fun fromCode(code: String): SipCodec {
-            return entries.firstOrNull { it.sdpName.equals(code, ignoreCase = true) } ?: PCMU
+            return when {
+                code.equals("PCMA", ignoreCase = true) -> PCMA
+                code.equals("PCMU", ignoreCase = true) -> PCMU
+                else -> PCMA
+            }
+        }
+
+        fun sdpOfferOrder(code: String): String {
+            return when {
+                code.equals("PCMU", ignoreCase = true) -> "0 8 101"
+                else -> "8 0 101"
+            }
+        }
+
+        fun formatLabel(code: String): String {
+            return when {
+                code.equals(AUTO_CODE, ignoreCase = true) || code.isBlank() -> "Auto"
+                code.equals("PCMA", ignoreCase = true) -> "PCMA"
+                code.equals("PCMU", ignoreCase = true) -> "PCMU"
+                else -> code
+            }
         }
     }
 }

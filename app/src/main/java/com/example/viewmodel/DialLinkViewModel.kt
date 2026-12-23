@@ -80,7 +80,8 @@ data class ActiveCallState(
     val isRecording: Boolean = false,
     val showKeypad: Boolean = false,
     val dtmfBuffer: String = "",
-    val recordingPath: String? = null
+    val recordingPath: String? = null,
+    val callerInfoLabel: String = ""
 ) {
     val isVisible: Boolean get() = phase != CallPhase.IDLE
 }
@@ -540,7 +541,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun pingAccount(account: SipAccountEntity) {
         viewModelScope.launch {
-            val result = callManager.sipEngine.pingServer(account)
+            val result = callManager.pingAccount(account)
             repository.updateRegistrationStatus(
                 accountId = account.id,
                 status = if (result.success) account.registrationStatus else SipRegistrationStatus.ERROR.name,

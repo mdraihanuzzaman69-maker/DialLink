@@ -292,6 +292,20 @@ fun ActiveCallScreen(
                 )
             }
 
+            if (callState.callerInfoLabel.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = callState.callerInfoLabel,
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             val statusDisplay = when (callState.phase) {

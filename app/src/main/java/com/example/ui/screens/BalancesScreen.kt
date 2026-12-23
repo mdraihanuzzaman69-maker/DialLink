@@ -679,10 +679,12 @@ private fun SipAccountBalanceCard(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            val transportDisplay = if (account.transport.equals("AUTO", ignoreCase = true)) "Auto" else account.transport
+            val codecDisplay = if (account.preferredCodec.equals("AUTO", ignoreCase = true)) "Auto" else account.preferredCodec
             val rateCaption = if (account.currencySymbol == "৳" && account.ratePerMinute < 1.0) {
-                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • ${account.transport} • ${account.preferredCodec}"
+                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • $transportDisplay • $codecDisplay"
             } else {
-                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • ${account.transport} • ${account.preferredCodec}"
+                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • $transportDisplay • $codecDisplay"
             }
             Text(
                 text = rateCaption,
@@ -832,7 +834,7 @@ private fun CallingPreferencesCard(
     onAutoRecordToggle: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit
 ) {
-    val codecs = listOf("PCMU" to "G.711u", "PCMA" to "G.711a")
+    val codecs = listOf("AUTO" to "Auto", "PCMU" to "G.711u", "PCMA" to "G.711a")
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -886,9 +888,12 @@ private fun CallingPreferencesCard(
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 codecs.forEach { (code, label) ->
-                    val selected = preferences.defaultCodec == code
+                    val selected = preferences.defaultCodec.equals(code, ignoreCase = true)
                     Surface(
                         onClick = { onCodecChange(code) },
                         shape = RoundedCornerShape(12.dp),
@@ -896,7 +901,7 @@ private fun CallingPreferencesCard(
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
-                            text = "$code ($label)",
+                            text = if (code == "AUTO") "Auto" else "$code ($label)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
