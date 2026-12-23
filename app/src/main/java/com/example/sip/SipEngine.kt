@@ -197,7 +197,7 @@ class SipEngine {
         }.getOrDefault("127.0.0.1")
     }
 
-    fun isRecentlyRegistered(accountId: Long, transport: String? = null, maxAgeMs: Long = 120_000L): Boolean {
+    fun isRecentlyRegistered(accountId: Long, transport: String? = null, maxAgeMs: Long = 280_000L): Boolean {
         if (transport != null && normalizeTransport(transport) != activeTransport) return false
         val hasSocket = if (activeTransport == "TCP") {
             tcpSocket?.let { !it.isClosed && it.isConnected } == true
@@ -597,11 +597,11 @@ class SipEngine {
 
                     val code = parseStatusCode(raw)
                     when {
-                        code == 100 -> onProgress("Trying…", false, null)
+                        code == 100 -> onProgress("Calling…", false, null)
                         code == 180 || code == 183 -> {
                             val earlySdp = parseSdpEndpoint(raw)
                             if (earlySdp != null) dialog.remoteSdp = earlySdp
-                            val status = if (code == 180) "Ringing…" else "Ringing (Connecting audio)…"
+                            val status = if (code == 180) "Ringing…" else "Ringing…"
                             onProgress(status, true, earlySdp)
                         }
                         (code == 401 || code == 407) && !authRetried -> {
@@ -635,7 +635,7 @@ class SipEngine {
                                 authHeaderValue = authVal
                             )
                             sendRaw(authInvite, remote, account.port, tr)
-                            onProgress("Authenticating…", false, null)
+                            onProgress("Calling…", false, null)
                         }
                         code in 200..299 -> {
                             val toTag = parseTag(parseHeader(raw, "To"))

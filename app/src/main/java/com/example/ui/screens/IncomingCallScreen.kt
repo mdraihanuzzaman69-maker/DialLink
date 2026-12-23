@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -87,9 +90,14 @@ private val IncomingSoftRed = Color(0xFFF87171)
 fun IncomingCallScreen(
     callState: ActiveCallState,
     onAnswer: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    onLookupTruecaller: () -> Unit = {}
 ) {
-    BackHandler { onDecline() }
+    val context = LocalContext.current
+    // Back minimizes the screen so the call keeps ringing in the notification bar while unlocking
+    BackHandler {
+        (context as? Activity)?.moveTaskToBack(true)
+    }
 
     val callerTitle = callState.displayName.ifBlank { callState.phoneNumber }
     val showNumber = callState.displayName.isNotBlank() &&
@@ -291,6 +299,36 @@ fun IncomingCallScreen(
             }
 
             Spacer(modifier = Modifier.weight(1.1f))
+
+            // 1-tap Truecaller Caller ID lookup pill (matching Google Phone's center pill slot)
+            Surface(
+                onClick = onLookupTruecaller,
+                shape = CircleShape,
+                color = IncomingPillBg.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .padding(bottom = 18.dp)
+                    .testTag("incoming_truecaller_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PersonSearch,
+                        contentDescription = null,
+                        tint = Color(0xFF60A5FA),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Truecaller ID",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.5.sp,
+                        color = Color.White
+                    )
+                }
+            }
 
             // Google Phone-style Bottom Swipe-or-Tap Pill Control
             IncomingSwipePillControl(

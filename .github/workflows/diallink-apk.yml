@@ -68,6 +68,16 @@ jobs:
           ls -lh debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
 
+      - name: Read app version
+        id: appver
+        shell: bash
+        run: |
+          VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
+          echo "name=${VER_NAME:-1.6}" >> "$GITHUB_OUTPUT"
+          echo "code=${VER_CODE:-7}" >> "$GITHUB_OUTPUT"
+          echo "apk=DialSip-v${VER_NAME:-1.6}.apk" >> "$GITHUB_OUTPUT"
+
       - name: Build Debug APK
         shell: bash
         run: |
@@ -80,24 +90,27 @@ jobs:
             unzip -q -o /tmp/gradle.zip -d /tmp
             /tmp/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --stacktrace
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk DialSip.apk
-          ls -lh DialSip.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.appver.outputs.apk }}"
+          ls -lh "${{ steps.appver.outputs.apk }}"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DialSip-APK
-          path: DialSip.apk
+          name: DialSip-v${{ steps.appver.outputs.name }}-APK
+          path: ${{ steps.appver.outputs.apk }}
           if-no-files-found: error
 
-      - name: Read app version
-        id: appver
-        shell: bash
+      - name: Remove previous APK assets from latest release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
-          echo "name=${VER_NAME:-1.2}" >> "$GITHUB_OUTPUT"
-          echo "code=${VER_CODE:-3}" >> "$GITHUB_OUTPUT"
+          ASSETS=$(gh release view latest --json assets --jq '.assets[].name' 2>/dev/null || true)
+          for f in $ASSETS; do
+            case "$f" in
+              *.apk) gh release delete-asset latest "$f" -y || true ;;
+            esac
+          done
 
       - name: Publish Direct APK to Releases
         continue-on-error: true
@@ -105,7 +118,7 @@ jobs:
         with:
           tag_name: latest
           name: Dial Sip v${{ steps.appver.outputs.name }} (Build ${{ steps.appver.outputs.code }})
-          body: Download **Dial Sip v${{ steps.appver.outputs.name }}** (`DialSip.apk`) below and install directly on your Android phone.
-          files: DialSip.apk
+          body: Download **Dial Sip v${{ steps.appver.outputs.name }}** (`${{ steps.appver.outputs.apk }}`) below and install directly on your Android phone.
+          files: ${{ steps.appver.outputs.apk }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

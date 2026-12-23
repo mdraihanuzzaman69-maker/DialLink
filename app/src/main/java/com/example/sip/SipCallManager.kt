@@ -581,7 +581,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 phoneNumber = clean,
                 transportLabel = activeAcc.transport,
                 codecLabel = codec.displayName,
-                statusText = "Connecting…",
+                statusText = "Calling…",
                 accountId = activeAcc.id,
                 accountLabel = activeAcc.label,
                 ratePerMinute = activeAcc.ratePerMinute,
@@ -589,17 +589,13 @@ class SipCallManager private constructor(private val appContext: Context) {
             )
 
             rtpSession.prepareCommunicationMode(useSpeaker = false)
-            notificationHelper.showActiveCallNotification(resolvedName, "Calling via SIP…", isOutgoingStart = true)
+            notificationHelper.showActiveCallNotification(resolvedName, "Calling…", isOutgoingStart = true)
 
             activeInviteJob = launch {
                 if (!sipEngine.isRecentlyRegistered(activeAcc.id, activeAcc.transport)) {
-                    _activeCall.update { it.copy(statusText = "Registering SIP…") }
-                    val regResult = registerAccount(activeAcc, silent = true)
-                    if (cancelRequested.get()) return@launch
-                    if (regResult.authFailed) {
-                        rtpSession.stop()
-                        finishCallWithError(regResult.message)
-                        return@launch
+                    // Refresh registration quietly in the background so outgoing INVITE goes out immediately
+                    scope.launch {
+                        registerAccount(activeAcc, silent = true)
                     }
                 }
 

@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 6,
-  "latestVersionName": "1.5",
-  "minSupportedVersionCode": 6,
+  "latestVersionCode": 7,
+  "latestVersionName": "1.6",
+  "minSupportedVersionCode": 7,
   "forceUpdate": true,
-  "message": "Fixed lockscreen full-screen wake-up, default incoming call ringtone loop, and instant SIP 603 Decline on lockscreen.",
+  "message": "Instant outgoing SIP calls without Registering/Authenticating delay, safe Back button on lockscreen, 1-tap Truecaller ID lookup, and versioned DialSip-v1.6.apk release name.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

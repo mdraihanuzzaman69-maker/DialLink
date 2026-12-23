@@ -644,7 +644,24 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                         ) == PackageManager.PERMISSION_GRANTED
                         viewModel.answerIncomingCall(hasMicPermission = hasMic)
                     },
-                    onDecline = viewModel::declineIncomingCall
+                    onDecline = viewModel::declineIncomingCall,
+                    onLookupTruecaller = {
+                        val digits = activeCall.phoneNumber.filter { it.isDigit() }
+                        val localNumber = when {
+                            digits.startsWith("880") -> digits.removePrefix("880")
+                            digits.startsWith("0") -> digits.removePrefix("0")
+                            else -> digits
+                        }
+                        if (localNumber.isNotBlank()) {
+                            val url = "https://www.truecaller.com/search/bd/${Uri.encode(localNumber)}"
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }
+                        }
+                    }
                 )
             } else {
                 ActiveCallScreen(
