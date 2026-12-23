@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
                     }
                     CallNotificationHelper.ACTION_DECLINE_CALL -> viewModel.declineIncomingCall()
                     CallNotificationHelper.ACTION_HANGUP_CALL -> viewModel.endActiveCall()
+                    CallNotificationHelper.ACTION_OPEN_INCOMING_CALL -> viewModel.openIncomingCallScreen()
                 }
             }
 
@@ -871,7 +872,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    if (availableUpdate?.isMandatory != true && !activeCall.isVisible) {
+    if (availableUpdate?.isMandatory != true && activeCall.phase == CallPhase.IDLE) {
         when (activeSpecialPermStep) {
             SpecialPermStep.FULL_SCREEN -> SinglePermissionPromptDialog(
                 icon = Icons.Filled.Fullscreen,

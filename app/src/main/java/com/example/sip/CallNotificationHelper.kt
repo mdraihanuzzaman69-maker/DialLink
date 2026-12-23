@@ -50,6 +50,7 @@ class CallNotificationHelper(private val context: Context) {
         const val ACTION_ANSWER_CALL = "answer"
         const val ACTION_DECLINE_CALL = "decline"
         const val ACTION_HANGUP_CALL = "hangup"
+        const val ACTION_OPEN_INCOMING_CALL = "open_incoming"
     }
 
     init {
@@ -127,7 +128,7 @@ class CallNotificationHelper(private val context: Context) {
         }
     }
 
-    private fun canPostNotifications(): Boolean {
+    fun canPostNotifications(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
@@ -220,7 +221,8 @@ class CallNotificationHelper(private val context: Context) {
     fun showIncomingCallNotification(
         callerName: String,
         callerNumber: String,
-        accountLabel: String = "Dial Sip"
+        accountLabel: String = "Dial Sip",
+        useFullScreenIntent: Boolean = false
     ) {
         if (!canPostNotifications()) return
         val via = accountLabel.ifBlank { "Dial Sip" }
@@ -229,12 +231,12 @@ class CallNotificationHelper(private val context: Context) {
         } else {
             "Incoming call via $via"
         }
-        val fullScreenIntent = activityPendingIntent(requestCode = 14)
+        val openIncomingIntent = activityPendingIntent(ACTION_OPEN_INCOMING_CALL, requestCode = 14)
         val answerIntent = activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
         val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
         val callerPerson = buildCallerPerson(callerName.ifBlank { callerNumber })
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(callerName.ifBlank { callerNumber })
             .setContentText(subtitle)
@@ -244,8 +246,7 @@ class CallNotificationHelper(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSilent(false)
-            .setFullScreenIntent(fullScreenIntent, true)
-            .setContentIntent(fullScreenIntent)
+            .setContentIntent(openIncomingIntent)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
                     callerPerson,
@@ -255,9 +256,12 @@ class CallNotificationHelper(private val context: Context) {
                     .setAnswerButtonColorHint(Color.parseColor("#10B981"))
                     .setDeclineButtonColorHint(Color.parseColor("#EF4444"))
             )
-            .build().apply {
-                flags = flags or Notification.FLAG_INSISTENT or Notification.FLAG_NO_CLEAR
-            }
+        if (useFullScreenIntent) {
+            builder.setFullScreenIntent(openIncomingIntent, true)
+        }
+        val notification = builder.build().apply {
+            flags = flags or Notification.FLAG_INSISTENT or Notification.FLAG_NO_CLEAR
+        }
         runCatching {
             NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
         }

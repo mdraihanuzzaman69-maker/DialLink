@@ -81,9 +81,11 @@ data class ActiveCallState(
     val showKeypad: Boolean = false,
     val dtmfBuffer: String = "",
     val recordingPath: String? = null,
-    val callerInfoLabel: String = ""
+    val callerInfoLabel: String = "",
+    val showFullScreenIncoming: Boolean = false
 ) {
-    val isVisible: Boolean get() = phase != CallPhase.IDLE
+    val isVisible: Boolean
+        get() = phase != CallPhase.IDLE && (phase != CallPhase.INCOMING || showFullScreenIncoming)
 }
 
 data class CallAnalytics(
@@ -559,6 +561,10 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun declineIncomingCall() {
         callManager.declineIncomingCall()
+    }
+
+    fun openIncomingCallScreen() {
+        callManager.showIncomingCallFullScreen()
     }
 
     fun placeSipCall(phoneNumber: String, displayName: String? = null, hasMicPermission: Boolean) {

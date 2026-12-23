@@ -1,6 +1,7 @@
 package com.example.sip
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -446,6 +447,10 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         sipEngine.sendIncomingRinging(invite)
 
+        val lockedOrScreenOff = isDeviceLockedOrScreenOff()
+        val canShowHeadsUp = notificationHelper.canPostNotifications()
+        val showFullScreen = lockedOrScreenOff || !canShowHeadsUp
+
         _activeCall.value = ActiveCallState(
             phase = CallPhase.INCOMING,
             displayName = resolvedName,
@@ -456,15 +461,19 @@ class SipCallManager private constructor(private val appContext: Context) {
             accountId = account.id,
             accountLabel = account.label,
             ratePerMinute = account.ratePerMinute,
-            currencySymbol = account.currencySymbol
+            currencySymbol = account.currencySymbol,
+            showFullScreenIncoming = showFullScreen
         )
 
-        wakeScreenAndBringUiToFront()
+        if (showFullScreen) {
+            wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
+        }
         tonePlayer.startIncomingRingtone()
         notificationHelper.showIncomingCallNotification(
             callerName = resolvedName,
             callerNumber = invite.callerNumber,
-            accountLabel = account.label.ifBlank { "Dial Sip" }
+            accountLabel = account.label.ifBlank { "Dial Sip" },
+            useFullScreenIntent = lockedOrScreenOff
         )
         scope.launch {
             val info = CallerInfoLookup.lookupLabel(invite.callerNumber)
@@ -480,25 +489,41 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun isDeviceLockedOrScreenOff(): Boolean {
+        val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val screenOff = pm?.isInteractive == false
+        val keyguardLocked = km?.isKeyguardLocked == true
+        return screenOff || keyguardLocked
+    }
+
+    fun showIncomingCallFullScreen() {
+        _activeCall.update { curr ->
+            if (curr.phase == CallPhase.INCOMING) curr.copy(showFullScreenIncoming = true) else curr
+        }
+    }
+
     @SuppressLint("InvalidWakeLockTag")
-    private fun wakeScreenAndBringUiToFront() {
-        // Wake locked/sleeping display briefly so the full-screen incoming call UI appears immediately
-        runCatching {
-            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            @Suppress("DEPRECATION")
-            val wl = pm?.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
-                "DialLink:IncomingCallWake"
-            )
-            wl?.acquire(15_000L)
+    private fun wakeScreenAndBringUiToFront(wakeDisplay: Boolean) {
+        if (wakeDisplay) {
+            // Wake locked/sleeping display briefly so the full-screen incoming call UI appears immediately
+            runCatching {
+                val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                @Suppress("DEPRECATION")
+                val wl = pm?.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                    "DialLink:IncomingCallWake"
+                )
+                wl?.acquire(15_000L)
+            }
         }
 
         val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
         val canOverlay = BackgroundPermissionHelper.canDrawOverlays(appContext)
 
-        // Launch full-screen call UI immediately when foregrounded or permitted via full-screen intent / overlay
+        // Launch full-screen call UI when permitted via full-screen intent / overlay or already foregrounded
         if (isAppInForeground || canFullScreen || canOverlay) {
             runCatching {
                 val intent = Intent(appContext, MainActivity::class.java).apply {
