@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 23,
-  "latestVersionName": "3.2",
-  "minSupportedVersionCode": 23,
+  "latestVersionCode": 24,
+  "latestVersionName": "3.3",
+  "minSupportedVersionCode": 24,
   "forceUpdate": true,
-  "message": "Fixed lockscreen ringtone (Main-thread MediaPlayer + WakeLock + Ringtone + AudioTrack fallback with zero floating banner) and instant remote hangup/missed-call detection (RFC 3581 rport/received NAT Contact, compact SIP headers, 3s keepalive, cancelled-INVITE retransmit guard).",
+  "message": "Improved incoming CANCEL/BYE hangup reliability (Record-Route echo on 180/200, RFC-compliant 487 from saved INVITE, null-byte & header parser hardening, caller-number fallback matching) and added a compact live SIP event log in Profile.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

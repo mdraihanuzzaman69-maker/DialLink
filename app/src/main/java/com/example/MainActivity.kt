@@ -217,6 +217,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val webFallbackAccount by viewModel.webFallbackAccount.collectAsStateWithLifecycle()
     val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
     val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
+    val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
 
@@ -676,6 +677,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 hasOpenedBatterySettings = hasOpenedBatterySettings,
                                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                                 serviceStatus = serviceStatus,
+                                sipTraceLog = sipTraceLog,
                                 isCheckingUpdate = isCheckingUpdate,
                                 onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
                                 onRequestFullScreenIntentPermission = {

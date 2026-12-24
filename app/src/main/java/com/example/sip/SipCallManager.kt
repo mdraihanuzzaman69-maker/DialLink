@@ -104,6 +104,24 @@ class SipCallManager private constructor(private val appContext: Context) {
     private val _serviceStatus = MutableStateFlow("Ready")
     val serviceStatus: StateFlow<String> = _serviceStatus.asStateFlow()
 
+    private val _sipTraceLog = MutableStateFlow<List<String>>(emptyList())
+    val sipTraceLog: StateFlow<List<String>> = _sipTraceLog.asStateFlow()
+
+    init {
+        sipEngine.onSipTrace = { line -> appendSipTrace(line) }
+    }
+
+    private fun appendSipTrace(line: String) {
+        val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+        val stamped = "${fmt.format(java.util.Date())} $line"
+        _sipTraceLog.update { prev -> (listOf(stamped) + prev).take(16) }
+    }
+
+    private fun extractCallerDigits(header: String): String {
+        val uriPart = Regex("sip:([^@;>\\s]+)", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1).orEmpty()
+        return uriPart.filter { it.isDigit() }.takeLast(10)
+    }
+
     private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
 
@@ -415,20 +433,34 @@ class SipCallManager private constructor(private val appContext: Context) {
                                 val normId = normalizeCallId(event.callId)
                                 val dialog = activeDialog
                                 val pending = pendingIncomingInvite
+                                val fromDigits = extractCallerDigits(event.fromHeader)
+                                val pendingDigits = pending?.callerNumber?.filter { it.isDigit() }?.takeLast(10).orEmpty()
+                                val matchesPending = pending != null && (
+                                    normalizeCallId(pending.callId) == normId ||
+                                        (pendingDigits.length >= 6 && fromDigits == pendingDigits)
+                                    )
                                 when {
                                     dialog != null && normalizeCallId(dialog.callId) == normId -> {
                                         handleRemoteHangup("Call ended by remote")
                                     }
-                                    pending != null && normalizeCallId(pending.callId) == normId -> {
-                                        handleRemoteCancel(pending)
+                                    matchesPending && pending != null -> {
+                                        handleRemoteCancel(pending, reason = "BYE")
                                     }
                                 }
                             }
                             is SipIncomingEvent.Cancel -> {
                                 val normId = normalizeCallId(event.callId)
                                 val pending = pendingIncomingInvite
-                                if (pending != null && normalizeCallId(pending.callId) == normId) {
-                                    handleRemoteCancel(pending)
+                                val fromDigits = extractCallerDigits(event.fromHeader)
+                                val pendingDigits = pending?.callerNumber?.filter { it.isDigit() }?.takeLast(10).orEmpty()
+                                val matchesPending = pending != null && (
+                                    normalizeCallId(pending.callId) == normId ||
+                                        (pendingDigits.length >= 6 && fromDigits == pendingDigits)
+                                    )
+                                if (matchesPending && pending != null) {
+                                    handleRemoteCancel(pending, reason = "CANCEL")
+                                } else {
+                                    appendSipTrace("UNMATCHED CANCEL (id=${event.callId.take(8)})")
                                 }
                             }
                             is SipIncomingEvent.Options -> {
@@ -537,7 +569,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             delay(35_000L)
             val currentPending = pendingIncomingInvite
             if (currentPending != null && normalizeCallId(currentPending.callId) == inviteNormId) {
-                handleRemoteCancel(currentPending)
+                handleRemoteCancel(currentPending, reason = "35s timeout")
             }
         }
 
@@ -627,9 +659,10 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
-    private suspend fun handleRemoteCancel(pending: IncomingSipInvite) {
+    private suspend fun handleRemoteCancel(pending: IncomingSipInvite, reason: String = "CANCEL") {
         val currentPending = pendingIncomingInvite ?: return
         if (normalizeCallId(currentPending.callId) != normalizeCallId(pending.callId)) return
+        appendSipTrace("MISSED ($reason, id=${pending.callId.take(8)})")
         lastCancelledCallId = pending.callId
         lastCancelledAtMs = System.currentTimeMillis()
         incomingTimeoutJob?.cancel()
@@ -639,7 +672,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         lastSwappedCallId = null
         pendingIncomingInvite = null
         tonePlayer.stopAllCallTones()
-        notificationHelper.cancelIncomingCallNotification()
+        notificationHelper.cancelActiveCallNotification()
         val current = _activeCall.value
         val displayName = current.displayName.ifBlank { pending.callerNumber }
         notificationHelper.showMissedCallNotification(displayName, pending.callerNumber)

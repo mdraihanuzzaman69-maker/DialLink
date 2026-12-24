@@ -99,6 +99,7 @@ fun BalancesScreen(
     hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
     serviceStatus: String,
+    sipTraceLog: List<String> = emptyList(),
     isCheckingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
@@ -261,6 +262,7 @@ fun BalancesScreen(
                 hasOpenedBatterySettings = hasOpenedBatterySettings,
                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                 serviceStatus = serviceStatus,
+                sipTraceLog = sipTraceLog,
                 isCheckingUpdate = isCheckingUpdate,
                 onCheckUpdate = onCheckUpdate,
                 onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
@@ -837,6 +839,7 @@ private fun CallingPreferencesCard(
     hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
     serviceStatus: String,
+    sipTraceLog: List<String>,
     isCheckingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
@@ -1070,6 +1073,70 @@ private fun CallingPreferencesCard(
                         .clip(CircleShape)
                         .background(if (serviceStatus.startsWith("Online")) EmeraldPrimary else HoldAmber)
                 )
+            }
+
+            if (sipTraceLog.isNotEmpty()) {
+                var showTrace by remember { mutableStateOf(false) }
+                val traceContext = androidx.compose.ui.platform.LocalContext.current
+                Spacer(modifier = Modifier.height(4.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable { showTrace = !showTrace }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "SIP event log (${sipTraceLog.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                sipTraceLog.first(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            if (showTrace) "Hide" else "View",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (showTrace) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        sipTraceLog.forEach { entry ->
+                            Text(
+                                entry,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 1.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(
+                            onClick = {
+                                val cm = traceContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(
+                                    android.content.ClipData.newPlainText("SIP Log", sipTraceLog.joinToString("\n"))
+                                )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Copy SIP log")
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
