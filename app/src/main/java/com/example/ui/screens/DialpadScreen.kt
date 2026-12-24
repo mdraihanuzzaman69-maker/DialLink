@@ -72,6 +72,8 @@ private val DialKeys = listOf(
     listOf(DialKey('*', ""), DialKey('0', "+"), DialKey('#', ""))
 )
 
+private val DialCallButtonBrush = Brush.horizontalGradient(listOf(EmeraldPrimary, EmeraldDeep))
+
 @Composable
 fun DialpadScreen(
     dialedNumber: String,
@@ -194,7 +196,7 @@ private fun DialpadMatchesSection(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(matchingContacts, key = { it.id }) { contact ->
+                items(matchingContacts, key = { it.id }, contentType = { "match" }) { contact ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -535,7 +537,7 @@ private fun DialpadCallRow(
                 .height(58.dp)
                 .width(if (hasDigits) 172.dp else 196.dp)
                 .clip(RoundedCornerShape(30.dp))
-                .background(Brush.horizontalGradient(listOf(EmeraldPrimary, EmeraldDeep)))
+                .background(DialCallButtonBrush)
                 .clickable {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSipCall()

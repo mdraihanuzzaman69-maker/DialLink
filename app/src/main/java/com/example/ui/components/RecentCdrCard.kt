@@ -70,8 +70,11 @@ data class CdrRecord(
     val isRemote: Boolean = false
 )
 
+private val cdrDateFmt = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy, HH:mm:ss", Locale.US)
+}
+
 fun CallLogEntity.toCdrRecord(activeSipUsername: String?): CdrRecord {
-    val fmt = SimpleDateFormat("dd/MM/yyyy, HH:mm:ss", Locale.US)
     val sipUser = activeSipUsername?.takeIf { it.isNotBlank() } ?: accountLabel.ifBlank { "SIP" }
     val caller = when (directionEnum) {
         CallDirection.INCOMING, CallDirection.MISSED, CallDirection.BLOCKED -> phoneNumber
@@ -93,7 +96,7 @@ fun CallLogEntity.toCdrRecord(activeSipUsername: String?): CdrRecord {
     }
     return CdrRecord(
         id = "local_$id",
-        date = fmt.format(Date(timestamp)),
+        date = cdrDateFmt.get()?.format(Date(timestamp)).orEmpty(),
         caller = caller,
         callee = callee,
         duration = durStr,
@@ -126,7 +129,9 @@ fun RecentCdrCard(
     val safePage = currentPage.coerceIn(0, totalPages - 1)
     val startIdx = safePage * pageSize
     val endIdx = (startIdx + pageSize).coerceAtMost(rows.size)
-    val pageRows = if (rows.isNotEmpty()) rows.subList(startIdx, endIdx) else emptyList()
+    val pageRows = remember(rows, safePage) {
+        if (rows.isNotEmpty()) rows.subList(startIdx, endIdx) else emptyList()
+    }
     val providerHost = activeAccount?.portalHost.orEmpty()
     val sourceLabel = if (remoteCdrRows.isNotEmpty()) providerHost.ifBlank { "Provider" } else "Local SIP"
 

@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -66,7 +67,12 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldFavorite
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.viewmodel.ContactsFilter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val WhitespaceRegex = Regex("\\s+")
+private data class DisplayContact(val entity: ContactEntity, val displayName: String)
 
 @Composable
 fun ContactsScreen(
@@ -90,13 +96,21 @@ fun ContactsScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    val groupedContacts = remember(contacts, lastNameFirst) {
-        contacts
-            .sortedBy { displayContactName(it.name, lastNameFirst).lowercase() }
-            .groupBy { contact ->
-                val first = displayContactName(contact.name, lastNameFirst).trim().firstOrNull()?.uppercaseChar() ?: '#'
-                if (first.isLetter()) first.toString() else "#"
-            }.toSortedMap()
+    val groupedContacts by produceState<Map<String, List<DisplayContact>>>(
+        initialValue = emptyMap(),
+        contacts,
+        lastNameFirst
+    ) {
+        value = withContext(Dispatchers.Default) {
+            contacts
+                .map { DisplayContact(it, displayContactName(it.name, lastNameFirst)) }
+                .sortedBy { it.displayName.lowercase() }
+                .groupBy { item ->
+                    val first = item.displayName.trim().firstOrNull()?.uppercaseChar() ?: '#'
+                    if (first.isLetter()) first.toString() else "#"
+                }
+                .toSortedMap()
+        }
     }
 
     val alphabet = remember { ('A'..'Z').map { it.toString() } }
@@ -311,7 +325,7 @@ fun ContactsScreen(
                 }
             } else {
                 groupedContacts.forEach { (letter, list) ->
-                    item(key = "sec_$letter") {
+                    item(key = "sec_$letter", contentType = "header") {
                         Text(
                             text = letter,
                             style = MaterialTheme.typography.titleSmall.copy(
@@ -321,10 +335,11 @@ fun ContactsScreen(
                             modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 4.dp)
                         )
                     }
-                    items(list, key = { it.id }) { contact ->
+                    items(list, key = { it.entity.id }, contentType = { "contact" }) { item ->
+                        val contact = item.entity
                         ContactListRow(
                             contact = contact,
-                            displayName = displayContactName(contact.name, lastNameFirst),
+                            displayName = item.displayName,
                             onToggleFavorite = { onToggleFavorite(contact) },
                             onRowClick = { onContactClick(contact) },
                             onCallClick = { onCallClick(contact.phoneNumber, contact.name) }
@@ -359,7 +374,7 @@ fun ContactsScreen(
                             .clip(RoundedCornerShape(4.dp))
                             .clickable(enabled = available) {
                                 sectionIndexMap[letter]?.let { targetIdx ->
-                                    scope.launch { listState.animateScrollToItem(targetIdx) }
+                                    scope.launch { listState.scrollToItem(targetIdx) }
                                 }
                             }
                             .padding(horizontal = 4.dp)
@@ -382,7 +397,7 @@ fun ContactsScreen(
 
 private fun displayContactName(name: String, lastNameFirst: Boolean): String {
     if (!lastNameFirst) return name
-    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val parts = name.trim().split(WhitespaceRegex).filter { it.isNotEmpty() }
     return if (parts.size >= 2) "${parts.last()}, ${parts.dropLast(1).joinToString(" ")}" else name
 }
 

@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +51,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,12 +73,15 @@ import com.example.data.local.ThemeMode
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.DialLinkFilterChip
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.currentDayStartMs
 import com.example.ui.components.formatDateGroupLabel
 import com.example.ui.components.formatShortDuration
 import com.example.ui.components.formatTimeOnly
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MissedRed
 import com.example.viewmodel.HistoryFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -102,8 +105,15 @@ fun RecentsScreen(
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val groupedLogs = remember(callLogs) {
-        callLogs.groupBy { formatDateGroupLabel(it.timestamp) }
+    val groupedLogs by produceState<Map<String, List<CallLogEntity>>>(
+        initialValue = emptyMap(),
+        callLogs
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val todayStart = currentDayStartMs()
+            val yesterdayStart = todayStart - 86_400_000L
+            callLogs.groupBy { formatDateGroupLabel(it.timestamp, todayStart, yesterdayStart) }
+        }
     }
 
     LazyColumn(
@@ -277,7 +287,7 @@ fun RecentsScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        items(favorites, key = { "fav_${it.id}" }) { fav ->
+                        items(favorites, key = { "fav_${it.id}" }, contentType = { "favorite" }) { fav ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -356,14 +366,11 @@ fun RecentsScreen(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
                         backgroundContent = {
-                            val bgColor by animateColorAsState(
-                                targetValue = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
-                                    MissedRed
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                label = "swipe_bg"
-                            )
+                            val bgColor = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
+                                MissedRed
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()

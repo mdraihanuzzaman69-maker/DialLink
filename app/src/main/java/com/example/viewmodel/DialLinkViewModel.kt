@@ -440,9 +440,16 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                     if (!silent) callManager.emitMessage(result.reason)
                 }
                 is BalanceSyncResult.NeedsWebEngine -> {
-                    // Seamlessly hand off to hidden Chromium WebView so JS/AJAX login succeeds silently!
-                    _balanceSyncNotes.update { it + (account.id to result.reason) }
-                    _webFallbackAccount.value = account
+                    if (silent) {
+                        // Avoid booting heavy Chromium WebView during cold app startup; user can tap Sync/Verify anytime
+                        _syncingBalanceIds.update { it - account.id }
+                        _balanceNeedsVerifyIds.update { it + account.id }
+                        _balanceSyncNotes.update { it + (account.id to "Tap Sync to load live balance from $host") }
+                    } else {
+                        // Hand off to hidden Chromium WebView when user explicitly taps Sync
+                        _balanceSyncNotes.update { it + (account.id to result.reason) }
+                        _webFallbackAccount.value = account
+                    }
                 }
             }
         }
@@ -869,20 +876,35 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         val duration = logs.sumOf { it.durationSeconds }
         val spent = logs.sumOf { it.cost }
 
-        val cal = java.util.Calendar.getInstance()
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
         val fmt = java.text.SimpleDateFormat("EEE", java.util.Locale.US)
-        val dayBuckets = (6 downTo 0).map { offset ->
+        val dayStarts = LongArray(7)
+        val dayLabels = Array(7) { "" }
+        for (i in 0 until 7) {
+            val offset = 6 - i
             val dayCal = (cal.clone() as java.util.Calendar).apply {
                 add(java.util.Calendar.DAY_OF_YEAR, -offset)
             }
-            val year = dayCal.get(java.util.Calendar.YEAR)
-            val doy = dayCal.get(java.util.Calendar.DAY_OF_YEAR)
-            val count = logs.count { log ->
-                val lCal = java.util.Calendar.getInstance().apply { timeInMillis = log.timestamp }
-                lCal.get(java.util.Calendar.YEAR) == year && lCal.get(java.util.Calendar.DAY_OF_YEAR) == doy
-            }
-            fmt.format(dayCal.time) to count
+            dayStarts[i] = dayCal.timeInMillis
+            dayLabels[i] = fmt.format(dayCal.time)
         }
+        val counts = IntArray(7)
+        for (log in logs) {
+            val ts = log.timestamp
+            if (ts < dayStarts[0]) continue
+            for (i in 6 downTo 0) {
+                if (ts >= dayStarts[i]) {
+                    counts[i]++
+                    break
+                }
+            }
+        }
+        val dayBuckets = (0 until 7).map { i -> dayLabels[i] to counts[i] }
 
         return CallAnalytics(
             totalCalls = total,

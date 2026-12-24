@@ -112,16 +112,25 @@ fun formatTimeOnly(timestamp: Long): String {
     return timeFormatLocal.get()?.format(Date(timestamp)).orEmpty()
 }
 
-fun formatDateGroupLabel(timestamp: Long): String {
-    val now = Calendar.getInstance()
-    val target = Calendar.getInstance().apply { timeInMillis = timestamp }
+fun formatDateGroupLabel(
+    timestamp: Long,
+    todayStartMs: Long = currentDayStartMs(),
+    yesterdayStartMs: Long = todayStartMs - 86_400_000L
+): String {
     return when {
-        now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR) -> "Today"
-        now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday"
+        timestamp >= todayStartMs -> "Today"
+        timestamp >= yesterdayStartMs -> "Yesterday"
         else -> dayMonthFormatLocal.get()?.format(Date(timestamp)).orEmpty()
     }
+}
+
+fun currentDayStartMs(): Long {
+    val cal = Calendar.getInstance()
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
 }
 
 @Composable

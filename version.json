@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 27,
-  "latestVersionName": "3.6",
-  "minSupportedVersionCode": 27,
+  "latestVersionCode": 28,
+  "latestVersionName": "3.7",
+  "minSupportedVersionCode": 28,
   "forceUpdate": true,
-  "message": "Advanced Calling v3.6: Voice caller ID announcer (TTS), Bluetooth auto-routing & toggle, Flash call alerts, Unknown/Private caller blocking, Auto-answer & Auto-redial on busy, Missed call badge & reminders, Recording manager with playback, Large call buttons, smoother lag-free scrolling, and much smaller APK size.",
+  "message": "Smoothness Update v3.7: Major lag elimination across the entire app — isolated tab/overlay recompositions, removed cold-start WebView freeze, batched device contact sync, background list sorting/grouping, and lighter per-row rendering for silky smooth scrolling, dialpad, and calls.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

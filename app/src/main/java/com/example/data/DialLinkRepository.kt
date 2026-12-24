@@ -152,12 +152,13 @@ class DialLinkRepository(private val dao: DialLinkDao) {
      * Local favorites in DialLink never modify device contacts.
      */
     suspend fun syncDeviceContacts(context: Context): Int = withContext(Dispatchers.IO) {
-        var imported = 0
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
+        val newContacts = ArrayList<ContactEntity>(128)
         runCatching {
+            val existingSet = HashSet(dao.getAllNormalizedNumbers())
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 projection,
@@ -167,29 +168,27 @@ class DialLinkRepository(private val dao: DialLinkDao) {
             )?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                val seen = mutableSetOf<String>()
                 while (cursor.moveToNext()) {
                     val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty().trim() else ""
                     val rawNumber = if (numberIndex >= 0) cursor.getString(numberIndex).orEmpty().trim() else ""
                     val normalized = normalizePhoneNumber(rawNumber)
-                    if (normalized.length < 3 || !seen.add(normalized)) continue
-                    val existing = dao.findContactByNormalizedNumber(normalized)
-                    if (existing == null) {
-                        dao.insertContact(
-                            ContactEntity(
-                                name = name.ifEmpty { rawNumber },
-                                phoneNumber = rawNumber,
-                                normalizedNumber = normalized,
-                                isFavorite = false,
-                                isFromDevice = true
-                            )
+                    if (normalized.length < 3 || !existingSet.add(normalized)) continue
+                    newContacts.add(
+                        ContactEntity(
+                            name = name.ifEmpty { rawNumber },
+                            phoneNumber = rawNumber,
+                            normalizedNumber = normalized,
+                            isFavorite = false,
+                            isFromDevice = true
                         )
-                        imported++
-                    }
+                    )
                 }
             }
+            if (newContacts.isNotEmpty()) {
+                dao.insertContactsIgnore(newContacts)
+            }
         }
-        imported
+        newContacts.size
     }
 
     companion object {

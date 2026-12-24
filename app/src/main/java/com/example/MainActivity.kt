@@ -86,6 +86,7 @@ import com.example.data.local.ContactEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
+import com.example.data.local.ThemeMode
 import com.example.ui.components.AmarIpVerifySheet
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DialLinkTopHeader
@@ -108,6 +109,9 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.viewmodel.CallPhase
 import com.example.viewmodel.DialLinkViewModel
 import com.example.viewmodel.MainTab
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private enum class SpecialPermStep {
     FULL_SCREEN,
@@ -226,30 +230,22 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
-    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
-    val filteredLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
     val unseenMissedCount by viewModel.unseenMissedCount.collectAsStateWithLifecycle()
-    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
-    val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
-    val filteredContacts by viewModel.filteredContacts.collectAsStateWithLifecycle()
-    val dialpadMatches by viewModel.dialpadMatches.collectAsStateWithLifecycle()
-    val dialedNumber by viewModel.dialedNumber.collectAsStateWithLifecycle()
-    val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
-    val historySearch by viewModel.historySearch.collectAsStateWithLifecycle()
-    val contactsFilter by viewModel.contactsFilter.collectAsStateWithLifecycle()
-    val contactsSearch by viewModel.contactsSearch.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
-    val permissionPromptDismissed by viewModel.isContactsPermissionPromptDismissed.collectAsStateWithLifecycle()
-    val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
-    val balanceSyncNotes by viewModel.balanceSyncNotes.collectAsStateWithLifecycle()
-    val balanceNeedsVerifyIds by viewModel.balanceNeedsVerifyIds.collectAsStateWithLifecycle()
+    val isCallVisibleFlow = remember(viewModel) {
+        viewModel.activeCall.map { it.isVisible }.distinctUntilChanged()
+    }
+    val callPhaseFlow = remember(viewModel) {
+        viewModel.activeCall.map { it.phase }.distinctUntilChanged()
+    }
+    val isCallVisible by isCallVisibleFlow.collectAsStateWithLifecycle(
+        initialValue = viewModel.activeCall.value.isVisible
+    )
+    val callPhase by callPhaseFlow.collectAsStateWithLifecycle(
+        initialValue = viewModel.activeCall.value.phase
+    )
     val webFallbackAccount by viewModel.webFallbackAccount.collectAsStateWithLifecycle()
-    val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
-    val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
-    val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
-    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
 
     var showAddEditAccountSheet by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
@@ -367,13 +363,13 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     }
 
     // Wake screen and display call UI directly over lockscreen when a call is incoming/active
-    LaunchedEffect(activeCall.isVisible) {
+    LaunchedEffect(isCallVisible) {
         val activity = context as? Activity ?: return@LaunchedEffect
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            activity.setShowWhenLocked(activeCall.isVisible)
-            activity.setTurnScreenOn(activeCall.isVisible)
+            activity.setShowWhenLocked(isCallVisible)
+            activity.setTurnScreenOn(isCallVisible)
         }
-        if (activeCall.isVisible) {
+        if (isCallVisible) {
             @Suppress("DEPRECATION")
             activity.window.addFlags(
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
@@ -390,9 +386,9 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         }
     }
 
-    LaunchedEffect(activeCall.phase) {
+    LaunchedEffect(callPhase) {
         val activity = context as? Activity ?: return@LaunchedEffect
-        activity.volumeControlStream = when (activeCall.phase) {
+        activity.volumeControlStream = when (callPhase) {
             CallPhase.INCOMING -> AudioManager.STREAM_RING
             CallPhase.CONNECTING, CallPhase.RINGING, CallPhase.CONNECTED -> AudioManager.STREAM_VOICE_CALL
             else -> AudioManager.USE_DEFAULT_STREAM_TYPE
@@ -547,15 +543,17 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     }
 
     // Keep background SIP foreground service alive whenever at least one SIP account exists
+    // Defer network balance sync slightly so initial frames render smoothly with zero contention
     LaunchedEffect(accounts.isNotEmpty()) {
         viewModel.ensureBackgroundServiceRunning(accounts.isNotEmpty())
         if (accounts.isNotEmpty()) {
+            delay(2500L)
             viewModel.syncActiveAccountBalanceOnLaunch()
         }
     }
 
     // Back gesture returns secondary tabs back to Recents
-    BackHandler(enabled = selectedTab != MainTab.RECENTS && !activeCall.isVisible) {
+    BackHandler(enabled = selectedTab != MainTab.RECENTS && !isCallVisible) {
         viewModel.selectTab(MainTab.RECENTS)
     }
 
@@ -576,7 +574,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail && !activeCall.isVisible) {
+                if (!useRail && !isCallVisible) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 3.dp,
@@ -629,7 +627,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail && !activeCall.isVisible) {
+                if (useRail && !isCallVisible) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxHeight()
@@ -698,57 +696,32 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                             .fillMaxSize()
                     ) {
                         when (selectedTab) {
-                            MainTab.RECENTS -> RecentsScreen(
-                                callLogs = filteredLogs,
-                                favorites = favorites,
-                                searchQuery = historySearch,
-                                activeFilter = historyFilter,
+                            MainTab.RECENTS -> RecentsTabContent(
+                                viewModel = viewModel,
                                 themeMode = preferences.themeMode,
-                                onSearchChange = viewModel::setHistorySearch,
-                                onFilterChange = viewModel::setHistoryFilter,
-                                onClearAll = viewModel::clearAllCallLogs,
-                                onDeleteLog = viewModel::deleteCallLog,
                                 onCallClick = ::initiateSipCall,
                                 onLogClick = { selectedCallDetail = it },
-                                onOpenAnalytics = { showAnalyticsSheet = true },
-                                onToggleTheme = viewModel::toggleQuickTheme,
-                                onOpenDialpad = { viewModel.selectTab(MainTab.DIALPAD) },
-                                onClearMissedAlerts = viewModel::clearMissedCallNotifications
+                                onOpenAnalytics = { showAnalyticsSheet = true }
                             )
 
-                            MainTab.CONTACTS -> ContactsScreen(
-                                contacts = filteredContacts,
-                                searchQuery = contactsSearch,
-                                activeFilter = contactsFilter,
+                            MainTab.CONTACTS -> ContactsTabContent(
+                                viewModel = viewModel,
                                 hasContactsPermission = hasContactsPermission,
-                                showPermissionBanner = !permissionPromptDismissed,
                                 lastNameFirst = preferences.lastNameFirst,
-                                onSearchChange = viewModel::setContactsSearch,
-                                onFilterChange = viewModel::setContactsFilter,
-                                onToggleFavorite = viewModel::toggleFavorite,
                                 onCallClick = ::initiateSipCall,
                                 onContactClick = { contact -> selectedContactId = contact.id },
                                 onRequestContactsPermission = {
                                     contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                                },
-                                onSyncContacts = viewModel::syncPhoneContacts,
-                                onAddContact = viewModel::addOrUpdateContact
+                                }
                             )
 
-                            MainTab.DIALPAD -> DialpadScreen(
-                                dialedNumber = dialedNumber,
-                                matchingContacts = dialpadMatches,
+                            MainTab.DIALPAD -> DialpadTabContent(
+                                viewModel = viewModel,
                                 accounts = accounts,
                                 voicemailNumber = preferences.voicemailNumber,
                                 speedDialMap = preferences.speedDialMap,
                                 hapticEnabled = preferences.hapticDialpad,
-                                onDigitPress = viewModel::appendDialDigit,
-                                onSetNumber = viewModel::setDialedNumber,
-                                onBackspace = viewModel::backspaceDialDigit,
-                                onClearNumber = viewModel::clearDialedNumber,
                                 onSipCall = ::initiateSipCall,
-                                onSimCall = viewModel::placeSimCall,
-                                onSelectAccount = viewModel::setActiveAccount,
                                 onOpenAddAccount = {
                                     if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
                                         viewModel.notifyMaxAccountsReached()
@@ -756,71 +729,25 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                         editingAccount = null
                                         showAddEditAccountSheet = true
                                     }
-                                },
-                                onSpeedDialUnassigned = { digit ->
-                                    viewModel.emitMessage("Speed dial #$digit unassigned — set it in Profile → Speed dial")
                                 }
                             )
 
-                            MainTab.BALANCES -> BalancesScreen(
+                            MainTab.BALANCES -> BalancesTabContent(
+                                viewModel = viewModel,
                                 accounts = accounts,
-                                callLogs = allCallLogs,
-                                remoteCdrRows = remoteCdrRows,
-                                preferences = preferences,
-                                syncingBalanceIds = syncingBalanceIds,
-                                balanceSyncNotes = balanceSyncNotes,
-                                balanceNeedsVerifyIds = balanceNeedsVerifyIds,
+                                activeAccountUsername = activeAccount?.username.orEmpty(),
                                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                                 hasNotificationPermission = hasNotificationPermission,
                                 isBatteryUnrestricted = isBatteryUnrestricted,
                                 hasOpenedBatterySettings = hasOpenedBatterySettings,
                                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
-                                serviceStatus = serviceStatus,
-                                sipTraceLog = sipTraceLog,
-                                isCheckingUpdate = isCheckingUpdate,
-                                onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                                onRequestFullScreenIntentPermission = {
-                                    BackgroundPermissionHelper.openFullScreenIntentSettings(context)
-                                },
-                                onOpenBackgroundPopupSettings = {
-                                    BackgroundPermissionHelper.openBackgroundPopupSettings(context)
-                                },
-                                onOpenBatterySettings = {
-                                    BackgroundPermissionHelper.markBatterySettingsOpened(context)
-                                    hasOpenedBatterySettings = true
-                                    BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
-                                },
+                                onBatterySettingsOpened = { hasOpenedBatterySettings = true },
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
-                                onRecharge = { acc ->
-                                    val url = acc.rechargeUrl
-                                    if (url.isNotBlank()) {
-                                        runCatching {
-                                            val intent = Intent(
-                                                Intent.ACTION_VIEW,
-                                                Uri.parse(url)
-                                            ).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(intent)
-                                        }
-                                    }
-                                },
-                                onSyncCdr = { viewModel.syncCdrFromAmarIp() },
-                                onCdrRowClick = { rec ->
-                                    val activeUser = activeAccount?.username.orEmpty()
-                                    val numberToCall = if (rec.caller == activeUser && rec.callee != "—") {
-                                        rec.callee
-                                    } else {
-                                        rec.caller
-                                    }
-                                    if (numberToCall.isNotBlank() && numberToCall != "—") {
-                                        initiateSipCall(numberToCall, null)
-                                    }
-                                },
+                                onInitiateSipCall = ::initiateSipCall,
                                 onAddAccount = {
                                     if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
                                         viewModel.notifyMaxAccountsReached()
@@ -833,45 +760,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                     editingAccount = acc
                                     showAddEditAccountSheet = true
                                 },
-                                onSetActive = viewModel::setActiveAccount,
-                                onRegister = viewModel::registerAccount,
-                                onSyncBalance = { viewModel.syncBalanceFromAmarIp(it, silent = false) },
                                 onVerifyAmarIp = { verifyAmarIpAccount = it },
-                                onPing = viewModel::pingAccount,
-                                onTopUp = viewModel::topUpAccount,
-                                onDeleteAccount = viewModel::deleteAccount,
-                                onCurrencyChange = viewModel::setCurrency,
-                                onCodecChange = viewModel::setDefaultCodec,
-                                onDtmfToggle = viewModel::setDtmfTonesEnabled,
-                                onAutoRecordToggle = viewModel::setAutoRecordCalls,
-                                onThemeModeChange = viewModel::setThemeMode,
-                                onCallerIdToggle = viewModel::setCallerIdEnabled,
-                                onSpamProtectionToggle = viewModel::setSpamProtectionEnabled,
-                                onVibrateOnRingToggle = viewModel::setVibrateOnRing,
-                                onHapticDialpadToggle = viewModel::setHapticDialpad,
-                                onAssistedDialingToggle = viewModel::setAssistedDialingEnabled,
-                                onCountryCodeChange = viewModel::setDefaultCountryCode,
-                                onVoicemailNumberChange = viewModel::setVoicemailNumber,
-                                onLastNameFirstToggle = viewModel::setLastNameFirst,
-                                onBlockNumber = viewModel::blockNumber,
-                                onUnblockNumber = viewModel::unblockNumber,
-                                onSaveQuickResponses = viewModel::saveQuickResponses,
-                                onSetSpeedDial = viewModel::setSpeedDial,
-                                onEmergencyDial = { num -> viewModel.placeSimCall(num, "Emergency $num") },
-                                onNearbyPlacesSearch = ::openNearbyPlaces,
-                                onAnnounceModeChange = viewModel::setAnnounceCallerMode,
-                                onAnnounceRepeatToggle = viewModel::setAnnounceRepeat,
-                                onAnnounceMissedToggle = viewModel::setAnnounceMissedCalls,
-                                onFlashAlertToggle = viewModel::setFlashOnIncomingCall,
-                                onBlockUnknownToggle = viewModel::setBlockUnknownNumbers,
-                                onBlockPrivateToggle = viewModel::setBlockPrivateNumbers,
-                                onAutoAnswerSecondsChange = viewModel::setAutoAnswerSeconds,
-                                onAutoRedialBusyToggle = viewModel::setAutoRedialOnBusy,
-                                onRecordingAnnounceToggle = viewModel::setCallRecordingAnnouncement,
-                                onAutoRouteBluetoothToggle = viewModel::setAutoRouteBluetooth,
-                                onLargeCallButtonsToggle = viewModel::setLargeCallButtons,
-                                onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
-                                onNotify = viewModel::emitMessage
+                                onNearbyPlacesSearch = ::openNearbyPlaces
                             )
                         }
                     }
@@ -879,61 +769,17 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             }
         }
 
-        // Full-screen Incoming / Active Call Overlay
+        // Full-screen Incoming / Active Call Overlay (isolated so 1s timer ticks never recompose the app shell)
         AnimatedVisibility(
-            visible = activeCall.isVisible,
+            visible = isCallVisible,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
         ) {
-            if (activeCall.phase == CallPhase.INCOMING) {
-                LaunchedEffect(activeCall.phoneNumber, activeCall.showFullScreenIncoming) {
-                    if (activeCall.showFullScreenIncoming) {
-                        viewModel.onIncomingFullScreenShown()
-                    }
-                }
-                IncomingCallScreen(
-                    callState = activeCall,
-                    quickResponses = preferences.quickResponses,
-                    onAnswer = {
-                        val hasMic = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        viewModel.answerIncomingCall(hasMicPermission = hasMic)
-                    },
-                    onDecline = viewModel::declineIncomingCall,
-                    onSendQuickResponse = { reply ->
-                        val number = activeCall.phoneNumber
-                        viewModel.declineIncomingCall()
-                        openSmsComposer(number, reply)
-                    }
-                )
-            } else {
-                ActiveCallScreen(
-                    callState = activeCall,
-                    largeButtons = preferences.largeCallButtons,
-                    onToggleMute = viewModel::toggleMute,
-                    onToggleKeypad = viewModel::toggleInCallKeypad,
-                    onToggleSpeaker = viewModel::toggleSpeaker,
-                    onToggleBluetooth = viewModel::toggleBluetooth,
-                    onToggleHold = viewModel::toggleHold,
-                    onToggleRecording = viewModel::toggleRecording,
-                    onSendDtmf = viewModel::sendInCallDtmf,
-                    onRetrySipCall = {
-                        val number = activeCall.phoneNumber
-                        val name = activeCall.displayName
-                        viewModel.endActiveCall()
-                        initiateSipCall(number, name.takeIf { it != number })
-                    },
-                    onFallbackSimCall = {
-                        val number = activeCall.phoneNumber
-                        val name = activeCall.displayName
-                        viewModel.endActiveCall()
-                        viewModel.placeSimCall(number, name.takeIf { it != number })
-                    },
-                    onEndCall = viewModel::endActiveCall
-                )
-            }
+            CallOverlayHost(
+                viewModel = viewModel,
+                onInitiateSipCall = ::initiateSipCall,
+                onOpenSmsComposer = ::openSmsComposer
+            )
         }
     }
 
@@ -969,86 +815,33 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     }
 
     if (showAnalyticsSheet) {
-        val analytics = remember(allCallLogs) { viewModel.computeAnalytics(allCallLogs) }
-        CallStatsSheet(
-            analytics = analytics,
+        AnalyticsSheetHost(
+            viewModel = viewModel,
             currencySymbol = primaryCurrency,
             onDismiss = { showAnalyticsSheet = false }
         )
     }
 
     selectedCallDetail?.let { log ->
-        val isFav = favorites.any { it.phoneNumber == log.phoneNumber }
-        val isBlocked = PreferencesRepository.matchesNumber(log.phoneNumber, preferences.blockedNumbers)
-        val isSpam = PreferencesRepository.matchesNumber(log.phoneNumber, preferences.spamNumbers)
-        CallDetailSheet(
+        CallDetailSheetHost(
             log = log,
-            isFavorite = isFav,
-            isBlocked = isBlocked,
-            isSpam = isSpam,
+            viewModel = viewModel,
+            blockedNumbers = preferences.blockedNumbers,
+            spamNumbers = preferences.spamNumbers,
             onDismiss = { selectedCallDetail = null },
-            onSipCall = {
-                selectedCallDetail = null
-                initiateSipCall(log.phoneNumber, log.displayName)
-            },
-            onSimCall = {
-                selectedCallDetail = null
-                viewModel.placeSimCall(log.phoneNumber, log.displayName)
-            },
-            onMessage = {
-                selectedCallDetail = null
-                openSmsComposer(log.phoneNumber)
-            },
-            onToggleFavorite = {
-                viewModel.toggleFavoriteByNumber(log.phoneNumber, log.displayName)
-            },
-            onToggleBlock = {
-                if (isBlocked) viewModel.unblockNumber(log.phoneNumber)
-                else viewModel.blockNumber(log.phoneNumber)
-            },
-            onToggleSpam = {
-                viewModel.markSpam(log.phoneNumber, !isSpam)
-            },
-            onDelete = {
-                viewModel.deleteCallLog(log.id)
-                selectedCallDetail = null
-            }
+            onInitiateSipCall = ::initiateSipCall,
+            onOpenSmsComposer = ::openSmsComposer
         )
     }
 
-    val selectedContact: ContactEntity? = remember(selectedContactId, allContacts) {
-        selectedContactId?.let { id -> allContacts.firstOrNull { it.id == id } }
-    }
-    selectedContact?.let { contact ->
-        val isBlocked = PreferencesRepository.matchesNumber(contact.phoneNumber, preferences.blockedNumbers)
-        ContactDetailSheet(
-            contact = contact,
-            isBlocked = isBlocked,
+    selectedContactId?.let { id ->
+        ContactDetailSheetHost(
+            contactId = id,
+            viewModel = viewModel,
+            blockedNumbers = preferences.blockedNumbers,
             onDismiss = { selectedContactId = null },
-            onSipCall = {
-                selectedContactId = null
-                initiateSipCall(contact.phoneNumber, contact.name)
-            },
-            onSimCall = {
-                selectedContactId = null
-                viewModel.placeSimCall(contact.phoneNumber, contact.name)
-            },
-            onMessage = {
-                selectedContactId = null
-                openSmsComposer(contact.phoneNumber)
-            },
-            onToggleFavorite = { viewModel.toggleFavorite(contact) },
-            onToggleBlock = {
-                if (isBlocked) viewModel.unblockNumber(contact.phoneNumber)
-                else viewModel.blockNumber(contact.phoneNumber)
-            },
-            onUpdate = { name, phone, isFav ->
-                viewModel.updateContact(contact, name, phone, isFav)
-            },
-            onDelete = {
-                viewModel.deleteContact(contact)
-                selectedContactId = null
-            }
+            onInitiateSipCall = ::initiateSipCall,
+            onOpenSmsComposer = ::openSmsComposer
         )
     }
 
@@ -1105,7 +898,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    if (availableUpdate?.isMandatory != true && activeCall.phase == CallPhase.IDLE) {
+    if (availableUpdate?.isMandatory != true && callPhase == CallPhase.IDLE) {
         when (activeSpecialPermStep) {
             SpecialPermStep.FULL_SCREEN -> SinglePermissionPromptDialog(
                 icon = Icons.Filled.Fullscreen,
@@ -1151,4 +944,407 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             null -> Unit
         }
     }
+}
+
+@Composable
+private fun RecentsTabContent(
+    viewModel: DialLinkViewModel,
+    themeMode: ThemeMode,
+    onCallClick: (String, String?) -> Unit,
+    onLogClick: (CallLogEntity) -> Unit,
+    onOpenAnalytics: () -> Unit
+) {
+    val filteredLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val historySearch by viewModel.historySearch.collectAsStateWithLifecycle()
+    val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
+
+    RecentsScreen(
+        callLogs = filteredLogs,
+        favorites = favorites,
+        searchQuery = historySearch,
+        activeFilter = historyFilter,
+        themeMode = themeMode,
+        onSearchChange = viewModel::setHistorySearch,
+        onFilterChange = viewModel::setHistoryFilter,
+        onClearAll = viewModel::clearAllCallLogs,
+        onDeleteLog = viewModel::deleteCallLog,
+        onCallClick = onCallClick,
+        onLogClick = onLogClick,
+        onOpenAnalytics = onOpenAnalytics,
+        onToggleTheme = viewModel::toggleQuickTheme,
+        onOpenDialpad = { viewModel.selectTab(MainTab.DIALPAD) },
+        onClearMissedAlerts = viewModel::clearMissedCallNotifications
+    )
+}
+
+@Composable
+private fun ContactsTabContent(
+    viewModel: DialLinkViewModel,
+    hasContactsPermission: Boolean,
+    lastNameFirst: Boolean,
+    onCallClick: (String, String?) -> Unit,
+    onContactClick: (ContactEntity) -> Unit,
+    onRequestContactsPermission: () -> Unit
+) {
+    val filteredContacts by viewModel.filteredContacts.collectAsStateWithLifecycle()
+    val contactsSearch by viewModel.contactsSearch.collectAsStateWithLifecycle()
+    val contactsFilter by viewModel.contactsFilter.collectAsStateWithLifecycle()
+    val permissionPromptDismissed by viewModel.isContactsPermissionPromptDismissed.collectAsStateWithLifecycle()
+
+    ContactsScreen(
+        contacts = filteredContacts,
+        searchQuery = contactsSearch,
+        activeFilter = contactsFilter,
+        hasContactsPermission = hasContactsPermission,
+        showPermissionBanner = !permissionPromptDismissed,
+        lastNameFirst = lastNameFirst,
+        onSearchChange = viewModel::setContactsSearch,
+        onFilterChange = viewModel::setContactsFilter,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onCallClick = onCallClick,
+        onContactClick = onContactClick,
+        onRequestContactsPermission = onRequestContactsPermission,
+        onSyncContacts = viewModel::syncPhoneContacts,
+        onAddContact = viewModel::addOrUpdateContact
+    )
+}
+
+@Composable
+private fun DialpadTabContent(
+    viewModel: DialLinkViewModel,
+    accounts: List<SipAccountEntity>,
+    voicemailNumber: String,
+    speedDialMap: Map<Int, String>,
+    hapticEnabled: Boolean,
+    onSipCall: (String, String?) -> Unit,
+    onOpenAddAccount: () -> Unit
+) {
+    val dialedNumber by viewModel.dialedNumber.collectAsStateWithLifecycle()
+    val dialpadMatches by viewModel.dialpadMatches.collectAsStateWithLifecycle()
+
+    DialpadScreen(
+        dialedNumber = dialedNumber,
+        matchingContacts = dialpadMatches,
+        accounts = accounts,
+        voicemailNumber = voicemailNumber,
+        speedDialMap = speedDialMap,
+        hapticEnabled = hapticEnabled,
+        onDigitPress = viewModel::appendDialDigit,
+        onSetNumber = viewModel::setDialedNumber,
+        onBackspace = viewModel::backspaceDialDigit,
+        onClearNumber = viewModel::clearDialedNumber,
+        onSipCall = onSipCall,
+        onSimCall = viewModel::placeSimCall,
+        onSelectAccount = viewModel::setActiveAccount,
+        onOpenAddAccount = onOpenAddAccount,
+        onSpeedDialUnassigned = { digit ->
+            viewModel.emitMessage("Speed dial #$digit unassigned — set it in Profile → Speed dial")
+        }
+    )
+}
+
+@Composable
+private fun BalancesTabContent(
+    viewModel: DialLinkViewModel,
+    accounts: List<SipAccountEntity>,
+    activeAccountUsername: String,
+    hasFullScreenIntentPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    isBatteryUnrestricted: Boolean,
+    hasOpenedBatterySettings: Boolean,
+    hasConfirmedBackgroundPopup: Boolean,
+    onBatterySettingsOpened: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onInitiateSipCall: (String, String?) -> Unit,
+    onAddAccount: () -> Unit,
+    onEditAccount: (SipAccountEntity) -> Unit,
+    onVerifyAmarIp: (SipAccountEntity) -> Unit,
+    onNearbyPlacesSearch: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
+    val balanceSyncNotes by viewModel.balanceSyncNotes.collectAsStateWithLifecycle()
+    val balanceNeedsVerifyIds by viewModel.balanceNeedsVerifyIds.collectAsStateWithLifecycle()
+    val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
+    val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+
+    BalancesScreen(
+        accounts = accounts,
+        callLogs = allCallLogs,
+        remoteCdrRows = remoteCdrRows,
+        preferences = preferences,
+        syncingBalanceIds = syncingBalanceIds,
+        balanceSyncNotes = balanceSyncNotes,
+        balanceNeedsVerifyIds = balanceNeedsVerifyIds,
+        hasFullScreenIntentPermission = hasFullScreenIntentPermission,
+        hasNotificationPermission = hasNotificationPermission,
+        isBatteryUnrestricted = isBatteryUnrestricted,
+        hasOpenedBatterySettings = hasOpenedBatterySettings,
+        hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
+        serviceStatus = serviceStatus,
+        sipTraceLog = sipTraceLog,
+        isCheckingUpdate = isCheckingUpdate,
+        onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
+        onRequestFullScreenIntentPermission = {
+            BackgroundPermissionHelper.openFullScreenIntentSettings(context)
+        },
+        onOpenBackgroundPopupSettings = {
+            BackgroundPermissionHelper.openBackgroundPopupSettings(context)
+        },
+        onOpenBatterySettings = {
+            BackgroundPermissionHelper.markBatterySettingsOpened(context)
+            onBatterySettingsOpened()
+            BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
+        },
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        onRecharge = { acc ->
+            val url = acc.rechargeUrl
+            if (url.isNotBlank()) {
+                runCatching {
+                    val intent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(url)
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+            }
+        },
+        onSyncCdr = { viewModel.syncCdrFromAmarIp() },
+        onCdrRowClick = { rec ->
+            val numberToCall = if (rec.caller == activeAccountUsername && rec.callee != "—") {
+                rec.callee
+            } else {
+                rec.caller
+            }
+            if (numberToCall.isNotBlank() && numberToCall != "—") {
+                onInitiateSipCall(numberToCall, null)
+            }
+        },
+        onAddAccount = onAddAccount,
+        onEditAccount = onEditAccount,
+        onSetActive = viewModel::setActiveAccount,
+        onRegister = viewModel::registerAccount,
+        onSyncBalance = { viewModel.syncBalanceFromAmarIp(it, silent = false) },
+        onVerifyAmarIp = onVerifyAmarIp,
+        onPing = viewModel::pingAccount,
+        onTopUp = viewModel::topUpAccount,
+        onDeleteAccount = viewModel::deleteAccount,
+        onCurrencyChange = viewModel::setCurrency,
+        onCodecChange = viewModel::setDefaultCodec,
+        onDtmfToggle = viewModel::setDtmfTonesEnabled,
+        onAutoRecordToggle = viewModel::setAutoRecordCalls,
+        onThemeModeChange = viewModel::setThemeMode,
+        onCallerIdToggle = viewModel::setCallerIdEnabled,
+        onSpamProtectionToggle = viewModel::setSpamProtectionEnabled,
+        onVibrateOnRingToggle = viewModel::setVibrateOnRing,
+        onHapticDialpadToggle = viewModel::setHapticDialpad,
+        onAssistedDialingToggle = viewModel::setAssistedDialingEnabled,
+        onCountryCodeChange = viewModel::setDefaultCountryCode,
+        onVoicemailNumberChange = viewModel::setVoicemailNumber,
+        onLastNameFirstToggle = viewModel::setLastNameFirst,
+        onBlockNumber = viewModel::blockNumber,
+        onUnblockNumber = viewModel::unblockNumber,
+        onSaveQuickResponses = viewModel::saveQuickResponses,
+        onSetSpeedDial = viewModel::setSpeedDial,
+        onEmergencyDial = { num -> viewModel.placeSimCall(num, "Emergency $num") },
+        onNearbyPlacesSearch = onNearbyPlacesSearch,
+        onAnnounceModeChange = viewModel::setAnnounceCallerMode,
+        onAnnounceRepeatToggle = viewModel::setAnnounceRepeat,
+        onAnnounceMissedToggle = viewModel::setAnnounceMissedCalls,
+        onFlashAlertToggle = viewModel::setFlashOnIncomingCall,
+        onBlockUnknownToggle = viewModel::setBlockUnknownNumbers,
+        onBlockPrivateToggle = viewModel::setBlockPrivateNumbers,
+        onAutoAnswerSecondsChange = viewModel::setAutoAnswerSeconds,
+        onAutoRedialBusyToggle = viewModel::setAutoRedialOnBusy,
+        onRecordingAnnounceToggle = viewModel::setCallRecordingAnnouncement,
+        onAutoRouteBluetoothToggle = viewModel::setAutoRouteBluetooth,
+        onLargeCallButtonsToggle = viewModel::setLargeCallButtons,
+        onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
+        onNotify = viewModel::emitMessage
+    )
+}
+
+@Composable
+private fun CallOverlayHost(
+    viewModel: DialLinkViewModel,
+    onInitiateSipCall: (String, String?) -> Unit,
+    onOpenSmsComposer: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+
+    if (activeCall.phase == CallPhase.INCOMING) {
+        LaunchedEffect(activeCall.phoneNumber, activeCall.showFullScreenIncoming) {
+            if (activeCall.showFullScreenIncoming) {
+                viewModel.onIncomingFullScreenShown()
+            }
+        }
+        IncomingCallScreen(
+            callState = activeCall,
+            quickResponses = preferences.quickResponses,
+            onAnswer = {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                viewModel.answerIncomingCall(hasMicPermission = hasMic)
+            },
+            onDecline = viewModel::declineIncomingCall,
+            onSendQuickResponse = { reply ->
+                val number = activeCall.phoneNumber
+                viewModel.declineIncomingCall()
+                onOpenSmsComposer(number, reply)
+            }
+        )
+    } else {
+        ActiveCallScreen(
+            callState = activeCall,
+            largeButtons = preferences.largeCallButtons,
+            onToggleMute = viewModel::toggleMute,
+            onToggleKeypad = viewModel::toggleInCallKeypad,
+            onToggleSpeaker = viewModel::toggleSpeaker,
+            onToggleBluetooth = viewModel::toggleBluetooth,
+            onToggleHold = viewModel::toggleHold,
+            onToggleRecording = viewModel::toggleRecording,
+            onSendDtmf = viewModel::sendInCallDtmf,
+            onRetrySipCall = {
+                val number = activeCall.phoneNumber
+                val name = activeCall.displayName
+                viewModel.endActiveCall()
+                onInitiateSipCall(number, name.takeIf { it != number })
+            },
+            onFallbackSimCall = {
+                val number = activeCall.phoneNumber
+                val name = activeCall.displayName
+                viewModel.endActiveCall()
+                viewModel.placeSimCall(number, name.takeIf { it != number })
+            },
+            onEndCall = viewModel::endActiveCall
+        )
+    }
+}
+
+@Composable
+private fun AnalyticsSheetHost(
+    viewModel: DialLinkViewModel,
+    currencySymbol: String,
+    onDismiss: () -> Unit
+) {
+    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val analytics = remember(allCallLogs) { viewModel.computeAnalytics(allCallLogs) }
+    CallStatsSheet(
+        analytics = analytics,
+        currencySymbol = currencySymbol,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun CallDetailSheetHost(
+    log: CallLogEntity,
+    viewModel: DialLinkViewModel,
+    blockedNumbers: Set<String>,
+    spamNumbers: Set<String>,
+    onDismiss: () -> Unit,
+    onInitiateSipCall: (String, String?) -> Unit,
+    onOpenSmsComposer: (String, String) -> Unit
+) {
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val isFav = remember(favorites, log.phoneNumber) {
+        favorites.any { it.phoneNumber == log.phoneNumber }
+    }
+    val isBlocked = remember(blockedNumbers, log.phoneNumber) {
+        PreferencesRepository.matchesNumber(log.phoneNumber, blockedNumbers)
+    }
+    val isSpam = remember(spamNumbers, log.phoneNumber) {
+        PreferencesRepository.matchesNumber(log.phoneNumber, spamNumbers)
+    }
+    CallDetailSheet(
+        log = log,
+        isFavorite = isFav,
+        isBlocked = isBlocked,
+        isSpam = isSpam,
+        onDismiss = onDismiss,
+        onSipCall = {
+            onDismiss()
+            onInitiateSipCall(log.phoneNumber, log.displayName)
+        },
+        onSimCall = {
+            onDismiss()
+            viewModel.placeSimCall(log.phoneNumber, log.displayName)
+        },
+        onMessage = {
+            onDismiss()
+            onOpenSmsComposer(log.phoneNumber, "")
+        },
+        onToggleFavorite = {
+            viewModel.toggleFavoriteByNumber(log.phoneNumber, log.displayName)
+        },
+        onToggleBlock = {
+            if (isBlocked) viewModel.unblockNumber(log.phoneNumber)
+            else viewModel.blockNumber(log.phoneNumber)
+        },
+        onToggleSpam = {
+            viewModel.markSpam(log.phoneNumber, !isSpam)
+        },
+        onDelete = {
+            viewModel.deleteCallLog(log.id)
+            onDismiss()
+        }
+    )
+}
+
+@Composable
+private fun ContactDetailSheetHost(
+    contactId: Long,
+    viewModel: DialLinkViewModel,
+    blockedNumbers: Set<String>,
+    onDismiss: () -> Unit,
+    onInitiateSipCall: (String, String?) -> Unit,
+    onOpenSmsComposer: (String, String) -> Unit
+) {
+    val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val contact = remember(contactId, allContacts) {
+        allContacts.firstOrNull { it.id == contactId }
+    } ?: return
+    val isBlocked = remember(blockedNumbers, contact.phoneNumber) {
+        PreferencesRepository.matchesNumber(contact.phoneNumber, blockedNumbers)
+    }
+    ContactDetailSheet(
+        contact = contact,
+        isBlocked = isBlocked,
+        onDismiss = onDismiss,
+        onSipCall = {
+            onDismiss()
+            onInitiateSipCall(contact.phoneNumber, contact.name)
+        },
+        onSimCall = {
+            onDismiss()
+            viewModel.placeSimCall(contact.phoneNumber, contact.name)
+        },
+        onMessage = {
+            onDismiss()
+            onOpenSmsComposer(contact.phoneNumber, "")
+        },
+        onToggleFavorite = { viewModel.toggleFavorite(contact) },
+        onToggleBlock = {
+            if (isBlocked) viewModel.unblockNumber(contact.phoneNumber)
+            else viewModel.blockNumber(contact.phoneNumber)
+        },
+        onUpdate = { name, phone, isFav ->
+            viewModel.updateContact(contact, name, phone, isFav)
+        },
+        onDelete = {
+            viewModel.deleteContact(contact)
+            onDismiss()
+        }
+    )
 }

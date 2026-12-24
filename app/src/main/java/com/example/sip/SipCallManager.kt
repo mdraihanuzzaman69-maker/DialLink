@@ -119,9 +119,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         sipEngine.onSipTrace = { line -> appendSipTrace(line) }
     }
 
+    private val traceTimeFmt = object : ThreadLocal<java.text.SimpleDateFormat>() {
+        override fun initialValue(): java.text.SimpleDateFormat =
+            java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    }
+
     private fun appendSipTrace(line: String) {
-        val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-        val stamped = "${fmt.format(java.util.Date())} $line"
+        val stamped = "${traceTimeFmt.get()?.format(java.util.Date()).orEmpty()} $line"
         _sipTraceLog.update { prev -> (listOf(stamped) + prev).take(16) }
     }
 

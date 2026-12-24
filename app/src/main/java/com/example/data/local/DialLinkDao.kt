@@ -79,6 +79,9 @@ interface DialLinkDao {
     @Query("SELECT * FROM contacts WHERE normalizedNumber = :normalized LIMIT 1")
     suspend fun findContactByNormalizedNumber(normalized: String): ContactEntity?
 
+    @Query("SELECT normalizedNumber FROM contacts")
+    suspend fun getAllNormalizedNumbers(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertContact(contact: ContactEntity): Long
 
