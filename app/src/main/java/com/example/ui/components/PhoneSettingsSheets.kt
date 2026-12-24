@@ -104,8 +104,7 @@ fun GooglePhoneSettingsCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(EmeraldPrimary.copy(alpha = 0.14f)),
+                        .background(EmeraldPrimary.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

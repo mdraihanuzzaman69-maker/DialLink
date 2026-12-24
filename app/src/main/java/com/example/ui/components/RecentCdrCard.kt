@@ -142,7 +142,7 @@ fun RecentCdrCard(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
-        shadowElevation = 2.dp
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(vertical = 16.dp)) {
             Row(
@@ -159,8 +159,7 @@ fun RecentCdrCard(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

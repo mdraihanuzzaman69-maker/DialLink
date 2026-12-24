@@ -19,7 +19,14 @@ import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.data.remote.AppUpdateInfo
 import com.example.data.remote.BalanceSyncResult
 import com.example.sip.SipCallManager
+import androidx.compose.ui.graphics.Color
 import com.example.ui.components.CdrRecord
+import com.example.ui.components.avatarColorFor
+import com.example.ui.components.avatarInitialFor
+import com.example.ui.components.currentDayStartMs
+import com.example.ui.components.formatDateGroupLabel
+import com.example.ui.components.formatShortDuration
+import com.example.ui.components.formatTimeOnly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -27,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -103,6 +111,56 @@ data class CallAnalytics(
     val totalSpent: Double = 0.0,
     val dailyCounts: List<Pair<String, Int>> = emptyList()
 )
+
+data class CallLogRowUi(
+    val log: CallLogEntity,
+    val displayTitle: String,
+    val direction: CallDirection,
+    val directionText: String,
+    val metaLine: String,
+    val avatarInitial: String,
+    val avatarColor: Color
+)
+
+sealed interface RecentsListItem {
+    val stableKey: String
+    data class Header(val label: String) : RecentsListItem {
+        override val stableKey: String = "hdr_$label"
+    }
+    data class Row(val model: CallLogRowUi) : RecentsListItem {
+        override val stableKey: String = "log_${model.log.id}"
+    }
+}
+
+data class ContactRowUi(
+    val entity: ContactEntity,
+    val displayName: String,
+    val avatarInitial: String,
+    val avatarColor: Color
+)
+
+sealed interface ContactsListItem {
+    val stableKey: String
+    data class Header(val letter: String) : ContactsListItem {
+        override val stableKey: String = "sec_$letter"
+    }
+    data class Row(val model: ContactRowUi) : ContactsListItem {
+        override val stableKey: String = "c_${model.entity.id}"
+    }
+}
+
+data class ContactsListState(
+    val items: List<ContactsListItem> = emptyList(),
+    val sectionIndexMap: Map<String, Int> = emptyMap()
+)
+
+private val ContactsWhitespaceRegex = Regex("\\s+")
+
+private fun formatContactDisplayName(name: String, lastNameFirst: Boolean): String {
+    if (!lastNameFirst) return name
+    val parts = name.trim().split(ContactsWhitespaceRegex).filter { it.isNotEmpty() }
+    return if (parts.size >= 2) "${parts.last()}, ${parts.dropLast(1).joinToString(" ")}" else name
+}
 
 class DialLinkViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
@@ -199,12 +257,56 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     val unseenMissedCount: StateFlow<Int> = combine(
         callLogs,
-        preferences.map { it.missedBadgeSeenAt }
+        preferences.map { it.missedBadgeSeenAt }.distinctUntilChanged()
     ) { logs, seenAt ->
         logs.count { it.directionEnum == CallDirection.MISSED && it.timestamp > seenAt }
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val recentsListItems: StateFlow<List<RecentsListItem>> = filteredCallLogs.map { logs ->
+        if (logs.isEmpty()) return@map emptyList()
+        val todayStart = currentDayStartMs()
+        val yesterdayStart = todayStart - 86_400_000L
+        val out = ArrayList<RecentsListItem>(logs.size + 8)
+        var lastHeader: String? = null
+        for (log in logs) {
+            val header = formatDateGroupLabel(log.timestamp, todayStart, yesterdayStart)
+            if (header != lastHeader) {
+                out.add(RecentsListItem.Header(header))
+                lastHeader = header
+            }
+            val dir = log.directionEnum
+            val dirText = when (dir) {
+                CallDirection.INCOMING -> "Received"
+                CallDirection.OUTGOING -> "Outgoing"
+                CallDirection.MISSED -> "Missed call"
+                CallDirection.BLOCKED -> "Blocked"
+            }
+            val title = log.displayName.ifBlank { log.phoneNumber }
+            val durationPart = if (log.durationSeconds > 0 && dir != CallDirection.MISSED && dir != CallDirection.BLOCKED) {
+                " • ${formatShortDuration(log.durationSeconds)}"
+            } else {
+                ""
+            }
+            out.add(
+                RecentsListItem.Row(
+                    CallLogRowUi(
+                        log = log,
+                        displayTitle = title,
+                        direction = dir,
+                        directionText = dirText,
+                        metaLine = "$dirText • ${log.callType} • ${formatTimeOnly(log.timestamp)}$durationPart",
+                        avatarInitial = avatarInitialFor(title),
+                        avatarColor = avatarColorFor(title)
+                    )
+                )
+            )
+        }
+        out
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredContacts: StateFlow<List<ContactEntity>> = combine(
         contacts,
@@ -226,6 +328,43 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val contactsListState: StateFlow<ContactsListState> = combine(
+        filteredContacts,
+        preferences.map { it.lastNameFirst }.distinctUntilChanged()
+    ) { list, lastNameFirst ->
+        if (list.isEmpty()) return@combine ContactsListState()
+        val displayRows = list
+            .map { c ->
+                val dName = formatContactDisplayName(c.name, lastNameFirst)
+                ContactRowUi(
+                    entity = c,
+                    displayName = dName,
+                    avatarInitial = avatarInitialFor(c.name),
+                    avatarColor = avatarColorFor(c.name)
+                )
+            }
+            .sortedBy { it.displayName.lowercase() }
+
+        val out = ArrayList<ContactsListItem>(displayRows.size + 26)
+        val indexMap = HashMap<String, Int>(28)
+        var lastLetter: String? = null
+        val headerOffset = 3 // Search, Filters, Note items before grouped sections
+        for (row in displayRows) {
+            val trimmed = row.displayName.trim()
+            val first = if (trimmed.isEmpty()) '#' else trimmed[0].uppercaseChar()
+            val letter = if (first.isLetter()) first.toString() else "#"
+            if (letter != lastLetter) {
+                indexMap[letter] = headerOffset + out.size
+                out.add(ContactsListItem.Header(letter))
+                lastLetter = letter
+            }
+            out.add(ContactsListItem.Row(row))
+        }
+        ContactsListState(items = out, sectionIndexMap = indexMap)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ContactsListState())
 
     private val indexedContacts = contacts.map { list ->
         list.map { contact ->

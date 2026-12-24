@@ -41,8 +41,13 @@ data class SipAccountEntity(
         get() = if (ratePerMinute > 0.0 && balance > 0.0) balance / ratePerMinute else 0.0
 
     val statusEnum: SipRegistrationStatus
-        get() = runCatching { SipRegistrationStatus.valueOf(registrationStatus) }
-            .getOrDefault(SipRegistrationStatus.UNREGISTERED)
+        get() = when (registrationStatus) {
+            "REGISTERED" -> SipRegistrationStatus.REGISTERED
+            "REGISTERING" -> SipRegistrationStatus.REGISTERING
+            "AUTH_FAILED" -> SipRegistrationStatus.AUTH_FAILED
+            "ERROR" -> SipRegistrationStatus.ERROR
+            else -> SipRegistrationStatus.UNREGISTERED
+        }
 
     val effectivePortalUrl: String
         get() {
@@ -131,10 +136,15 @@ data class CallLogEntity(
     val recordingPath: String? = null
 ) {
     val directionEnum: CallDirection
-        get() = runCatching { CallDirection.valueOf(direction) }.getOrDefault(CallDirection.OUTGOING)
+        get() = when (direction) {
+            "INCOMING" -> CallDirection.INCOMING
+            "MISSED" -> CallDirection.MISSED
+            "BLOCKED" -> CallDirection.BLOCKED
+            else -> CallDirection.OUTGOING
+        }
 
     val callTypeEnum: CallTransportType
-        get() = runCatching { CallTransportType.valueOf(callType) }.getOrDefault(CallTransportType.SIP)
+        get() = if (callType == "SIM") CallTransportType.SIM else CallTransportType.SIP
 }
 
 @Entity(tableName = "contacts")

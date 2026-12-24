@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,7 +119,7 @@ fun DialpadScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
-            shadowElevation = 6.dp
+            shadowElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -223,7 +224,12 @@ private fun DialpadMatchesSection(
                                 maxLines = 1
                             )
                         }
-                        IconButton(onClick = { onContactCall(contact) }) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable(role = Role.Button) { onContactCall(contact) },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Call,
                                 contentDescription = "Call ${contact.name}",
@@ -466,8 +472,7 @@ private fun DialpadKeysGrid(
                     Box(
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(CircleShape)
-                            .background(keyBg)
+                            .background(keyBg, CircleShape)
                             .then(clickMod)
                             .testTag("dial_key_${key.digit}"),
                         contentAlignment = Alignment.Center

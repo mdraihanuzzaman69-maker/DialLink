@@ -43,17 +43,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,22 +64,21 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldFavorite
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.viewmodel.ContactRowUi
 import com.example.viewmodel.ContactsFilter
-import kotlinx.coroutines.Dispatchers
+import com.example.viewmodel.ContactsListItem
+import com.example.viewmodel.ContactsListState
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-private val WhitespaceRegex = Regex("\\s+")
-private data class DisplayContact(val entity: ContactEntity, val displayName: String)
+private val AlphabetLetters = ('A'..'Z').map { it.toString() }
 
 @Composable
 fun ContactsScreen(
-    contacts: List<ContactEntity>,
+    listStateModel: ContactsListState,
     searchQuery: String,
     activeFilter: ContactsFilter,
     hasContactsPermission: Boolean,
     showPermissionBanner: Boolean,
-    lastNameFirst: Boolean = false,
     onSearchChange: (String) -> Unit,
     onFilterChange: (ContactsFilter) -> Unit,
     onToggleFavorite: (ContactEntity) -> Unit,
@@ -95,45 +92,19 @@ fun ContactsScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-
-    val groupedContacts by produceState<Map<String, List<DisplayContact>>>(
-        initialValue = emptyMap(),
-        contacts,
-        lastNameFirst
-    ) {
-        value = withContext(Dispatchers.Default) {
-            contacts
-                .map { DisplayContact(it, displayContactName(it.name, lastNameFirst)) }
-                .sortedBy { it.displayName.lowercase() }
-                .groupBy { item ->
-                    val first = item.displayName.trim().firstOrNull()?.uppercaseChar() ?: '#'
-                    if (first.isLetter()) first.toString() else "#"
-                }
-                .toSortedMap()
-        }
-    }
-
-    val alphabet = remember { ('A'..'Z').map { it.toString() } }
-    val sectionIndexMap = remember(groupedContacts) {
-        val map = mutableMapOf<String, Int>()
-        var idx = 3 // Header items before grouped sections
-        groupedContacts.forEach { (letter, list) ->
-            map[letter] = idx
-            idx += 1 + list.size
-        }
-        map
-    }
+    val items = listStateModel.items
+    val sectionIndexMap = listStateModel.sectionIndexMap
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(end = if (groupedContacts.isNotEmpty()) 22.dp else 0.dp),
+                .padding(end = if (items.isNotEmpty()) 22.dp else 0.dp),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             // Search Bar + Add Contact & Sync icons
-            item(key = "contacts_search") {
+            item(key = "contacts_search", contentType = "search") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -194,12 +165,13 @@ fun ContactsScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { showAddDialog = true },
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .testTag("add_contact_button")
+                            .size(48.dp)
+                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button) { showAddDialog = true }
+                            .testTag("add_contact_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PersonAdd,
@@ -210,12 +182,13 @@ fun ContactsScreen(
                     }
 
                     if (hasContactsPermission) {
-                        IconButton(
-                            onClick = onSyncContacts,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .testTag("sync_contacts_button")
+                                .size(48.dp)
+                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Button, onClick = onSyncContacts)
+                                .testTag("sync_contacts_button"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Sync,
@@ -229,7 +202,7 @@ fun ContactsScreen(
             }
 
             // Filter Chips
-            item(key = "contacts_filters") {
+            item(key = "contacts_filters", contentType = "filters") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -253,8 +226,8 @@ fun ContactsScreen(
                 }
             }
 
-            // Helper note (matches screenshot 4)
-            item(key = "contacts_note") {
+            // Helper note & optional permission banner
+            item(key = "contacts_note", contentType = "note") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = stringResource(R.string.contacts_favorite_note),
@@ -310,8 +283,8 @@ fun ContactsScreen(
                 }
             }
 
-            if (groupedContacts.isEmpty()) {
-                item(key = "contacts_empty") {
+            if (items.isEmpty()) {
+                item(key = "contacts_empty", contentType = "empty") {
                     Spacer(modifier = Modifier.height(16.dp))
                     EmptyStateCard(
                         icon = Icons.Filled.Contacts,
@@ -324,33 +297,33 @@ fun ContactsScreen(
                     )
                 }
             } else {
-                groupedContacts.forEach { (letter, list) ->
-                    item(key = "sec_$letter", contentType = "header") {
-                        Text(
-                            text = letter,
+                items(
+                    items = items,
+                    key = { it.stableKey },
+                    contentType = { if (it is ContactsListItem.Header) "header" else "contact" }
+                ) { entry ->
+                    when (entry) {
+                        is ContactsListItem.Header -> Text(
+                            text = entry.letter,
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 4.dp)
                         )
-                    }
-                    items(list, key = { it.entity.id }, contentType = { "contact" }) { item ->
-                        val contact = item.entity
-                        ContactListRow(
-                            contact = contact,
-                            displayName = item.displayName,
-                            onToggleFavorite = { onToggleFavorite(contact) },
-                            onRowClick = { onContactClick(contact) },
-                            onCallClick = { onCallClick(contact.phoneNumber, contact.name) }
+                        is ContactsListItem.Row -> ContactListRow(
+                            row = entry.model,
+                            onToggleFavorite = onToggleFavorite,
+                            onContactClick = onContactClick,
+                            onCallClick = onCallClick
                         )
                     }
                 }
             }
         }
 
-        // Right-edge A–Z fast alphabet scroller (matches screenshot 4)
-        if (groupedContacts.isNotEmpty()) {
+        // Right-edge A–Z fast alphabet scroller
+        if (items.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -359,8 +332,9 @@ fun ContactsScreen(
                 verticalArrangement = Arrangement.SpaceEvenly,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                alphabet.forEach { letter ->
-                    val available = sectionIndexMap.containsKey(letter)
+                AlphabetLetters.forEach { letter ->
+                    val targetIdx = sectionIndexMap[letter]
+                    val available = targetIdx != null
                     Text(
                         text = letter,
                         fontSize = 10.sp,
@@ -371,9 +345,8 @@ fun ContactsScreen(
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                         },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
                             .clickable(enabled = available) {
-                                sectionIndexMap[letter]?.let { targetIdx ->
+                                if (targetIdx != null) {
                                     scope.launch { listState.scrollToItem(targetIdx) }
                                 }
                             }
@@ -395,33 +368,32 @@ fun ContactsScreen(
     }
 }
 
-private fun displayContactName(name: String, lastNameFirst: Boolean): String {
-    if (!lastNameFirst) return name
-    val parts = name.trim().split(WhitespaceRegex).filter { it.isNotEmpty() }
-    return if (parts.size >= 2) "${parts.last()}, ${parts.dropLast(1).joinToString(" ")}" else name
-}
-
 @Composable
 private fun ContactListRow(
-    contact: ContactEntity,
-    displayName: String,
-    onToggleFavorite: () -> Unit,
-    onRowClick: () -> Unit,
-    onCallClick: () -> Unit
+    row: ContactRowUi,
+    onToggleFavorite: (ContactEntity) -> Unit,
+    onContactClick: (ContactEntity) -> Unit,
+    onCallClick: (String, String?) -> Unit
 ) {
+    val contact = row.entity
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onRowClick)
+            .clickable { onContactClick(contact) }
             .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
             .testTag("contact_row_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ContactAvatar(name = contact.name, size = 48.dp)
+        ContactAvatar(
+            name = contact.name,
+            size = 48.dp,
+            precomputedInitial = row.avatarInitial,
+            precomputedColor = row.avatarColor
+        )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = displayName,
+                text = row.displayName,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -436,9 +408,12 @@ private fun ContactListRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(
-            onClick = onToggleFavorite,
-            modifier = Modifier.testTag("contact_star_${contact.id}")
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clickable(role = Role.Button) { onToggleFavorite(contact) }
+                .testTag("contact_star_${contact.id}"),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (contact.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -447,9 +422,12 @@ private fun ContactListRow(
                 modifier = Modifier.size(22.dp)
             )
         }
-        IconButton(
-            onClick = onCallClick,
-            modifier = Modifier.testTag("contact_call_${contact.id}")
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clickable(role = Role.Button) { onCallClick(contact.phoneNumber, contact.name) }
+                .testTag("contact_call_${contact.id}"),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Call,

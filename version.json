@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 28,
-  "latestVersionName": "3.7",
-  "minSupportedVersionCode": 28,
+  "latestVersionCode": 29,
+  "latestVersionName": "3.8",
+  "minSupportedVersionCode": 29,
   "forceUpdate": true,
-  "message": "Smoothness Update v3.7: Major lag elimination across the entire app — isolated tab/overlay recompositions, removed cold-start WebView freeze, batched device contact sync, background list sorting/grouping, and lighter per-row rendering for silky smooth scrolling, dialpad, and calls.",
+  "message": "Ultra-Smooth Scrolling v3.8: Rebuilt Recents & Contacts lists with precomputed background UI models (zero tab-switch flicker or main-thread formatting), removed heavy per-row SwipeToDismiss/clip/shadow/IconButton overhead, replaced Enum.valueOf exception wrappers, capped call log memory at 500 entries, and hoisted brushes for buttery smooth scrolling on low-RAM phones.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

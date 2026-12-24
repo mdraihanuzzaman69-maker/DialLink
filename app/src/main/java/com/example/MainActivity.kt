@@ -707,7 +707,6 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                             MainTab.CONTACTS -> ContactsTabContent(
                                 viewModel = viewModel,
                                 hasContactsPermission = hasContactsPermission,
-                                lastNameFirst = preferences.lastNameFirst,
                                 onCallClick = ::initiateSipCall,
                                 onContactClick = { contact -> selectedContactId = contact.id },
                                 onRequestContactsPermission = {
@@ -954,13 +953,13 @@ private fun RecentsTabContent(
     onLogClick: (CallLogEntity) -> Unit,
     onOpenAnalytics: () -> Unit
 ) {
-    val filteredLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
+    val recentsItems by viewModel.recentsListItems.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val historySearch by viewModel.historySearch.collectAsStateWithLifecycle()
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
 
     RecentsScreen(
-        callLogs = filteredLogs,
+        items = recentsItems,
         favorites = favorites,
         searchQuery = historySearch,
         activeFilter = historyFilter,
@@ -982,23 +981,21 @@ private fun RecentsTabContent(
 private fun ContactsTabContent(
     viewModel: DialLinkViewModel,
     hasContactsPermission: Boolean,
-    lastNameFirst: Boolean,
     onCallClick: (String, String?) -> Unit,
     onContactClick: (ContactEntity) -> Unit,
     onRequestContactsPermission: () -> Unit
 ) {
-    val filteredContacts by viewModel.filteredContacts.collectAsStateWithLifecycle()
+    val listStateModel by viewModel.contactsListState.collectAsStateWithLifecycle()
     val contactsSearch by viewModel.contactsSearch.collectAsStateWithLifecycle()
     val contactsFilter by viewModel.contactsFilter.collectAsStateWithLifecycle()
     val permissionPromptDismissed by viewModel.isContactsPermissionPromptDismissed.collectAsStateWithLifecycle()
 
     ContactsScreen(
-        contacts = filteredContacts,
+        listStateModel = listStateModel,
         searchQuery = contactsSearch,
         activeFilter = contactsFilter,
         hasContactsPermission = hasContactsPermission,
         showPermissionBanner = !permissionPromptDismissed,
-        lastNameFirst = lastNameFirst,
         onSearchChange = viewModel::setContactsSearch,
         onFilterChange = viewModel::setContactsFilter,
         onToggleFavorite = viewModel::toggleFavorite,

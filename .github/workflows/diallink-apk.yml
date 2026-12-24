@@ -74,9 +74,9 @@ jobs:
         run: |
           VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
           VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
-          echo "name=${VER_NAME:-3.7}" >> "$GITHUB_OUTPUT"
-          echo "code=${VER_CODE:-28}" >> "$GITHUB_OUTPUT"
-          echo "apk=DialSip-v${VER_NAME:-3.7}.apk" >> "$GITHUB_OUTPUT"
+          echo "name=${VER_NAME:-3.8}" >> "$GITHUB_OUTPUT"
+          echo "code=${VER_CODE:-29}" >> "$GITHUB_OUTPUT"
+          echo "apk=DialSip-v${VER_NAME:-3.8}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         shell: bash

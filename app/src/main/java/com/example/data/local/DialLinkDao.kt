@@ -57,7 +57,7 @@ interface DialLinkDao {
     suspend fun setBalance(accountId: Long, newBalance: Double)
 
     // Call Logs
-    @Query("SELECT * FROM call_logs ORDER BY timestamp DESC")
+    @Query("SELECT * FROM call_logs ORDER BY timestamp DESC LIMIT 500")
     fun observeCallLogs(): Flow<List<CallLogEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

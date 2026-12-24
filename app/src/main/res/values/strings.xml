@@ -15,7 +15,7 @@
     <string name="filter_sim">SIM</string>
     <string name="filter_favorites">Favorites</string>
     <string name="action_clear_all">Clear all</string>
-    <string name="recents_hint">Tap for details • Long-press or swipe to delete</string>
+    <string name="recents_hint">Tap for details • Long-press to delete</string>
     <string name="section_favorites">Favorites</string>
     <string name="section_today">Today</string>
     <string name="section_yesterday">Yesterday</string>

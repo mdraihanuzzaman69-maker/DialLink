@@ -73,6 +73,9 @@ import com.example.ui.theme.MissedRed
 import java.io.File
 import java.util.Locale
 
+private val AutoAnswerOptions = listOf(0 to "Off", 3 to "3s", 5 to "5s", 10 to "10s")
+private val MissedReminderOptions = listOf(0 to "Off", 5 to "5m", 15 to "15m", 30 to "30m")
+
 @Composable
 fun AdvancedCallSettingsCard(
     preferences: AppPreferences,
@@ -108,8 +111,7 @@ fun AdvancedCallSettingsCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -228,7 +230,7 @@ fun AdvancedCallSettingsCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "Off", 3 to "3s", 5 to "5s", 10 to "10s").forEach { (sec, label) ->
+                AutoAnswerOptions.forEach { (sec, label) ->
                     val selected = preferences.autoAnswerSeconds == sec
                     Surface(
                         onClick = { onAutoAnswerSecondsChange(sec) },
@@ -266,7 +268,7 @@ fun AdvancedCallSettingsCard(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "Off", 5 to "5m", 15 to "15m", 30 to "30m").forEach { (min, label) ->
+                MissedReminderOptions.forEach { (min, label) ->
                     val selected = preferences.missedCallReminderMinutes == min
                     Surface(
                         onClick = { onMissedReminderMinutesChange(min) },

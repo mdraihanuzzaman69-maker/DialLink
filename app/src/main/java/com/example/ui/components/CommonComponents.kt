@@ -66,9 +66,20 @@ private val AvatarColors = listOf(
     SlateAvatarPlum
 )
 
+private val BrandBadgeBrush = Brush.linearGradient(listOf(EmeraldBright, EmeraldDeep))
+private val ActivePillBrush = Brush.horizontalGradient(listOf(Color(0xFF06D68B), Color(0xFF04B47B)))
+private val IdlePillBrush = Brush.horizontalGradient(listOf(Color(0xFF08B87E), Color(0xFF0B9571)))
+private val FavoriteBadgeBg = Color(0xFF1F2A38)
+private val RegisteredDotColor = Color(0xFFB5FFE1)
+
 fun avatarColorFor(name: String): Color {
     if (name.isBlank()) return SlateAvatarBlue
     return AvatarColors[abs(name.hashCode()) % AvatarColors.size]
+}
+
+fun avatarInitialFor(name: String): String {
+    val trimmed = name.trim()
+    return if (trimmed.isEmpty()) "#" else trimmed[0].uppercaseChar().toString()
 }
 
 fun formatCurrency(amount: Double, symbol: String): String {
@@ -158,10 +169,7 @@ fun DialLinkTopHeader(
             Box(
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(listOf(EmeraldBright, EmeraldDeep))
-                    ),
+                    .background(BrandBadgeBrush, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -192,13 +200,7 @@ fun DialLinkTopHeader(
         }
 
         // Live Balance & Minutes Emerald Pill
-        val pillBrush = Brush.horizontalGradient(
-            if (hasAccounts) {
-                listOf(Color(0xFF06D68B), Color(0xFF04B47B))
-            } else {
-                listOf(Color(0xFF08B87E), Color(0xFF0B9571))
-            }
-        )
+        val pillBrush = if (hasAccounts) ActivePillBrush else IdlePillBrush
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(24.dp))
@@ -215,9 +217,9 @@ fun DialLinkTopHeader(
                 Box(
                     modifier = Modifier
                         .size(9.dp)
-                        .clip(CircleShape)
                         .background(
-                            if (isRegistered) Color(0xFFB5FFE1) else Color.White.copy(alpha = 0.25f)
+                            if (isRegistered) RegisteredDotColor else Color.White.copy(alpha = 0.25f),
+                            CircleShape
                         )
                         .border(
                             width = 1.5.dp,
@@ -249,16 +251,17 @@ fun ContactAvatar(
     name: String,
     size: Dp = 46.dp,
     showFavoriteBadge: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    precomputedInitial: String? = null,
+    precomputedColor: Color? = null
 ) {
-    val initial = remember(name) { name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#" }
-    val bgColor = remember(name) { avatarColorFor(name) }
+    val initial = precomputedInitial ?: remember(name) { avatarInitialFor(name) }
+    val bgColor = precomputedColor ?: remember(name) { avatarColorFor(name) }
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
                 .size(size)
-                .clip(CircleShape)
-                .background(bgColor),
+                .background(bgColor, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -274,8 +277,7 @@ fun ContactAvatar(
                 modifier = Modifier
                     .size(20.dp)
                     .align(Alignment.BottomEnd)
-                    .clip(CircleShape)
-                    .background(Color(0xFF1F2A38))
+                    .background(FavoriteBadgeBg, CircleShape)
                     .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -361,8 +363,7 @@ fun EmptyStateCard(
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

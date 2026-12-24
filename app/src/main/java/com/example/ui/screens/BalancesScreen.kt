@@ -168,7 +168,7 @@ fun BalancesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Section Header
-        item(key = "balances_header") {
+        item(key = "balances_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,7 +220,7 @@ fun BalancesScreen(
         }
 
         if (accounts.size > 1) {
-            item(key = "account_switcher_strip") {
+            item(key = "account_switcher_strip", contentType = "switcher") {
                 AccountSwitcherStrip(
                     accounts = accounts,
                     onSelectAccount = onSetActive
@@ -229,7 +229,7 @@ fun BalancesScreen(
         }
 
         if (accounts.isEmpty()) {
-            item(key = "accounts_empty") {
+            item(key = "accounts_empty", contentType = "empty") {
                 EmptyStateCard(
                     icon = Icons.Filled.AccountBalanceWallet,
                     title = stringResource(R.string.empty_accounts_title),
@@ -240,7 +240,7 @@ fun BalancesScreen(
                 )
             }
         } else {
-            items(accounts, key = { it.id }) { account ->
+            items(accounts, key = { it.id }, contentType = { "sip_account" }) { account ->
                 SipAccountBalanceCard(
                     account = account,
                     isSyncingBalance = syncingBalanceIds.contains(account.id),
@@ -260,7 +260,7 @@ fun BalancesScreen(
 
         // Dynamic Recharge card opening the active provider's recharge/portal URL
         if (activeAcc != null && activeAcc.rechargeUrl.isNotBlank()) {
-            item(key = "recharge_card") {
+            item(key = "recharge_card", contentType = "recharge") {
                 RechargeCard(
                     account = activeAcc,
                     onRecharge = { onRecharge(activeAcc) }
@@ -269,7 +269,7 @@ fun BalancesScreen(
         }
 
         // Recent CDR table (DATE | CALLER | CALLEE | DURATION | COST | STATUS)
-        item(key = "recent_cdr_card") {
+        item(key = "recent_cdr_card", contentType = "cdr") {
             val isAnySyncing = activeAcc != null && syncingBalanceIds.contains(activeAcc.id)
             RecentCdrCard(
                 remoteCdrRows = remoteCdrRows,
@@ -282,7 +282,7 @@ fun BalancesScreen(
         }
 
         // Clean Audio Codecs, Background Service & Calling Preferences Card
-        item(key = "audio_settings_card") {
+        item(key = "audio_settings_card", contentType = "settings_audio") {
             CallingPreferencesCard(
                 preferences = preferences,
                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
@@ -307,7 +307,7 @@ fun BalancesScreen(
         }
 
         // Google Phone Features, Caller ID, Spam, Blocked Numbers, Speed Dial & Safety
-        item(key = "google_phone_settings_card") {
+        item(key = "google_phone_settings_card", contentType = "settings_phone") {
             GooglePhoneSettingsCard(
                 preferences = preferences,
                 onCallerIdToggle = onCallerIdToggle,
@@ -328,7 +328,7 @@ fun BalancesScreen(
         }
 
         // Advanced Calling, Voice Announcements, Flash, Bluetooth, Auto-Answer & Recordings
-        item(key = "advanced_call_settings_card") {
+        item(key = "advanced_call_settings_card", contentType = "settings_advanced") {
             AdvancedCallSettingsCard(
                 preferences = preferences,
                 onAnnounceModeChange = onAnnounceModeChange,
@@ -454,8 +454,7 @@ private fun AccountSwitcherStrip(
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
+                                    .background(dotColor, CircleShape)
                             )
                             Text(
                                 text = acc.label,
@@ -478,7 +477,9 @@ private fun RechargeCard(
     account: SipAccountEntity,
     onRecharge: () -> Unit
 ) {
-    val host = account.portalHost.ifBlank { "provider portal" }
+    val host = remember(account.portalUrl, account.label, account.domain) {
+        account.portalHost.ifBlank { "provider portal" }
+    }
     Surface(
         onClick = onRecharge,
         modifier = Modifier
@@ -508,8 +509,7 @@ private fun RechargeCard(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(EmeraldPrimary.copy(alpha = 0.14f)),
+                        .background(EmeraldPrimary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -603,7 +603,7 @@ private fun SipAccountBalanceCard(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
-        shadowElevation = 2.dp
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -654,8 +654,7 @@ private fun SipAccountBalanceCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(statusColor.copy(alpha = 0.12f))
+                        .background(statusColor.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     if (account.statusEnum == SipRegistrationStatus.REGISTERING) {
@@ -668,8 +667,7 @@ private fun SipAccountBalanceCard(
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
-                                .clip(CircleShape)
-                                .background(statusColor)
+                                .background(statusColor, CircleShape)
                         )
                     }
                     Text(
@@ -938,8 +936,7 @@ private fun CallingPreferencesCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1140,8 +1137,10 @@ private fun CallingPreferencesCard(
                 Box(
                     modifier = Modifier
                         .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (serviceStatus.startsWith("Online")) EmeraldPrimary else HoldAmber)
+                        .background(
+                            if (serviceStatus.startsWith("Online")) EmeraldPrimary else HoldAmber,
+                            CircleShape
+                        )
                 )
             }
 

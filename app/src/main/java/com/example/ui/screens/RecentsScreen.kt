@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,25 +32,19 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,20 +67,15 @@ import com.example.data.local.ThemeMode
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.DialLinkFilterChip
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.currentDayStartMs
-import com.example.ui.components.formatDateGroupLabel
-import com.example.ui.components.formatShortDuration
-import com.example.ui.components.formatTimeOnly
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MissedRed
+import com.example.viewmodel.CallLogRowUi
 import com.example.viewmodel.HistoryFilter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.example.viewmodel.RecentsListItem
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun RecentsScreen(
-    callLogs: List<CallLogEntity>,
+    items: List<RecentsListItem>,
     favorites: List<ContactEntity>,
     searchQuery: String,
     activeFilter: HistoryFilter,
@@ -105,23 +94,12 @@ fun RecentsScreen(
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val groupedLogs by produceState<Map<String, List<CallLogEntity>>>(
-        initialValue = emptyMap(),
-        callLogs
-    ) {
-        value = withContext(Dispatchers.Default) {
-            val todayStart = currentDayStartMs()
-            val yesterdayStart = todayStart - 86_400_000L
-            callLogs.groupBy { formatDateGroupLabel(it.timestamp, todayStart, yesterdayStart) }
-        }
-    }
-
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        // Search Bar + Analytics & Theme action buttons (matches screenshot 2)
-        item {
+        // Search Bar + Analytics & Theme action buttons
+        item(key = "recents_search", contentType = "search") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -183,7 +161,6 @@ fun RecentsScreen(
                     }
                 }
 
-                // Analytics button
                 Surface(
                     onClick = onOpenAnalytics,
                     shape = CircleShape,
@@ -202,7 +179,6 @@ fun RecentsScreen(
                     }
                 }
 
-                // Theme quick toggle button (emerald circle like screenshot 2)
                 Surface(
                     onClick = onToggleTheme,
                     shape = CircleShape,
@@ -224,7 +200,7 @@ fun RecentsScreen(
         }
 
         // Filter Chips Row + Clear All
-        item {
+        item(key = "recents_filters", contentType = "filters") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -258,7 +234,7 @@ fun RecentsScreen(
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
-                } else if (callLogs.isNotEmpty()) {
+                } else if (items.isNotEmpty()) {
                     TextButton(
                         onClick = { showClearDialog = true },
                         modifier = Modifier.testTag("clear_all_history_button")
@@ -275,7 +251,7 @@ fun RecentsScreen(
 
         // Favorites Horizontal Strip
         if (favorites.isNotEmpty()) {
-            item {
+            item(key = "recents_favorites", contentType = "favorites_strip") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = stringResource(R.string.section_favorites),
@@ -287,7 +263,7 @@ fun RecentsScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        items(favorites, key = { "fav_${it.id}" }, contentType = { "favorite" }) { fav ->
+                        items(favorites, key = { it.id }, contentType = { "favorite" }) { fav ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -320,8 +296,8 @@ fun RecentsScreen(
             }
         }
 
-        if (callLogs.isEmpty()) {
-            item {
+        if (items.isEmpty()) {
+            item(key = "recents_empty", contentType = "empty") {
                 Spacer(modifier = Modifier.height(20.dp))
                 EmptyStateCard(
                     icon = Icons.Filled.History,
@@ -332,7 +308,7 @@ fun RecentsScreen(
                 )
             }
         } else {
-            item {
+            item(key = "recents_hint", contentType = "hint") {
                 Text(
                     text = stringResource(R.string.recents_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -341,58 +317,24 @@ fun RecentsScreen(
                 )
             }
 
-            groupedLogs.forEach { (dateHeader, logs) ->
-                item(key = "hdr_$dateHeader", contentType = "header") {
-                    Text(
-                        text = dateHeader,
+            items(
+                items = items,
+                key = { it.stableKey },
+                contentType = { if (it is RecentsListItem.Header) "header" else "call_log" }
+            ) { entry ->
+                when (entry) {
+                    is RecentsListItem.Header -> Text(
+                        text = entry.label,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
-                }
-
-                items(logs, key = { it.id }, contentType = { "call_log" }) { log ->
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) {
-                                onDeleteLog(log.id)
-                                true
-                            } else {
-                                false
-                            }
-                        }
+                    is RecentsListItem.Row -> CallLogRow(
+                        row = entry.model,
+                        onLogClick = onLogClick,
+                        onDeleteLog = onDeleteLog,
+                        onCallClick = onCallClick
                     )
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        enableDismissFromStartToEnd = false,
-                        backgroundContent = {
-                            val bgColor = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
-                                MissedRed
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(bgColor)
-                                    .padding(end = 24.dp),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription = stringResource(R.string.action_delete),
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                    ) {
-                        CallLogRow(
-                            log = log,
-                            onRowClick = { onLogClick(log) },
-                            onRowLongClick = { onDeleteLog(log.id) },
-                            onCallClick = { onCallClick(log.phoneNumber, log.displayName) }
-                        )
-                    }
                 }
             }
         }
@@ -425,59 +367,46 @@ fun RecentsScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CallLogRow(
-    log: CallLogEntity,
-    onRowClick: () -> Unit,
-    onRowLongClick: () -> Unit,
-    onCallClick: () -> Unit
+    row: CallLogRowUi,
+    onLogClick: (CallLogEntity) -> Unit,
+    onDeleteLog: (Long) -> Unit,
+    onCallClick: (String, String?) -> Unit
 ) {
-    val isMissed = log.directionEnum == CallDirection.MISSED
-    val isBlocked = log.directionEnum == CallDirection.BLOCKED
-    val directionIcon = when (log.directionEnum) {
+    val log = row.log
+    val isMissed = row.direction == CallDirection.MISSED
+    val directionIcon = when (row.direction) {
         CallDirection.INCOMING -> Icons.AutoMirrored.Filled.CallReceived
         CallDirection.OUTGOING -> Icons.AutoMirrored.Filled.CallMade
         CallDirection.MISSED -> Icons.AutoMirrored.Filled.CallMissed
         CallDirection.BLOCKED -> Icons.Filled.Block
     }
-    val directionTint = when (log.directionEnum) {
+    val directionTint = when (row.direction) {
         CallDirection.MISSED, CallDirection.BLOCKED -> MissedRed
         CallDirection.INCOMING -> EmeraldPrimary
         CallDirection.OUTGOING -> MaterialTheme.colorScheme.primary
-    }
-    val directionText = when (log.directionEnum) {
-        CallDirection.INCOMING -> "Received"
-        CallDirection.OUTGOING -> "Outgoing"
-        CallDirection.MISSED -> "Missed call"
-        CallDirection.BLOCKED -> "Blocked"
-    }
-    val durationPart = if (log.durationSeconds > 0 && !isMissed && !isBlocked) {
-        " • ${formatShortDuration(log.durationSeconds)}"
-    } else {
-        ""
-    }
-    val metaLine = remember(log.direction, log.callType, log.timestamp, log.durationSeconds) {
-        "$directionText • ${log.callType} • ${formatTimeOnly(log.timestamp)}$durationPart"
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
             .combinedClickable(
-                onClick = onRowClick,
-                onLongClick = onRowLongClick
+                onClick = { onLogClick(log) },
+                onLongClick = { onDeleteLog(log.id) }
             )
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
             .testTag("call_log_row_${log.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ContactAvatar(
-            name = log.displayName.ifBlank { log.phoneNumber },
-            size = 48.dp
+            name = row.displayTitle,
+            size = 48.dp,
+            precomputedInitial = row.avatarInitial,
+            precomputedColor = row.avatarColor
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = log.displayName.ifBlank { log.phoneNumber },
+                text = row.displayTitle,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Medium,
                     fontSize = 16.sp
@@ -490,13 +419,13 @@ private fun CallLogRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = directionIcon,
-                    contentDescription = directionText,
+                    contentDescription = row.directionText,
                     tint = directionTint,
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = metaLine,
+                    text = row.metaLine,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -504,13 +433,16 @@ private fun CallLogRow(
                 )
             }
         }
-        IconButton(
-            onClick = onCallClick,
-            modifier = Modifier.testTag("call_log_dial_${log.id}")
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clickable(role = Role.Button) { onCallClick(log.phoneNumber, log.displayName) }
+                .testTag("call_log_dial_${log.id}"),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Call,
-                contentDescription = "Call ${log.displayName}",
+                contentDescription = "Call ${row.displayTitle}",
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(22.dp)
             )
