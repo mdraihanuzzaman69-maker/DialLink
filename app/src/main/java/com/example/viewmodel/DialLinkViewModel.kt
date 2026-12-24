@@ -567,6 +567,10 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         callManager.showIncomingCallFullScreen()
     }
 
+    fun onIncomingFullScreenShown() {
+        callManager.onIncomingFullScreenShown()
+    }
+
     fun placeSipCall(phoneNumber: String, displayName: String? = null, hasMicPermission: Boolean) {
         val activeAcc = accounts.value.firstOrNull { it.isActive } ?: accounts.value.firstOrNull()
         if (activeAcc == null) {

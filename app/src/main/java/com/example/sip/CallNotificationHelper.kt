@@ -35,7 +35,10 @@ class CallNotificationHelper(private val context: Context) {
     companion object {
         private const val OLD_CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_ringtone"
         private const val OLD_CHANNEL_INCOMING_CALLS_V2_ID = "diallink_incoming_calls_v2"
-        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v3"
+        private const val OLD_CHANNEL_INCOMING_CALLS_V3_ID = "diallink_incoming_calls_v3"
+        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v4"
+        const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v1"
+        const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
         const val CHANNEL_SERVICE_STANDBY_ID = "diallink_service_standby_channel"
@@ -63,18 +66,49 @@ class CallNotificationHelper(private val context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V2_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V3_ID)
 
-            val incomingChannel = NotificationChannel(
+            val defaultRingtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val ringAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            // Unlocked / heads-up channel: Android SystemUI plays the real default ringtone & loops via FLAG_INSISTENT,
+            // matching Google Phone app behavior identically.
+            val incomingHeadsUpChannel = NotificationChannel(
                 CHANNEL_INCOMING_CALLS_ID,
                 "Incoming SIP Calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Heads-up and lockscreen incoming call alerts (ringtone managed directly by Dial Sip)"
-                // Keep sound null so PhoneTonePlayer is the single ringtone source without double-ringing,
-                // while enabling vibration ensures Android always classifies this channel as noisy for heads-up pop-ups.
-                setSound(null, null)
+                description = "Heads-up incoming call banner with ringtone and Answer/Decline controls"
+                setSound(defaultRingtoneUri, ringAudioAttrs)
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 40L)
+                vibrationPattern = longArrayOf(0L, 900L, 700L)
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            // Locked / full-screen channel: no heads-up banner floats on top of IncomingCallScreen;
+            // PhoneTonePlayer owns the ringtone & vibration while full-screen UI is visible.
+            val incomingFullScreenChannel = NotificationChannel(
+                CHANNEL_INCOMING_FULLSCREEN_ID,
+                "Incoming SIP Calls (Full Screen)",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Ongoing incoming call notification while full-screen call screen is displayed"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            val missedCallChannel = NotificationChannel(
+                CHANNEL_MISSED_CALLS_ID,
+                "Missed SIP Calls",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Notifications for missed incoming SIP calls"
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -125,7 +159,9 @@ class CallNotificationHelper(private val context: Context) {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
-            nm.createNotificationChannel(incomingChannel)
+            nm.createNotificationChannel(incomingHeadsUpChannel)
+            nm.createNotificationChannel(incomingFullScreenChannel)
+            nm.createNotificationChannel(missedCallChannel)
             nm.createNotificationChannel(outgoingAlertChannel)
             nm.createNotificationChannel(activeChannel)
             nm.createNotificationChannel(serviceChannel)
@@ -224,10 +260,18 @@ class CallNotificationHelper(private val context: Context) {
             .build()
     }
 
+    /**
+     * Posts the incoming call notification:
+     * - When [headsUpWithRingtone] is true (phone unlocked, or waking lockscreen without overlay):
+     *   uses IMPORTANCE_HIGH channel with real default ringtone + FLAG_INSISTENT (Google Phone style).
+     * - When [headsUpWithRingtone] is false (full-screen IncomingCallScreen is already visible):
+     *   uses silent IMPORTANCE_DEFAULT channel so NO heads-up banner floats over IncomingCallScreen.
+     */
     fun showIncomingCallNotification(
         callerName: String,
         callerNumber: String,
-        accountLabel: String = "Dial Sip"
+        accountLabel: String = "Dial Sip",
+        headsUpWithRingtone: Boolean = true
     ) {
         if (!canPostNotifications()) return
         val via = accountLabel.ifBlank { "Dial Sip" }
@@ -237,30 +281,28 @@ class CallNotificationHelper(private val context: Context) {
         } else {
             "Incoming call via $via"
         }
-        // Tapping the banner body opens the full-screen IncomingCallScreen explicitly.
         val openIncomingIntent = activityPendingIntent(ACTION_OPEN_INCOMING_CALL, requestCode = 14)
-        // fullScreenIntent omits ACTION_OPEN_INCOMING_CALL so Android shows a pinned heads-up pop-up when unlocked
-        // (and never hijacks an unlocked screen even on aggressive OEM ROMs), while locked calls open full-screen.
         val fullScreenIntent = activityPendingIntent(action = null, requestCode = 15)
         val answerIntent = activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
         val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
         val callerPerson = buildCallerPerson(displayTitle)
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_ID)
+        val channelId = if (headsUpWithRingtone) CHANNEL_INCOMING_CALLS_ID else CHANNEL_INCOMING_FULLSCREEN_ID
+        val priority = if (headsUpWithRingtone) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT
+
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(displayTitle)
             .setContentText(subtitle)
-            .setTicker("Incoming call from $displayTitle")
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(!headsUpWithRingtone)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(priority)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSilent(false)
-            .setFullScreenIntent(fullScreenIntent, true)
+            .setSilent(!headsUpWithRingtone)
             .setContentIntent(openIncomingIntent)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
@@ -271,17 +313,54 @@ class CallNotificationHelper(private val context: Context) {
                     .setAnswerButtonColorHint(Color.parseColor("#10B981"))
                     .setDeclineButtonColorHint(Color.parseColor("#EF4444"))
             )
-            .build().apply {
-                flags = flags or Notification.FLAG_NO_CLEAR
+        if (headsUpWithRingtone) {
+            builder.setTicker("Incoming call from $displayTitle")
+            builder.setFullScreenIntent(fullScreenIntent, true)
+        }
+        val notification = builder.build().apply {
+            flags = flags or Notification.FLAG_NO_CLEAR
+            if (headsUpWithRingtone) {
+                flags = flags or Notification.FLAG_INSISTENT
             }
+        }
         runCatching {
-            NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+                ?: NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
         }
     }
 
     fun cancelIncomingCallNotification() {
         runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.cancel(INCOMING_CALL_NOTIFICATION_ID)
             NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIFICATION_ID)
+        }
+    }
+
+    fun showMissedCallNotification(callerName: String, callerNumber: String) {
+        if (!canPostNotifications()) return
+        val displayTitle = callerName.ifBlank { callerNumber }
+        val text = if (callerName != callerNumber && callerName.isNotBlank()) {
+            "Missed call • $callerNumber"
+        } else {
+            "Missed call"
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(displayTitle)
+            .setContentText(text)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(activityPendingIntent(requestCode = 31))
+            .build()
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.notify(CALL_EVENT_NOTIFICATION_ID, notification)
         }
     }
 

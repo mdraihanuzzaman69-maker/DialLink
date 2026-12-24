@@ -131,6 +131,7 @@ class SipEngine {
     private val readInProgress = AtomicBoolean(false)
     private val responseQueues = ConcurrentHashMap<String, ConcurrentLinkedQueue<RawSipPacket>>()
     private val incomingRequestQueue = ConcurrentLinkedQueue<RawSipPacket>()
+    private val activeIncomingToTags = ConcurrentHashMap<String, String>()
 
     private fun normalizeTransport(raw: String): String =
         if (raw.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
@@ -814,10 +815,12 @@ class SipEngine {
 
         val raw = queued.message
         val firstLine = raw.lineSequence().firstOrNull().orEmpty().trim()
-        val callId = parseHeader(raw, "Call-ID") ?: parseHeader(raw, "i") ?: return@withContext null
+        val callId = (parseHeader(raw, "Call-ID") ?: parseHeader(raw, "i"))?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return@withContext null
         val fromHeader = parseHeader(raw, "From") ?: return@withContext null
         val toHeader = parseHeader(raw, "To") ?: return@withContext null
-        val viaHeader = parseHeader(raw, "Via") ?: return@withContext null
+        val viaLines = parseAllHeaders(raw, "Via").ifEmpty { parseAllHeaders(raw, "v") }
+        val viaHeader = viaLines.joinToString("\r\nVia: ").ifBlank { return@withContext null }
         val cseqHeader = parseHeader(raw, "CSeq") ?: return@withContext null
 
         when {
@@ -827,17 +830,26 @@ class SipEngine {
             }
             firstLine.startsWith("BYE ") -> {
                 sendSimpleResponse("200 OK", viaHeader, fromHeader, toHeader, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
+                activeIncomingToTags.remove(callId.lowercase())
                 SipIncomingEvent.Bye(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
             firstLine.startsWith("CANCEL ") -> {
-                sendSimpleResponse("200 OK", viaHeader, fromHeader, toHeader, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
+                val savedTag = activeIncomingToTags.remove(callId.lowercase())
+                val toWithTag = if (!toHeader.contains("tag=", ignoreCase = true) && !savedTag.isNullOrBlank()) {
+                    "$toHeader;tag=$savedTag"
+                } else {
+                    toHeader
+                }
+                sendSimpleResponse("200 OK", viaHeader, fromHeader, toWithTag, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
                 val inviteCseq = cseqHeader.replace("CANCEL", "INVITE", ignoreCase = true)
-                sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, toHeader, callId, inviteCseq, queued.remoteAddress, queued.remotePort)
-                SipIncomingEvent.Cancel(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
+                sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, toWithTag, callId, inviteCseq, queued.remoteAddress, queued.remotePort)
+                SipIncomingEvent.Cancel(callId, viaHeader, fromHeader, toWithTag, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
             firstLine.startsWith("INVITE ") -> {
                 val fromTag = parseTag(fromHeader)
-                val toTag = UUID.randomUUID().toString().take(8)
+                val toTag = activeIncomingToTags[callId.lowercase()] ?: UUID.randomUUID().toString().take(8).also {
+                    activeIncomingToTags[callId.lowercase()] = it
+                }
                 val contactUri = parseContactUri(raw) ?: parseHeaderUri(fromHeader) ?: return@withContext null
                 val callerUri = parseHeaderUri(fromHeader).orEmpty()
                 val callerNumber = callerUri.removePrefix("sip:").substringBefore("@").ifBlank { "Unknown" }
@@ -896,6 +908,8 @@ class SipEngine {
             } else {
                 "${invite.toHeader};tag=${invite.toTag}"
             }
+            val localUser = parseHeaderUri(invite.toHeader)?.removePrefix("sip:")?.substringBefore("@") ?: "diallink"
+            val trLower = invite.transport.lowercase()
             val resp = buildString {
                 append("SIP/2.0 180 Ringing\r\n")
                 append("Via: ${invite.viaHeader}\r\n")
@@ -903,7 +917,9 @@ class SipEngine {
                 append("To: $toWithTag\r\n")
                 append("Call-ID: ${invite.callId}\r\n")
                 append("CSeq: ${invite.cseqHeader}\r\n")
-                append("User-Agent: DialLink/1.3\r\n")
+                append("Contact: <sip:$localUser@$localIpCache:$localSipPort;transport=$trLower>\r\n")
+                append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
+                append("User-Agent: DialSip/3.0\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
@@ -1174,6 +1190,14 @@ class SipEngine {
             ?.trim()
     }
 
+    private fun parseAllHeaders(msg: String, name: String): List<String> {
+        val prefix = "$name:"
+        return msg.lines()
+            .filter { it.startsWith(prefix, ignoreCase = true) }
+            .map { it.substringAfter(":").trim() }
+            .filter { it.isNotEmpty() }
+    }
+
     private fun parseTag(headerValue: String?): String {
         if (headerValue == null) return ""
         val match = Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE).find(headerValue)
@@ -1211,6 +1235,7 @@ class SipEngine {
         lastRegisteredAccountId = null
         responseQueues.clear()
         incomingRequestQueue.clear()
+        activeIncomingToTags.clear()
         closeSocketsOnly()
     }
 }

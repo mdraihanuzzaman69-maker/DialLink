@@ -717,6 +717,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
         ) {
             if (activeCall.phase == CallPhase.INCOMING) {
+                LaunchedEffect(activeCall.phoneNumber, activeCall.showFullScreenIncoming) {
+                    if (activeCall.showFullScreenIncoming) {
+                        viewModel.onIncomingFullScreenShown()
+                    }
+                }
                 IncomingCallScreen(
                     callState = activeCall,
                     onAnswer = {

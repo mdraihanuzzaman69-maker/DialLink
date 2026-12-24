@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 20,
-  "latestVersionName": "2.9",
-  "minSupportedVersionCode": 20,
+  "latestVersionCode": 21,
+  "latestVersionName": "3.0",
+  "minSupportedVersionCode": 21,
   "forceUpdate": true,
-  "message": "Fixed incoming call heads-up pop-up when the phone is unlocked (new incoming notification channel with guaranteed pop-up alert, no accidental full-screen hijack).",
+  "message": "Google Phone-style incoming call alerts: loud looping ringtone restored, heads-up pop-up only when unlocked, pure full-screen only when locked (no pop-up on top), instant caller hangup dismissal, and missed call alerts.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
