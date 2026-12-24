@@ -16,6 +16,8 @@ import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -53,11 +55,18 @@ class CallNotificationHelper(private val context: Context) {
         private const val APP_UPDATE_NOTIFICATION_ID = 4104
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
+        const val EXTRA_CALL_BACK_NUMBER = "diallink_call_back_number"
+        const val EXTRA_CALL_BACK_NAME = "diallink_call_back_name"
         const val ACTION_ANSWER_CALL = "answer"
         const val ACTION_DECLINE_CALL = "decline"
         const val ACTION_HANGUP_CALL = "hangup"
         const val ACTION_OPEN_INCOMING_CALL = "open_incoming"
+        const val ACTION_CALL_BACK = "call_back"
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var incomingNotifyToken: Long = 0L
 
     init {
         createChannels()
@@ -291,6 +300,7 @@ class CallNotificationHelper(private val context: Context) {
         val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
         val callerPerson = buildCallerPerson(displayTitle)
 
+        incomingNotifyToken++
         val channelId = if (headsUpWithRingtone) CHANNEL_INCOMING_CALLS_ID else CHANNEL_INCOMING_FULLSCREEN_ID
         val priority = if (headsUpWithRingtone) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW
 
@@ -302,6 +312,7 @@ class CallNotificationHelper(private val context: Context) {
             .setShowWhen(true)
             .setOngoing(true)
             .setAutoCancel(false)
+            .setTimeoutAfter(40_000L)
             .setOnlyAlertOnce(!headsUpWithRingtone)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(priority)
@@ -322,10 +333,10 @@ class CallNotificationHelper(private val context: Context) {
             builder.setFullScreenIntent(fullScreenIntent, true)
         }
         val notification = builder.build().apply {
-            flags = if (headsUpWithRingtone) {
-                flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_INSISTENT
-            } else {
-                flags or Notification.FLAG_NO_CLEAR
+            // Avoid FLAG_NO_CLEAR on heads-up CallStyle notifications so Nothing OS / Android 14+
+            // SystemUI always dismisses the floating banner instantaneously when CANCEL arrives.
+            if (headsUpWithRingtone) {
+                flags = flags or Notification.FLAG_INSISTENT
             }
         }
         runCatching {
@@ -336,11 +347,38 @@ class CallNotificationHelper(private val context: Context) {
     }
 
     fun cancelIncomingCallNotification() {
-        runCatching {
-            val nm = context.getSystemService(NotificationManager::class.java)
-            nm?.cancel(INCOMING_CALL_NOTIFICATION_ID)
-            NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIFICATION_ID)
+        val cancelToken = ++incomingNotifyToken
+        fun dismissNow() {
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm?.cancel(INCOMING_CALL_NOTIFICATION_ID)
+                NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIFICATION_ID)
+            }
         }
+        fun forceFlushIfStillActive() {
+            if (incomingNotifyToken != cancelToken) return
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                val stillShowing = nm.activeNotifications.any { it.id == INCOMING_CALL_NOTIFICATION_ID }
+                if (stillShowing) {
+                    // Replace sticky CallStyle/FLAG_INSISTENT banner with a silent 1ms non-ongoing stub & cancel it.
+                    val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
+                        .setSmallIcon(R.mipmap.ic_launcher)
+                        .setContentTitle("")
+                        .setSilent(true)
+                        .setOngoing(false)
+                        .setAutoCancel(true)
+                        .setTimeoutAfter(1L)
+                        .setPriority(NotificationCompat.PRIORITY_MIN)
+                        .build()
+                    nm.notify(INCOMING_CALL_NOTIFICATION_ID, flush)
+                    nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
+                }
+            }
+        }
+        dismissNow()
+        mainHandler.postDelayed({ forceFlushIfStillActive() }, 120L)
+        mainHandler.postDelayed({ forceFlushIfStillActive() }, 400L)
     }
 
     fun showMissedCallNotification(callerName: String, callerNumber: String) {
@@ -351,6 +389,20 @@ class CallNotificationHelper(private val context: Context) {
         } else {
             "Missed call"
         }
+        val callBackIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra(EXTRA_CALL_ACTION, ACTION_CALL_BACK)
+            putExtra(EXTRA_CALL_BACK_NUMBER, callerNumber)
+            putExtra(EXTRA_CALL_BACK_NAME, callerName.takeIf { it.isNotBlank() && it != callerNumber })
+        }
+        val callBackPendingIntent = PendingIntent.getActivity(
+            context,
+            32,
+            callBackIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(displayTitle)
@@ -358,10 +410,12 @@ class CallNotificationHelper(private val context: Context) {
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(activityPendingIntent(requestCode = 31))
+            .addAction(0, "Call back", callBackPendingIntent)
             .build()
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)

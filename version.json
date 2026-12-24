@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 24,
-  "latestVersionName": "3.3",
-  "minSupportedVersionCode": 24,
+  "latestVersionCode": 25,
+  "latestVersionName": "3.4",
+  "minSupportedVersionCode": 25,
   "forceUpdate": true,
-  "message": "Improved incoming CANCEL/BYE hangup reliability (Record-Route echo on 180/200, RFC-compliant 487 from saved INVITE, null-byte & header parser hardening, caller-number fallback matching) and added a compact live SIP event log in Profile.",
+  "message": "Fixed unlocked heads-up call pop-up staying stuck after remote hangup (removed FLAG_NO_CLEAR, added 40s system timeout & multi-step force-cancel flush), instant UI dismissal, and Google Phone-style Call back button on missed call alerts.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

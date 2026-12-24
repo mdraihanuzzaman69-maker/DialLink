@@ -675,6 +675,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         notificationHelper.cancelActiveCallNotification()
         val current = _activeCall.value
         val displayName = current.displayName.ifBlank { pending.callerNumber }
+        _activeCall.value = ActiveCallState()
         notificationHelper.showMissedCallNotification(displayName, pending.callerNumber)
         repository.insertCallLog(
             CallLogEntity(
@@ -691,7 +692,6 @@ class SipCallManager private constructor(private val appContext: Context) {
                 currencySymbol = current.currencySymbol
             )
         )
-        _activeCall.value = ActiveCallState()
     }
 
     private suspend fun handleRemoteHangup(statusMsg: String) {
@@ -703,9 +703,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         val savedRecording = rtpSession.stopRecording() ?: current.recordingPath
         rtpSession.stop()
         activeDialog = null
+        _activeCall.value = ActiveCallState()
         saveCompletedCallLog(current, savedRecording)
         _snackbarMessage.tryEmit(statusMsg)
-        _activeCall.value = ActiveCallState()
     }
 
     fun answerIncomingCall(hasMicPermission: Boolean) {

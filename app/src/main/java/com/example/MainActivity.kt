@@ -151,11 +151,12 @@ private val NavDestinations = listOf(
 
 class MainActivity : ComponentActivity() {
     private var pendingNotificationAction = mutableStateOf<String?>(null)
+    private var pendingCallBackTarget = mutableStateOf<Pair<String, String?>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingNotificationAction.value = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
+        captureNotificationIntent(intent)
         setContent {
             val viewModel: DialLinkViewModel = viewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -175,6 +176,17 @@ class MainActivity : ComponentActivity() {
                     CallNotificationHelper.ACTION_DECLINE_CALL -> viewModel.declineIncomingCall()
                     CallNotificationHelper.ACTION_HANGUP_CALL -> viewModel.endActiveCall()
                     CallNotificationHelper.ACTION_OPEN_INCOMING_CALL -> viewModel.openIncomingCallScreen()
+                    CallNotificationHelper.ACTION_CALL_BACK -> {
+                        val target = pendingCallBackTarget.value
+                        pendingCallBackTarget.value = null
+                        if (target != null && target.first.isNotBlank()) {
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            viewModel.placeSipCall(target.first, target.second, hasMicPermission = hasMic)
+                        }
+                    }
                 }
             }
 
@@ -187,7 +199,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingNotificationAction.value = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
+        captureNotificationIntent(intent)
+    }
+
+    private fun captureNotificationIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
+        if (action == CallNotificationHelper.ACTION_CALL_BACK) {
+            val number = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_BACK_NUMBER).orEmpty()
+            val name = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_BACK_NAME)
+            pendingCallBackTarget.value = number to name
+        }
+        pendingNotificationAction.value = action
     }
 }
 
