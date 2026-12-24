@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 19,
-  "latestVersionName": "2.8",
-  "minSupportedVersionCode": 19,
+  "latestVersionCode": 20,
+  "latestVersionName": "2.9",
+  "minSupportedVersionCode": 20,
   "forceUpdate": true,
-  "message": "Restored the exact original Dial Sip logo design in full HD with the inner square seam completely removed on a clean solid emerald round icon.",
+  "message": "Fixed incoming call heads-up pop-up when the phone is unlocked (new incoming notification channel with guaranteed pop-up alert, no accidental full-screen hijack).",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

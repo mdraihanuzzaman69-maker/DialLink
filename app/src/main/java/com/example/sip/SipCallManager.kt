@@ -472,8 +472,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         notificationHelper.showIncomingCallNotification(
             callerName = resolvedName,
             callerNumber = invite.callerNumber,
-            accountLabel = account.label.ifBlank { "Dial Sip" },
-            useFullScreenIntent = lockedOrScreenOff
+            accountLabel = account.label.ifBlank { "Dial Sip" }
         )
         scope.launch {
             val info = CallerInfoLookup.lookupLabel(invite.callerNumber)
