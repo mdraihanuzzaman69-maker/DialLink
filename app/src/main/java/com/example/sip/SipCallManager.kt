@@ -77,9 +77,12 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var callTimerJob: Job? = null
     private var activeInviteJob: Job? = null
     private var incomingTimeoutJob: Job? = null
+    private var incomingKeepAliveJob: Job? = null
     private var keepAliveJob: Job? = null
     private var incomingListenJob: Job? = null
     private var updateCheckJob: Job? = null
+    @Volatile
+    private var lastSwappedCallId: String? = null
     private var registeredAccount: SipAccountEntity? = null
     private var currentCallStartedAt: Long = 0L
     private val resolvedTransports = java.util.concurrent.ConcurrentHashMap<Long, String>()
@@ -389,9 +392,10 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     sipEngine.declineIncomingInvite(event.invite)
                                 } else if (_activeCall.value.phase == CallPhase.IDLE) {
                                     handleIncomingInvite(acc, event.invite)
-                                } else if (!event.invite.callId.trim().equals(pendingIncomingInvite?.callId?.trim(), ignoreCase = true) &&
-                                    !event.invite.callId.trim().equals(activeDialog?.callId?.trim(), ignoreCase = true)
-                                ) {
+                                } else if (event.invite.callId.trim().equals(pendingIncomingInvite?.callId?.trim(), ignoreCase = true)) {
+                                    // Retransmitted INVITE for the currently ringing call — acknowledge with 180 Ringing again
+                                    sipEngine.sendIncomingRinging(event.invite)
+                                } else if (!event.invite.callId.trim().equals(activeDialog?.callId?.trim(), ignoreCase = true)) {
                                     // Busy on another call
                                     sipEngine.declineIncomingInvite(event.invite)
                                 }
@@ -438,6 +442,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun stopServiceLoops() {
         incomingTimeoutJob?.cancel()
         incomingTimeoutJob = null
+        incomingKeepAliveJob?.cancel()
+        incomingKeepAliveJob = null
         keepAliveJob?.cancel()
         keepAliveJob = null
         incomingListenJob?.cancel()
@@ -460,11 +466,12 @@ class SipCallManager private constructor(private val appContext: Context) {
         val canShowNotification = notificationHelper.canPostNotifications()
         val canOverlay = BackgroundPermissionHelper.canDrawOverlays(appContext)
         val showFullScreen = lockedOrScreenOff || !canShowNotification
-        // When locked with overlay permission, we launch IncomingCallScreen directly with NO heads-up banner
-        // and let PhoneTonePlayer ring loudly. When unlocked (or waking lockscreen via fullScreenIntent),
-        // let the IMPORTANCE_HIGH notification channel show the banner / wake screen with the real ringtone.
+        // Always let Android SystemUI play the real default ringtone & vibration (via FLAG_INSISTENT)
+        // whenever notifications are allowed — proven reliable on BOTH unlocked heads-up AND locked full-screen.
+        // Only fall back to PhoneTonePlayer when notifications are completely blocked.
         val launchDirectFullScreen = showFullScreen && (!lockedOrScreenOff || canOverlay || isAppInForeground)
         val useHeadsUpChannel = !launchDirectFullScreen
+        lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
 
         _activeCall.value = ActiveCallState(
             phase = CallPhase.INCOMING,
@@ -483,23 +490,34 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (showFullScreen) {
             wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
         }
-        if (useHeadsUpChannel) {
+        if (canShowNotification) {
             tonePlayer.stopIncomingRingtone()
+            notificationHelper.showIncomingCallNotification(
+                callerName = resolvedName,
+                callerNumber = invite.callerNumber,
+                accountLabel = account.label.ifBlank { "Dial Sip" },
+                headsUpWithRingtone = useHeadsUpChannel
+            )
         } else {
             tonePlayer.startIncomingRingtone()
         }
-        notificationHelper.showIncomingCallNotification(
-            callerName = resolvedName,
-            callerNumber = invite.callerNumber,
-            accountLabel = account.label.ifBlank { "Dial Sip" },
-            headsUpWithRingtone = useHeadsUpChannel
-        )
 
-        // Safety watchdog: auto-dismiss ringing & mark missed after 50s if a UDP CANCEL packet was dropped by NAT
+        // Keep mobile carrier NAT pinhole wide open while ringing so server CANCEL arrives immediately
+        incomingKeepAliveJob?.cancel()
+        incomingKeepAliveJob = scope.launch {
+            while (isActive && pendingIncomingInvite?.callId?.trim()?.equals(invite.callId.trim(), ignoreCase = true) == true) {
+                delay(5_000L)
+                if (pendingIncomingInvite != null) {
+                    sipEngine.sendNatKeepAlive(account)
+                }
+            }
+        }
+
+        // Safety watchdog: auto-dismiss ringing & mark missed after 35s if a UDP CANCEL packet was dropped by NAT
         incomingTimeoutJob?.cancel()
         val inviteCallId = invite.callId
         incomingTimeoutJob = scope.launch {
-            delay(50_000L)
+            delay(35_000L)
             val currentPending = pendingIncomingInvite
             if (currentPending != null && currentPending.callId.trim().equals(inviteCallId.trim(), ignoreCase = true)) {
                 handleRemoteCancel(currentPending)
@@ -530,12 +548,12 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     /**
      * Switches an active incoming call to the full-screen UI cleanly:
-     * swaps out the heads-up notification for the non-peeking shade notification
-     * so no banner floats over IncomingCallScreen, and hands ringtone playback to PhoneTonePlayer.
+     * swaps out the heads-up notification for the non-peeking IMPORTANCE_DEFAULT ringing channel
+     * so no banner floats over IncomingCallScreen while SystemUI continues playing the real ringtone.
      */
     fun showIncomingCallFullScreen() {
         val curr = _activeCall.value
-        if (curr.phase != CallPhase.INCOMING) return
+        if (curr.phase != CallPhase.INCOMING || pendingIncomingInvite == null) return
         if (!curr.showFullScreenIncoming) {
             _activeCall.update { it.copy(showFullScreenIncoming = true) }
         }
@@ -543,15 +561,22 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     fun onIncomingFullScreenShown() {
+        val pending = pendingIncomingInvite ?: return
         val curr = _activeCall.value
         if (curr.phase != CallPhase.INCOMING) return
-        notificationHelper.showIncomingCallNotification(
-            callerName = curr.displayName.ifBlank { curr.phoneNumber },
-            callerNumber = curr.phoneNumber,
-            accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
-            headsUpWithRingtone = false
-        )
-        tonePlayer.startIncomingRingtone()
+        if (lastSwappedCallId?.trim().equals(pending.callId.trim(), ignoreCase = true)) return
+        lastSwappedCallId = pending.callId
+        if (notificationHelper.canPostNotifications()) {
+            tonePlayer.stopIncomingRingtone()
+            notificationHelper.showIncomingCallNotification(
+                callerName = curr.displayName.ifBlank { curr.phoneNumber },
+                callerNumber = curr.phoneNumber,
+                accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
+                headsUpWithRingtone = false
+            )
+        } else {
+            tonePlayer.startIncomingRingtone()
+        }
     }
 
     @SuppressLint("InvalidWakeLockTag")
@@ -592,6 +617,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (!currentPending.callId.trim().equals(pending.callId.trim(), ignoreCase = true)) return
         incomingTimeoutJob?.cancel()
         incomingTimeoutJob = null
+        incomingKeepAliveJob?.cancel()
+        incomingKeepAliveJob = null
+        lastSwappedCallId = null
         pendingIncomingInvite = null
         tonePlayer.stopAllCallTones()
         notificationHelper.cancelIncomingCallNotification()
@@ -634,6 +662,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         val invite = pendingIncomingInvite ?: return
         incomingTimeoutJob?.cancel()
         incomingTimeoutJob = null
+        incomingKeepAliveJob?.cancel()
+        incomingKeepAliveJob = null
+        lastSwappedCallId = null
         pendingIncomingInvite = null
         currentCallIsIncoming = true
         tonePlayer.stopIncomingRingtone()
@@ -689,6 +720,9 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun declineIncomingCall() {
         incomingTimeoutJob?.cancel()
         incomingTimeoutJob = null
+        incomingKeepAliveJob?.cancel()
+        incomingKeepAliveJob = null
+        lastSwappedCallId = null
         val invite = pendingIncomingInvite
         pendingIncomingInvite = null
         if (invite != null) {

@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 21,
-  "latestVersionName": "3.0",
-  "minSupportedVersionCode": 21,
+  "latestVersionCode": 22,
+  "latestVersionName": "3.1",
+  "minSupportedVersionCode": 22,
   "forceUpdate": true,
-  "message": "Google Phone-style incoming call alerts: loud looping ringtone restored, heads-up pop-up only when unlocked, pure full-screen only when locked (no pop-up on top), instant caller hangup dismissal, and missed call alerts.",
+  "message": "Fixed lock-screen ringtone via SystemUI notification audio (no floating banner over full-screen call), instant remote hangup/CANCEL/BYE sync with 100 Trying & 5s NAT keepalive, Google Phone-style notification categories, and Phone/Nearby devices permissions.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

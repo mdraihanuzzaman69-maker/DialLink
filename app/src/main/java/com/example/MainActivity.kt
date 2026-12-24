@@ -370,12 +370,48 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         }
     }
 
+    val startupBluetoothLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        startupRuntimeFinished = true
+        showNextSpecialPermissionStep()
+    }
+
+    val startupPhoneStateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startupBluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            startupRuntimeFinished = true
+            showNextSpecialPermissionStep()
+        }
+    }
+
+    fun continueAfterMicPermission() {
+        val needPhoneState = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) !=
+            PackageManager.PERMISSION_GRANTED
+        val needBluetooth = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        when {
+            needPhoneState -> startupPhoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+            needBluetooth -> startupBluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            else -> {
+                startupRuntimeFinished = true
+                showNextSpecialPermissionStep()
+            }
+        }
+    }
+
     val startupMicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPermission = granted
-        startupRuntimeFinished = true
-        showNextSpecialPermissionStep()
+        continueAfterMicPermission()
     }
 
     val startupContactsLauncher = rememberLauncherForActivityResult(
@@ -390,8 +426,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         ) {
             startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
-            startupRuntimeFinished = true
-            showNextSpecialPermissionStep()
+            continueAfterMicPermission()
         }
     }
 
@@ -408,12 +443,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         ) {
             startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
-            startupRuntimeFinished = true
-            showNextSpecialPermissionStep()
+            continueAfterMicPermission()
         }
     }
 
-    // Sequential native Android popups on launch: Notifications -> Contacts -> Microphone -> Special Access
+    // Sequential native Android popups on launch: Notifications -> Contacts -> Microphone -> Phone -> Nearby devices -> Special Access
     LaunchedEffect(Unit) {
         val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -427,10 +461,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             needNotif -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             needContacts -> startupContactsLauncher.launch(Manifest.permission.READ_CONTACTS)
             needMic -> startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            else -> {
-                startupRuntimeFinished = true
-                showNextSpecialPermissionStep()
-            }
+            else -> continueAfterMicPermission()
         }
     }
 

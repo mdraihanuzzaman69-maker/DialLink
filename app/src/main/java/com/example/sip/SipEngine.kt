@@ -272,10 +272,10 @@ class SipEngine {
                     responseQueues[callId]?.offer(packet)
                 }
             } else if (
-                firstLine.startsWith("INVITE ") ||
-                firstLine.startsWith("OPTIONS ") ||
-                firstLine.startsWith("BYE ") ||
-                firstLine.startsWith("CANCEL ")
+                firstLine.startsWith("INVITE ", ignoreCase = true) ||
+                firstLine.startsWith("OPTIONS ", ignoreCase = true) ||
+                firstLine.startsWith("BYE ", ignoreCase = true) ||
+                firstLine.startsWith("CANCEL ", ignoreCase = true)
             ) {
                 incomingRequestQueue.offer(packet)
             }
@@ -824,16 +824,16 @@ class SipEngine {
         val cseqHeader = parseHeader(raw, "CSeq") ?: return@withContext null
 
         when {
-            firstLine.startsWith("OPTIONS ") -> {
+            firstLine.startsWith("OPTIONS ", ignoreCase = true) -> {
                 sendSimpleResponse("200 OK", viaHeader, fromHeader, toHeader, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
                 SipIncomingEvent.Options(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
-            firstLine.startsWith("BYE ") -> {
+            firstLine.startsWith("BYE ", ignoreCase = true) -> {
                 sendSimpleResponse("200 OK", viaHeader, fromHeader, toHeader, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
                 activeIncomingToTags.remove(callId.lowercase())
                 SipIncomingEvent.Bye(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
-            firstLine.startsWith("CANCEL ") -> {
+            firstLine.startsWith("CANCEL ", ignoreCase = true) -> {
                 val savedTag = activeIncomingToTags.remove(callId.lowercase())
                 val toWithTag = if (!toHeader.contains("tag=", ignoreCase = true) && !savedTag.isNullOrBlank()) {
                     "$toHeader;tag=$savedTag"
@@ -845,7 +845,7 @@ class SipEngine {
                 sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, toWithTag, callId, inviteCseq, queued.remoteAddress, queued.remotePort)
                 SipIncomingEvent.Cancel(callId, viaHeader, fromHeader, toWithTag, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
-            firstLine.startsWith("INVITE ") -> {
+            firstLine.startsWith("INVITE ", ignoreCase = true) -> {
                 val fromTag = parseTag(fromHeader)
                 val toTag = activeIncomingToTags[callId.lowercase()] ?: UUID.randomUUID().toString().take(8).also {
                     activeIncomingToTags[callId.lowercase()] = it
@@ -903,6 +903,18 @@ class SipEngine {
 
     suspend fun sendIncomingRinging(invite: IncomingSipInvite) = withContext(Dispatchers.IO) {
         runCatching {
+            val trying = buildString {
+                append("SIP/2.0 100 Trying\r\n")
+                append("Via: ${invite.viaHeader}\r\n")
+                append("From: ${invite.fromHeader}\r\n")
+                append("To: ${invite.toHeader}\r\n")
+                append("Call-ID: ${invite.callId}\r\n")
+                append("CSeq: ${invite.cseqHeader}\r\n")
+                append("User-Agent: DialSip/3.1\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendRaw(trying, invite.remoteAddress, invite.remotePort, invite.transport)
+
             val toWithTag = if (invite.toHeader.contains("tag=", ignoreCase = true)) {
                 invite.toHeader
             } else {
@@ -919,7 +931,7 @@ class SipEngine {
                 append("CSeq: ${invite.cseqHeader}\r\n")
                 append("Contact: <sip:$localUser@$localIpCache:$localSipPort;transport=$trLower>\r\n")
                 append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-                append("User-Agent: DialSip/3.0\r\n")
+                append("User-Agent: DialSip/3.1\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
