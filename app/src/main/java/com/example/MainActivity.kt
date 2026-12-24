@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -327,6 +328,15 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                     WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
+        }
+    }
+
+    LaunchedEffect(activeCall.phase) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        activity.volumeControlStream = when (activeCall.phase) {
+            CallPhase.INCOMING -> AudioManager.STREAM_RING
+            CallPhase.CONNECTING, CallPhase.RINGING, CallPhase.CONNECTED -> AudioManager.STREAM_VOICE_CALL
+            else -> AudioManager.USE_DEFAULT_STREAM_TYPE
         }
     }
 

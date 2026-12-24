@@ -37,8 +37,9 @@ class CallNotificationHelper(private val context: Context) {
         private const val OLD_CHANNEL_INCOMING_CALLS_V2_ID = "diallink_incoming_calls_v2"
         private const val OLD_CHANNEL_INCOMING_CALLS_V3_ID = "diallink_incoming_calls_v3"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID = "diallink_incoming_fullscreen_v1"
+        private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID = "diallink_incoming_fullscreen_v2"
         const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v4"
-        const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v2"
+        const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v3"
         const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
@@ -69,6 +70,7 @@ class CallNotificationHelper(private val context: Context) {
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V2_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V3_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID)
 
             val defaultRingtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             val ringAudioAttrs = AudioAttributes.Builder()
@@ -90,17 +92,17 @@ class CallNotificationHelper(private val context: Context) {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
-            // Locked / full-screen channel: IMPORTANCE_DEFAULT plays the REAL default ringtone & vibration via SystemUI
-            // WITHOUT showing a heads-up pop-up banner on top of IncomingCallScreen.
+            // Locked / full-screen channel: IMPORTANCE_LOW silent ongoing call status notification.
+            // Prevents any floating heads-up banner over IncomingCallScreen and avoids stealing audio focus
+            // from PhoneTonePlayer's multi-tier lockscreen ringtone engine.
             val incomingFullScreenChannel = NotificationChannel(
                 CHANNEL_INCOMING_FULLSCREEN_ID,
                 "Incoming calls (Full screen)",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Lockscreen and full-screen incoming call alert with ringtone (no floating banner)"
-                setSound(defaultRingtoneUri, ringAudioAttrs)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 900L, 700L)
+                description = "Lockscreen full-screen incoming call status without floating banner"
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -290,7 +292,7 @@ class CallNotificationHelper(private val context: Context) {
         val callerPerson = buildCallerPerson(displayTitle)
 
         val channelId = if (headsUpWithRingtone) CHANNEL_INCOMING_CALLS_ID else CHANNEL_INCOMING_FULLSCREEN_ID
-        val priority = if (headsUpWithRingtone) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT
+        val priority = if (headsUpWithRingtone) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -300,11 +302,11 @@ class CallNotificationHelper(private val context: Context) {
             .setShowWhen(true)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(!headsUpWithRingtone)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(priority)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSilent(false)
+            .setSilent(!headsUpWithRingtone)
             .setContentIntent(openIncomingIntent)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
@@ -319,10 +321,12 @@ class CallNotificationHelper(private val context: Context) {
             builder.setTicker("Incoming call from $displayTitle")
             builder.setFullScreenIntent(fullScreenIntent, true)
         }
-        // Always set FLAG_INSISTENT + FLAG_NO_CLEAR so BOTH heads-up AND lockscreen full-screen
-        // channels ring & vibrate continuously via Android SystemUI until answered, declined, or cancelled.
         val notification = builder.build().apply {
-            flags = flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_INSISTENT
+            flags = if (headsUpWithRingtone) {
+                flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_INSISTENT
+            } else {
+                flags or Notification.FLAG_NO_CLEAR
+            }
         }
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)

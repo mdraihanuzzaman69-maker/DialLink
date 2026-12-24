@@ -3,12 +3,18 @@ package com.example.sip
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -20,14 +26,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Generates DTMF keypad tones on a dedicated background thread (0ms UI thread lag!),
  * realistic outgoing ringback tone, connect chime, busy tones, and plays the device's
- * real default calling ringtone + vibration reliably (even from a locked screen).
+ * real default calling ringtone + vibration reliably (even from a locked/sleeping screen).
  */
 class PhoneTonePlayer(private val context: Context? = null) {
     private val toneScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var dtmfGenerator: ToneGenerator? = null
@@ -38,8 +47,14 @@ class PhoneTonePlayer(private val context: Context? = null) {
     private var busyJob: Job? = null
     private var incomingMediaPlayer: MediaPlayer? = null
     private var incomingRingtone: Ringtone? = null
+    private var fallbackRingTrack: AudioTrack? = null
     private var vibrator: Vibrator? = null
     private var ringAudioFocusRequest: AudioFocusRequest? = null
+    private var ringWakeLock: PowerManager.WakeLock? = null
+    private var mediaWatchdog: Runnable? = null
+    private var ringtoneWatchdog: Runnable? = null
+    @Volatile
+    private var ringSessionId: Long = 0L
 
     fun playDigit(digit: Char, enabled: Boolean) {
         if (!enabled) return
@@ -72,90 +87,73 @@ class PhoneTonePlayer(private val context: Context? = null) {
     private var isIncomingRinging: Boolean = false
     private var fallbackRingJob: Job? = null
 
+    private fun buildRingAudioAttributes(): AudioAttributes =
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+    private fun candidateRingtoneUris(ctx: Context): List<Uri> {
+        val out = LinkedHashSet<Uri>()
+        runCatching {
+            RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE)
+        }.getOrNull()?.let { out.add(it) }
+        runCatching {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        }.getOrNull()?.let { out.add(it) }
+        runCatching {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }.getOrNull()?.let { out.add(it) }
+        return out.toList()
+    }
+
     /**
-     * Plays the device's actual default ringtone in a continuous loop via MediaPlayer
-     * (with Ringtone and synthetic ToneGenerator fallbacks) plus continuous vibration,
-     * respecting ringer mode. Avoids forcing AudioManager.MODE_RINGTONE which can mute
-     * non-Telecom VoIP ringtones on Android 14+ / Nothing OS.
+     * Plays the device's actual default ringtone in a continuous loop on the Main thread
+     * (so MediaPlayer listeners & callbacks always fire) with Partial WakeLock, AudioFocus,
+     * 450ms playback watchdogs, Ringtone fallback, and synthesized AudioTrack classic bell fallback.
+     * Strictly respects ringer mode (Silent/Vibrate).
      */
     fun startIncomingRingtone() {
         if (isIncomingRinging) return
         stopAllCallTones()
         val ctx = context ?: return
         isIncomingRinging = true
+        val sessionId = ++ringSessionId
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
 
+        // Hold a short partial wake lock while ringing so CPU never sleeps mid-ringtone on lockscreen
+        runCatching {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ringWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialSip:RingtoneWake")?.apply {
+                setReferenceCounted(false)
+                acquire(45_000L)
+            }
+        }
+
         if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-            val ringAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
+            val ringAttrs = buildRingAudioAttributes()
 
             runCatching {
-                if (audioManager?.mode == AudioManager.MODE_IN_COMMUNICATION) {
+                if (audioManager?.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                    audioManager?.mode == AudioManager.MODE_RINGTONE
+                ) {
                     audioManager.mode = AudioManager.MODE_NORMAL
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioManager != null) {
-                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                         .setAudioAttributes(ringAttrs)
+                        .setWillPauseWhenDucked(false)
                         .build()
                     audioManager.requestAudioFocus(req)
                     ringAudioFocusRequest = req
                 }
             }
 
-            toneScope.launch {
-                if (!isIncomingRinging) return@launch
-                val uri = runCatching {
-                    RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE)
-                }.getOrNull()
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-                val startedWithMediaPlayer = uri != null && runCatching {
-                    val mp = MediaPlayer().apply {
-                        setAudioAttributes(ringAttrs)
-                        setDataSource(ctx, uri)
-                        isLooping = true
-                        setVolume(1f, 1f)
-                        setOnErrorListener { failed, _, _ ->
-                            runCatching { failed.release() }
-                            if (incomingMediaPlayer === failed) incomingMediaPlayer = null
-                            if (isIncomingRinging) startFallbackRingTone()
-                            true
-                        }
-                        prepare()
-                        if (!isIncomingRinging) {
-                            release()
-                            return@runCatching false
-                        }
-                        start()
-                    }
-                    incomingMediaPlayer = mp
-                    true
-                }.getOrDefault(false)
-
-                if (!startedWithMediaPlayer && isIncomingRinging) {
-                    val startedWithRingtone = uri != null && runCatching {
-                        val ringtone = RingtoneManager.getRingtone(ctx, uri)
-                        if (ringtone != null) {
-                            ringtone.audioAttributes = ringAttrs
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                ringtone.isLooping = true
-                            }
-                            ringtone.play()
-                            incomingRingtone = ringtone
-                            true
-                        } else {
-                            false
-                        }
-                    }.getOrDefault(false)
-
-                    if (!startedWithRingtone && isIncomingRinging) {
-                        startFallbackRingTone()
-                    }
-                }
+            mainHandler.post {
+                if (!isIncomingRinging || sessionId != ringSessionId) return@post
+                val uris = candidateRingtoneUris(ctx)
+                tryStartMediaPlayer(ctx, uris, 0, ringAttrs, sessionId)
             }
         }
 
@@ -172,10 +170,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     vib?.vibrate(
                         VibrationEffect.createWaveform(pattern, 0),
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
+                        buildRingAudioAttributes()
                     )
                 } else {
                     @Suppress("DEPRECATION")
@@ -185,42 +180,246 @@ class PhoneTonePlayer(private val context: Context? = null) {
         }
     }
 
-    private fun startFallbackRingTone() {
-        if (fallbackRingJob?.isActive == true || !isIncomingRinging) return
-        fallbackRingJob = toneScope.launch {
-            val gen = runCatching { ToneGenerator(AudioManager.STREAM_RING, 92) }.getOrNull()
-                ?: return@launch
-            try {
-                while (isActive && isIncomingRinging) {
-                    runCatching { gen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1400) }
-                    delay(1400L)
-                    runCatching { gen.stopTone() }
-                    delay(2000L)
+    private fun tryStartMediaPlayer(
+        ctx: Context,
+        uris: List<Uri>,
+        index: Int,
+        ringAttrs: AudioAttributes,
+        sessionId: Long
+    ) {
+        if (!isIncomingRinging || sessionId != ringSessionId) return
+        if (index >= uris.size) {
+            tryStartSystemRingtone(ctx, uris, 0, ringAttrs, sessionId)
+            return
+        }
+        val uri = uris[index]
+        releaseMediaPlayerOnly()
+        var advanced = false
+        fun advanceToNext() {
+            if (advanced || !isIncomingRinging || sessionId != ringSessionId) return
+            advanced = true
+            cancelWatchdogs()
+            releaseMediaPlayerOnly()
+            tryStartMediaPlayer(ctx, uris, index + 1, ringAttrs, sessionId)
+        }
+
+        val mp = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(ringAttrs)
+                setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
+                setDataSource(ctx, uri)
+                isLooping = true
+                setVolume(1f, 1f)
+                setOnPreparedListener { ready ->
+                    if (!isIncomingRinging || sessionId != ringSessionId) {
+                        runCatching { ready.release() }
+                        return@setOnPreparedListener
+                    }
+                    runCatching { ready.start() }.onFailure { advanceToNext() }
                 }
-            } finally {
-                runCatching { gen.release() }
+                setOnErrorListener { _, _, _ ->
+                    advanceToNext()
+                    true
+                }
+                prepareAsync()
             }
+        }.getOrNull()
+
+        if (mp == null) {
+            advanceToNext()
+            return
+        }
+        incomingMediaPlayer = mp
+
+        val watchdog = Runnable {
+            if (!isIncomingRinging || sessionId != ringSessionId || advanced) return@Runnable
+            val playing = runCatching { incomingMediaPlayer?.isPlaying == true }.getOrDefault(false)
+            if (!playing) {
+                advanceToNext()
+            }
+        }
+        mediaWatchdog = watchdog
+        mainHandler.postDelayed(watchdog, 450L)
+    }
+
+    private fun tryStartSystemRingtone(
+        ctx: Context,
+        uris: List<Uri>,
+        index: Int,
+        ringAttrs: AudioAttributes,
+        sessionId: Long
+    ) {
+        if (!isIncomingRinging || sessionId != ringSessionId) return
+        if (index >= uris.size) {
+            startFallbackRingTone(sessionId)
+            return
+        }
+        releaseRingtoneOnly()
+        val uri = uris[index]
+        val ringtone = runCatching {
+            RingtoneManager.getRingtone(ctx, uri)?.apply {
+                audioAttributes = ringAttrs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    isLooping = true
+                    volume = 1f
+                }
+                play()
+            }
+        }.getOrNull()
+
+        if (ringtone == null) {
+            tryStartSystemRingtone(ctx, uris, index + 1, ringAttrs, sessionId)
+            return
+        }
+        incomingRingtone = ringtone
+
+        val watchdog = Runnable {
+            if (!isIncomingRinging || sessionId != ringSessionId) return@Runnable
+            val playing = runCatching { incomingRingtone?.isPlaying == true }.getOrDefault(false)
+            if (!playing) {
+                releaseRingtoneOnly()
+                tryStartSystemRingtone(ctx, uris, index + 1, ringAttrs, sessionId)
+            }
+        }
+        ringtoneWatchdog = watchdog
+        mainHandler.postDelayed(watchdog, 450L)
+    }
+
+    /**
+     * Tier-3 guaranteed ringtone: synthesizes a clean classic dual-tone bell ring (440 Hz + 480 Hz)
+     * straight into AudioTrack with zero URI, codec, or storage permission dependencies.
+     */
+    private fun startFallbackRingTone(sessionId: Long) {
+        if (fallbackRingJob?.isActive == true || !isIncomingRinging || sessionId != ringSessionId) return
+        fallbackRingJob = toneScope.launch {
+            val sampleRate = 16000
+            val ringMs = 1400
+            val ringSamples = (sampleRate * ringMs) / 1000
+            val pcm = ShortArray(ringSamples)
+            val fadeSamples = (sampleRate * 35) / 1000
+            for (i in 0 until ringSamples) {
+                val t = i.toDouble() / sampleRate.toDouble()
+                val raw = 0.5 * sin(2.0 * PI * 440.0 * t) + 0.5 * sin(2.0 * PI * 480.0 * t)
+                val envelope = when {
+                    i < fadeSamples -> i.toDouble() / fadeSamples
+                    i > ringSamples - fadeSamples -> (ringSamples - i).toDouble() / fadeSamples
+                    else -> 1.0
+                }
+                pcm[i] = (raw * envelope * 26000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(pcm.size * 2)
+
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(buildRingAudioAttributes())
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            }.getOrNull()
+
+            if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                fallbackRingTrack = track
+                try {
+                    runCatching { track.play() }
+                    while (isActive && isIncomingRinging && sessionId == ringSessionId) {
+                        var offset = 0
+                        while (offset < pcm.size && isActive && isIncomingRinging && sessionId == ringSessionId) {
+                            val written = runCatching { track.write(pcm, offset, (pcm.size - offset).coerceAtMost(2048)) }
+                                .getOrDefault(-1)
+                            if (written <= 0) break
+                            offset += written
+                        }
+                        if (!isIncomingRinging || sessionId != ringSessionId) break
+                        delay(2000L)
+                    }
+                } finally {
+                    runCatching { track.pause(); track.flush(); track.stop(); track.release() }
+                    if (fallbackRingTrack === track) fallbackRingTrack = null
+                }
+            } else {
+                // Final safety net: ToneGenerator on STREAM_RING
+                val gen = runCatching { ToneGenerator(AudioManager.STREAM_RING, 95) }.getOrNull()
+                    ?: return@launch
+                try {
+                    while (isActive && isIncomingRinging && sessionId == ringSessionId) {
+                        runCatching { gen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1400) }
+                        delay(1400L)
+                        runCatching { gen.stopTone() }
+                        delay(2000L)
+                    }
+                } finally {
+                    runCatching { gen.release() }
+                }
+            }
+        }
+    }
+
+    private fun cancelWatchdogs() {
+        mediaWatchdog?.let { mainHandler.removeCallbacks(it) }
+        mediaWatchdog = null
+        ringtoneWatchdog?.let { mainHandler.removeCallbacks(it) }
+        ringtoneWatchdog = null
+    }
+
+    private fun releaseMediaPlayerOnly() {
+        val mp = incomingMediaPlayer
+        incomingMediaPlayer = null
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+    }
+
+    private fun releaseRingtoneOnly() {
+        val rt = incomingRingtone
+        incomingRingtone = null
+        if (rt != null) {
+            runCatching { rt.stop() }
         }
     }
 
     fun stopIncomingRingtone() {
         isIncomingRinging = false
+        ringSessionId++
+        cancelWatchdogs()
         fallbackRingJob?.cancel()
         fallbackRingJob = null
 
-        runCatching {
-            incomingMediaPlayer?.let { mp ->
-                if (mp.isPlaying) mp.stop()
-                mp.release()
+        val track = fallbackRingTrack
+        fallbackRingTrack = null
+        if (track != null) {
+            runCatching { track.pause(); track.flush(); track.stop(); track.release() }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            releaseMediaPlayerOnly()
+            releaseRingtoneOnly()
+        } else {
+            mainHandler.post {
+                releaseMediaPlayerOnly()
+                releaseRingtoneOnly()
             }
         }
-        incomingMediaPlayer = null
-
-        runCatching { incomingRingtone?.stop() }
-        incomingRingtone = null
 
         runCatching { vibrator?.cancel() }
         vibrator = null
+
+        runCatching {
+            if (ringWakeLock?.isHeld == true) ringWakeLock?.release()
+        }
+        ringWakeLock = null
 
         context?.getSystemService(Context.AUDIO_SERVICE)?.let { svc ->
             val audioManager = svc as? AudioManager
