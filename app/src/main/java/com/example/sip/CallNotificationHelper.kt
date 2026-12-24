@@ -58,6 +58,7 @@ class CallNotificationHelper(private val context: Context) {
         private const val APP_UPDATE_NOTIFICATION_ID = 4104
         private const val BLOCKED_CALL_NOTIFICATION_ID = 4105
         private const val RECORDING_NOTIFICATION_ID = 4106
+        private const val MISSED_REMINDER_NOTIFICATION_ID = 4107
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
         const val EXTRA_CALL_BACK_NUMBER = "diallink_call_back_number"
@@ -67,6 +68,7 @@ class CallNotificationHelper(private val context: Context) {
         const val ACTION_HANGUP_CALL = "hangup"
         const val ACTION_OPEN_INCOMING_CALL = "open_incoming"
         const val ACTION_CALL_BACK = "call_back"
+        const val ACTION_CLEAR_MISSED = "clear_missed"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -425,13 +427,14 @@ class CallNotificationHelper(private val context: Context) {
         mainHandler.postDelayed({ forceFlushIfStillActive() }, 400L)
     }
 
-    fun showMissedCallNotification(callerName: String, callerNumber: String) {
+    fun showMissedCallNotification(callerName: String, callerNumber: String, missedCount: Int = 1) {
         if (!canPostNotifications()) return
         val displayTitle = callerName.ifBlank { callerNumber }
+        val countPrefix = if (missedCount > 1) "$missedCount missed calls • Latest: " else "Missed call"
         val text = if (callerName != callerNumber && callerName.isNotBlank()) {
-            "Missed call • $callerNumber"
+            if (missedCount > 1) "$countPrefix$callerNumber" else "Missed call • $callerNumber"
         } else {
-            "Missed call"
+            if (missedCount > 1) "$missedCount missed calls" else "Missed call"
         }
         val callBackIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -447,10 +450,12 @@ class CallNotificationHelper(private val context: Context) {
             callBackIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val clearPendingIntent = activityPendingIntent(ACTION_CLEAR_MISSED, requestCode = 33)
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(displayTitle)
             .setContentText(text)
+            .setNumber(missedCount.coerceAtLeast(1))
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .setAutoCancel(true)
@@ -460,10 +465,44 @@ class CallNotificationHelper(private val context: Context) {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(activityPendingIntent(requestCode = 31))
             .addAction(0, "Call back", callBackPendingIntent)
+            .addAction(0, "Clear", clearPendingIntent)
             .build()
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm?.notify(CALL_EVENT_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun showMissedCallReminderNotification(missedCount: Int) {
+        if (!canPostNotifications() || missedCount <= 0) return
+        val label = if (missedCount == 1) "1 missed call" else "$missedCount missed calls"
+        val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Missed call reminder")
+            .setContentText("You have $label waiting in Dial Sip")
+            .setNumber(missedCount)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(activityPendingIntent(requestCode = 36))
+            .addAction(0, "Clear", activityPendingIntent(ACTION_CLEAR_MISSED, requestCode = 37))
+            .build()
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.notify(MISSED_REMINDER_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun cancelMissedCallNotifications() {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.cancel(CALL_EVENT_NOTIFICATION_ID)
+            nm?.cancel(MISSED_REMINDER_NOTIFICATION_ID)
+            NotificationManagerCompat.from(context).cancel(CALL_EVENT_NOTIFICATION_ID)
+            NotificationManagerCompat.from(context).cancel(MISSED_REMINDER_NOTIFICATION_ID)
         }
     }
 

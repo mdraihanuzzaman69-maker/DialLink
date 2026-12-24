@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,8 +100,16 @@ fun formatShortDuration(totalSeconds: Int): String {
     return if (mins > 0) "${mins}m ${String.format(Locale.US, "%02d", secs)}s" else "${secs}s"
 }
 
+private val timeFormatLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("h:mm a", Locale.US)
+}
+
+private val dayMonthFormatLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("EEE, MMM d", Locale.US)
+}
+
 fun formatTimeOnly(timestamp: Long): String {
-    return SimpleDateFormat("h:mm a", Locale.US).format(Date(timestamp))
+    return timeFormatLocal.get()?.format(Date(timestamp)).orEmpty()
 }
 
 fun formatDateGroupLabel(timestamp: Long): String {
@@ -111,7 +120,7 @@ fun formatDateGroupLabel(timestamp: Long): String {
             now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR) -> "Today"
         now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
             now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday"
-        else -> SimpleDateFormat("EEE, MMM d", Locale.US).format(Date(timestamp))
+        else -> dayMonthFormatLocal.get()?.format(Date(timestamp)).orEmpty()
     }
 }
 
@@ -233,8 +242,8 @@ fun ContactAvatar(
     showFavoriteBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
-    val bgColor = avatarColorFor(name)
+    val initial = remember(name) { name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#" }
+    val bgColor = remember(name) { avatarColorFor(name) }
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier

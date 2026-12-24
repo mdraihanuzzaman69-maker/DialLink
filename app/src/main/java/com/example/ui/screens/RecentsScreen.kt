@@ -97,6 +97,7 @@ fun RecentsScreen(
     onOpenAnalytics: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenDialpad: () -> Unit,
+    onClearMissedAlerts: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
@@ -236,7 +237,18 @@ fun RecentsScreen(
                         )
                     }
                 }
-                if (callLogs.isNotEmpty()) {
+                if (activeFilter == HistoryFilter.MISSED) {
+                    TextButton(
+                        onClick = onClearMissedAlerts,
+                        modifier = Modifier.testTag("clear_missed_alerts_button")
+                    ) {
+                        Text(
+                            text = "Clear alerts",
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                } else if (callLogs.isNotEmpty()) {
                     TextButton(
                         onClick = { showClearDialog = true },
                         modifier = Modifier.testTag("clear_all_history_button")
@@ -320,7 +332,7 @@ fun RecentsScreen(
             }
 
             groupedLogs.forEach { (dateHeader, logs) ->
-                item(key = "hdr_$dateHeader") {
+                item(key = "hdr_$dateHeader", contentType = "header") {
                     Text(
                         text = dateHeader,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -329,7 +341,7 @@ fun RecentsScreen(
                     )
                 }
 
-                items(logs, key = { it.id }) { log ->
+                items(logs, key = { it.id }, contentType = { "call_log" }) { log ->
                     val dismissState = rememberSwipeToDismissBoxState(
                         confirmValueChange = { value ->
                             if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -435,7 +447,9 @@ private fun CallLogRow(
     } else {
         ""
     }
-    val metaLine = "$directionText • ${log.callType} • ${formatTimeOnly(log.timestamp)}$durationPart"
+    val metaLine = remember(log.direction, log.callType, log.timestamp, log.durationSeconds) {
+        "$directionText • ${log.callType} • ${formatTimeOnly(log.timestamp)}$durationPart"
+    }
 
     Row(
         modifier = Modifier

@@ -54,8 +54,16 @@ class RtpAudioSession(private val context: Context) {
     private var txJob: Job? = null
     private var rxJob: Job? = null
     private var playoutJob: Job? = null
+enum class AudioRoute(val label: String) {
+    EARPIECE("Earpiece"),
+    SPEAKER("Speaker"),
+    BLUETOOTH("Bluetooth")
+}
+
     private var previousAudioMode: Int = AudioManager.MODE_NORMAL
     private var speakerPreferred: Boolean = false
+    private var bluetoothPreferred: Boolean = false
+    private var autoRouteBluetooth: Boolean = true
 
     private val isMuted = AtomicBoolean(false)
     private val isOnHold = AtomicBoolean(false)
@@ -87,17 +95,38 @@ class RtpAudioSession(private val context: Context) {
     }
 
     /**
-     * Prepare audio communication mode & loudspeaker routing immediately (even during ringing).
+     * Prepare audio communication mode & loudspeaker/Bluetooth routing immediately (even during ringing).
      */
-    fun prepareCommunicationMode(useSpeaker: Boolean) {
+    fun prepareCommunicationMode(useSpeaker: Boolean, autoBluetooth: Boolean = true) {
         speakerPreferred = useSpeaker
+        autoRouteBluetooth = autoBluetooth
+        val btAvailable = isBluetoothConnected()
+        bluetoothPreferred = autoBluetooth && btAvailable && !useSpeaker
         runCatching {
             if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                 previousAudioMode = audioManager.mode
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             }
         }
-        applyAudioRoute(useSpeaker)
+        applyCurrentRoute()
+    }
+
+    fun isBluetoothConnected(): Boolean {
+        return runCatching {
+            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            devices.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+            }
+        }.getOrDefault(false)
+    }
+
+    fun currentAudioRoute(): AudioRoute = when {
+        bluetoothPreferred && isBluetoothConnected() -> AudioRoute.BLUETOOTH
+        speakerPreferred -> AudioRoute.SPEAKER
+        else -> AudioRoute.EARPIECE
     }
 
     @SuppressLint("MissingPermission")
@@ -116,7 +145,7 @@ class RtpAudioSession(private val context: Context) {
         val socket = rtpSocket ?: DatagramSocket(0).also { rtpSocket = it }
         configureVoipSocket(socket)
 
-        prepareCommunicationMode(speakerPreferred)
+        prepareCommunicationMode(speakerPreferred, autoRouteBluetooth)
 
         // Tight low-latency AudioTrack buffer (40ms–60ms) + hardware low-latency path avoids deep-buffer voice delay
         val minBufTrack = AudioTrack.getMinBufferSize(
@@ -374,27 +403,53 @@ class RtpAudioSession(private val context: Context) {
 
     fun setSpeakerEnabled(enabled: Boolean) {
         speakerPreferred = enabled
-        applyAudioRoute(enabled)
+        if (enabled) bluetoothPreferred = false
+        applyCurrentRoute()
+    }
+
+    fun setBluetoothEnabled(enabled: Boolean) {
+        bluetoothPreferred = enabled && isBluetoothConnected()
+        if (bluetoothPreferred) speakerPreferred = false
+        applyCurrentRoute()
     }
 
     @Suppress("DEPRECATION")
-    private fun applyAudioRoute(useSpeaker: Boolean) {
+    private fun applyCurrentRoute() {
         runCatching {
+            val route = currentAudioRoute()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val devices = audioManager.availableCommunicationDevices
-                val targetType = if (useSpeaker) {
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                } else {
-                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                val target = when (route) {
+                    AudioRoute.BLUETOOTH -> devices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                    }
+                    AudioRoute.SPEAKER -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    AudioRoute.EARPIECE -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
                 }
-                val device = devices.firstOrNull { it.type == targetType }
-                if (device != null) {
-                    audioManager.setCommunicationDevice(device)
-                } else if (!useSpeaker) {
+                if (target != null) {
+                    audioManager.setCommunicationDevice(target)
+                } else if (route == AudioRoute.EARPIECE) {
                     audioManager.clearCommunicationDevice()
                 }
             } else {
-                audioManager.isSpeakerphoneOn = useSpeaker
+                when (route) {
+                    AudioRoute.BLUETOOTH -> {
+                        audioManager.isSpeakerphoneOn = false
+                        audioManager.startBluetoothSco()
+                        audioManager.isBluetoothScoOn = true
+                    }
+                    AudioRoute.SPEAKER -> {
+                        audioManager.stopBluetoothSco()
+                        audioManager.isBluetoothScoOn = false
+                        audioManager.isSpeakerphoneOn = true
+                    }
+                    AudioRoute.EARPIECE -> {
+                        audioManager.stopBluetoothSco()
+                        audioManager.isBluetoothScoOn = false
+                        audioManager.isSpeakerphoneOn = false
+                    }
+                }
             }
         }
     }
@@ -479,6 +534,7 @@ class RtpAudioSession(private val context: Context) {
         isRunning.set(false)
         receivedFirstAudio.set(false)
         speakerPreferred = false
+        bluetoothPreferred = false
         stopRecording()
         txJob?.cancel()
         rxJob?.cancel()
@@ -506,6 +562,8 @@ class RtpAudioSession(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
             } else {
+                audioManager.stopBluetoothSco()
+                audioManager.isBluetoothScoOn = false
                 audioManager.isSpeakerphoneOn = false
             }
             audioManager.mode = previousAudioMode

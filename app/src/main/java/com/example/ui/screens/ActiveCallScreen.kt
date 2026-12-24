@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
@@ -96,9 +97,11 @@ import com.example.viewmodel.CallPhase
 @Composable
 fun ActiveCallScreen(
     callState: ActiveCallState,
+    largeButtons: Boolean = false,
     onToggleMute: () -> Unit,
     onToggleKeypad: () -> Unit,
     onToggleSpeaker: () -> Unit,
+    onToggleBluetooth: () -> Unit = {},
     onToggleHold: () -> Unit,
     onToggleRecording: () -> Unit,
     onSendDtmf: (Char) -> Unit,
@@ -337,7 +340,7 @@ fun ActiveCallScreen(
                 )
             }
 
-            if (callState.isSpeakerOn && callState.phase != CallPhase.FAILED) {
+            if ((callState.isSpeakerOn || callState.isBluetoothOn) && callState.phase != CallPhase.FAILED) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -349,13 +352,13 @@ fun ActiveCallScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.VolumeUp,
+                            imageVector = if (callState.isBluetoothOn) Icons.Filled.BluetoothAudio else Icons.Filled.VolumeUp,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Loud Speaker ON",
+                            text = if (callState.isBluetoothOn) "Bluetooth Audio Active" else "Loud Speaker ON",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -434,7 +437,39 @@ fun ActiveCallScreen(
                 )
             }
 
+            // Optional Bluetooth audio route toggle pill when headset/car audio is connected
+            if (callState.isBluetoothConnected || callState.isBluetoothOn) {
+                Surface(
+                    onClick = onToggleBluetooth,
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (callState.isBluetoothOn) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .padding(bottom = 14.dp)
+                        .testTag("call_bluetooth_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BluetoothAudio,
+                            contentDescription = "Bluetooth audio",
+                            tint = if (callState.isBluetoothOn) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (callState.isBluetoothOn) "Bluetooth ON • Tap to switch" else "Route via Bluetooth",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (callState.isBluetoothOn) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
             // 5-button circular action row with smooth spring feedback
+            val ctrlSize = if (largeButtons) 64.dp else 58.dp
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -444,6 +479,7 @@ fun ActiveCallScreen(
                     icon = if (callState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                     label = if (callState.isMuted) stringResource(R.string.call_unmute) else stringResource(R.string.call_mute),
                     active = callState.isMuted,
+                    buttonSize = ctrlSize,
                     onClick = onToggleMute,
                     testTag = "call_mute_button"
                 )
@@ -451,6 +487,7 @@ fun ActiveCallScreen(
                     icon = Icons.Filled.Dialpad,
                     label = stringResource(R.string.call_keypad),
                     active = callState.showKeypad,
+                    buttonSize = ctrlSize,
                     onClick = onToggleKeypad,
                     testTag = "call_keypad_button"
                 )
@@ -459,6 +496,7 @@ fun ActiveCallScreen(
                     label = stringResource(R.string.call_speaker),
                     active = callState.isSpeakerOn,
                     highlightColor = EmeraldPrimary,
+                    buttonSize = ctrlSize,
                     onClick = onToggleSpeaker,
                     testTag = "call_speaker_button"
                 )
@@ -466,6 +504,7 @@ fun ActiveCallScreen(
                     icon = if (callState.isOnHold) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                     label = if (callState.isOnHold) stringResource(R.string.call_resume) else stringResource(R.string.call_hold),
                     active = callState.isOnHold,
+                    buttonSize = ctrlSize,
                     onClick = onToggleHold,
                     testTag = "call_hold_button"
                 )
@@ -474,6 +513,7 @@ fun ActiveCallScreen(
                     label = if (callState.isRecording) stringResource(R.string.call_stop_record) else stringResource(R.string.call_record),
                     active = callState.isRecording,
                     isRecordButton = true,
+                    buttonSize = ctrlSize,
                     onClick = onToggleRecording,
                     testTag = "call_record_button"
                 )
@@ -518,6 +558,25 @@ private fun LiveCallWaveform(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    if (!active) {
+        Row(
+            modifier = modifier.height(32.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            repeat(5) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(color.copy(alpha = 0.35f))
+                )
+            }
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition(label = "voice_wave")
     val barDurations = listOf(420, 560, 390, 610, 470)
     val barMins = listOf(6f, 10f, 14f, 8f, 6f)
@@ -538,13 +597,12 @@ private fun LiveCallWaveform(
                 ),
                 label = "wave_bar_$idx"
             )
-            val displayHeight = if (active) animHeight else 5f
             Box(
                 modifier = Modifier
                     .width(4.dp)
-                    .height(displayHeight.dp)
+                    .height(animHeight.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(color.copy(alpha = if (active) 0.9f else 0.35f))
+                    .background(color.copy(alpha = 0.9f))
             )
         }
     }
@@ -557,6 +615,7 @@ private fun CallControlCircle(
     active: Boolean,
     isRecordButton: Boolean = false,
     highlightColor: Color? = null,
+    buttonSize: androidx.compose.ui.unit.Dp = 58.dp,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -593,7 +652,7 @@ private fun CallControlCircle(
         Box(
             modifier = Modifier
                 .scale(scale)
-                .size(58.dp)
+                .size(buttonSize)
                 .clip(CircleShape)
                 .background(bgColor)
                 .then(borderMod)

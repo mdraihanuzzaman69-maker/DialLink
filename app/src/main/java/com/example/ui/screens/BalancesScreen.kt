@@ -71,6 +71,7 @@ import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
+import com.example.ui.components.AdvancedCallSettingsCard
 import com.example.ui.components.CdrRecord
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GooglePhoneSettingsCard
@@ -138,6 +139,19 @@ fun BalancesScreen(
     onSetSpeedDial: (Int, String) -> Unit = { _, _ -> },
     onEmergencyDial: (String) -> Unit = {},
     onNearbyPlacesSearch: (String) -> Unit = {},
+    onAnnounceModeChange: (String) -> Unit = {},
+    onAnnounceRepeatToggle: (Boolean) -> Unit = {},
+    onAnnounceMissedToggle: (Boolean) -> Unit = {},
+    onFlashAlertToggle: (Boolean) -> Unit = {},
+    onBlockUnknownToggle: (Boolean) -> Unit = {},
+    onBlockPrivateToggle: (Boolean) -> Unit = {},
+    onAutoAnswerSecondsChange: (Int) -> Unit = {},
+    onAutoRedialBusyToggle: (Boolean) -> Unit = {},
+    onRecordingAnnounceToggle: (Boolean) -> Unit = {},
+    onAutoRouteBluetoothToggle: (Boolean) -> Unit = {},
+    onLargeCallButtonsToggle: (Boolean) -> Unit = {},
+    onMissedReminderMinutesChange: (Int) -> Unit = {},
+    onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var topUpTarget by remember { mutableStateOf<SipAccountEntity?>(null) }
@@ -310,6 +324,26 @@ fun BalancesScreen(
                 onSetSpeedDial = onSetSpeedDial,
                 onEmergencyDial = onEmergencyDial,
                 onNearbyPlacesSearch = onNearbyPlacesSearch
+            )
+        }
+
+        // Advanced Calling, Voice Announcements, Flash, Bluetooth, Auto-Answer & Recordings
+        item(key = "advanced_call_settings_card") {
+            AdvancedCallSettingsCard(
+                preferences = preferences,
+                onAnnounceModeChange = onAnnounceModeChange,
+                onAnnounceRepeatToggle = onAnnounceRepeatToggle,
+                onAnnounceMissedToggle = onAnnounceMissedToggle,
+                onFlashAlertToggle = onFlashAlertToggle,
+                onBlockUnknownToggle = onBlockUnknownToggle,
+                onBlockPrivateToggle = onBlockPrivateToggle,
+                onAutoAnswerSecondsChange = onAutoAnswerSecondsChange,
+                onAutoRedialBusyToggle = onAutoRedialBusyToggle,
+                onRecordingAnnounceToggle = onRecordingAnnounceToggle,
+                onAutoRouteBluetoothToggle = onAutoRouteBluetoothToggle,
+                onLargeCallButtonsToggle = onLargeCallButtonsToggle,
+                onMissedReminderMinutesChange = onMissedReminderMinutesChange,
+                onNotify = onNotify
             )
         }
     }

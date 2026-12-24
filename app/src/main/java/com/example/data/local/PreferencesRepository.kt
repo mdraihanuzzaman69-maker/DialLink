@@ -36,7 +36,20 @@ data class AppPreferences(
     val blockedNumbers: Set<String> = emptySet(),
     val spamNumbers: Set<String> = emptySet(),
     val quickResponses: List<String> = DEFAULT_QUICK_RESPONSES,
-    val speedDialMap: Map<Int, String> = emptyMap()
+    val speedDialMap: Map<Int, String> = emptyMap(),
+    val announceCallerMode: String = "OFF",
+    val announceRepeat: Boolean = true,
+    val announceMissedCalls: Boolean = false,
+    val flashOnIncomingCall: Boolean = false,
+    val blockUnknownNumbers: Boolean = false,
+    val blockPrivateNumbers: Boolean = false,
+    val autoAnswerSeconds: Int = 0,
+    val autoRedialOnBusy: Boolean = false,
+    val callRecordingAnnouncement: Boolean = false,
+    val autoRouteBluetooth: Boolean = true,
+    val largeCallButtons: Boolean = false,
+    val missedCallReminderMinutes: Int = 0,
+    val missedBadgeSeenAt: Long = 0L
 )
 
 val DEFAULT_QUICK_RESPONSES = listOf(
@@ -66,6 +79,19 @@ class PreferencesRepository(private val context: Context) {
         val SPAM_NUMBERS = stringPreferencesKey("spam_numbers")
         val QUICK_RESPONSES = stringPreferencesKey("quick_responses")
         val SPEED_DIAL = stringPreferencesKey("speed_dial")
+        val ANNOUNCE_MODE = stringPreferencesKey("announce_caller_mode")
+        val ANNOUNCE_REPEAT = booleanPreferencesKey("announce_repeat")
+        val ANNOUNCE_MISSED = booleanPreferencesKey("announce_missed_calls")
+        val FLASH_ON_CALL = booleanPreferencesKey("flash_on_incoming_call")
+        val BLOCK_UNKNOWN = booleanPreferencesKey("block_unknown_numbers")
+        val BLOCK_PRIVATE = booleanPreferencesKey("block_private_numbers")
+        val AUTO_ANSWER_SEC = stringPreferencesKey("auto_answer_seconds")
+        val AUTO_REDIAL_BUSY = booleanPreferencesKey("auto_redial_on_busy")
+        val RECORDING_ANNOUNCE = booleanPreferencesKey("recording_announcement")
+        val AUTO_ROUTE_BT = booleanPreferencesKey("auto_route_bluetooth")
+        val LARGE_CALL_BUTTONS = booleanPreferencesKey("large_call_buttons")
+        val MISSED_REMINDER_MIN = stringPreferencesKey("missed_reminder_minutes")
+        val MISSED_BADGE_SEEN_AT = stringPreferencesKey("missed_badge_seen_at")
     }
 
     val preferences: Flow<AppPreferences> = context.dialLinkPrefs.data.map { prefs ->
@@ -99,7 +125,20 @@ class PreferencesRepository(private val context: Context) {
             blockedNumbers = blocked,
             spamNumbers = spam,
             quickResponses = quick,
-            speedDialMap = speedDial
+            speedDialMap = speedDial,
+            announceCallerMode = prefs[Keys.ANNOUNCE_MODE] ?: "OFF",
+            announceRepeat = prefs[Keys.ANNOUNCE_REPEAT] ?: true,
+            announceMissedCalls = prefs[Keys.ANNOUNCE_MISSED] ?: false,
+            flashOnIncomingCall = prefs[Keys.FLASH_ON_CALL] ?: false,
+            blockUnknownNumbers = prefs[Keys.BLOCK_UNKNOWN] ?: false,
+            blockPrivateNumbers = prefs[Keys.BLOCK_PRIVATE] ?: false,
+            autoAnswerSeconds = prefs[Keys.AUTO_ANSWER_SEC]?.toIntOrNull() ?: 0,
+            autoRedialOnBusy = prefs[Keys.AUTO_REDIAL_BUSY] ?: false,
+            callRecordingAnnouncement = prefs[Keys.RECORDING_ANNOUNCE] ?: false,
+            autoRouteBluetooth = prefs[Keys.AUTO_ROUTE_BT] ?: true,
+            largeCallButtons = prefs[Keys.LARGE_CALL_BUTTONS] ?: false,
+            missedCallReminderMinutes = prefs[Keys.MISSED_REMINDER_MIN]?.toIntOrNull() ?: 0,
+            missedBadgeSeenAt = prefs[Keys.MISSED_BADGE_SEEN_AT]?.toLongOrNull() ?: 0L
         )
     }
 
@@ -214,6 +253,58 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAnnounceCallerMode(mode: String) {
+        context.dialLinkPrefs.edit { it[Keys.ANNOUNCE_MODE] = mode }
+    }
+
+    suspend fun setAnnounceRepeat(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.ANNOUNCE_REPEAT] = enabled }
+    }
+
+    suspend fun setAnnounceMissedCalls(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.ANNOUNCE_MISSED] = enabled }
+    }
+
+    suspend fun setFlashOnIncomingCall(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.FLASH_ON_CALL] = enabled }
+    }
+
+    suspend fun setBlockUnknownNumbers(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.BLOCK_UNKNOWN] = enabled }
+    }
+
+    suspend fun setBlockPrivateNumbers(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.BLOCK_PRIVATE] = enabled }
+    }
+
+    suspend fun setAutoAnswerSeconds(seconds: Int) {
+        context.dialLinkPrefs.edit { it[Keys.AUTO_ANSWER_SEC] = seconds.coerceIn(0, 15).toString() }
+    }
+
+    suspend fun setAutoRedialOnBusy(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.AUTO_REDIAL_BUSY] = enabled }
+    }
+
+    suspend fun setCallRecordingAnnouncement(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.RECORDING_ANNOUNCE] = enabled }
+    }
+
+    suspend fun setAutoRouteBluetooth(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.AUTO_ROUTE_BT] = enabled }
+    }
+
+    suspend fun setLargeCallButtons(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.LARGE_CALL_BUTTONS] = enabled }
+    }
+
+    suspend fun setMissedCallReminderMinutes(minutes: Int) {
+        context.dialLinkPrefs.edit { it[Keys.MISSED_REMINDER_MIN] = minutes.coerceAtLeast(0).toString() }
+    }
+
+    suspend fun setMissedBadgeSeenAt(timestampMs: Long) {
+        context.dialLinkPrefs.edit { it[Keys.MISSED_BADGE_SEEN_AT] = timestampMs.toString() }
+    }
+
     private fun decodeSet(raw: String?): Set<String> =
         raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
 
@@ -248,6 +339,18 @@ class PreferencesRepository(private val context: Context) {
             val digits = rawNumber.filter { it.isDigit() }
             if (digits.length in 1..3 && rawNumber != "999" && rawNumber != "112" && rawNumber != "911") return false
             return digits.length >= 7 && digits.toSet().size == 1 // e.g., 0000000 / 1111111
+        }
+
+        fun isPrivateNumber(rawNumber: String): Boolean {
+            val clean = rawNumber.trim().lowercase()
+            return clean.isEmpty() ||
+                clean == "anonymous" ||
+                clean == "private" ||
+                clean == "unknown" ||
+                clean == "restricted" ||
+                clean == "withheld" ||
+                clean == "unavailable" ||
+                clean == "hidden"
         }
     }
 }

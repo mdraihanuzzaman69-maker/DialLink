@@ -84,7 +84,10 @@ data class ActiveCallState(
     val recordingPath: String? = null,
     val callerInfoLabel: String = "",
     val showFullScreenIncoming: Boolean = false,
-    val isLikelySpam: Boolean = false
+    val isLikelySpam: Boolean = false,
+    val isBluetoothConnected: Boolean = false,
+    val isBluetoothOn: Boolean = false,
+    val audioRouteLabel: String = "Earpiece"
 ) {
     val isVisible: Boolean
         get() = phase != CallPhase.IDLE && (phase != CallPhase.INCOMING || showFullScreenIncoming)
@@ -190,7 +193,18 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 log.phoneNumber.lowercase().contains(trimmed)
             matchesFilter && matchesQuery
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val unseenMissedCount: StateFlow<Int> = combine(
+        callLogs,
+        preferences.map { it.missedBadgeSeenAt }
+    ) { logs, seenAt ->
+        logs.count { it.directionEnum == CallDirection.MISSED && it.timestamp > seenAt }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val filteredContacts: StateFlow<List<ContactEntity>> = combine(
         contacts,
@@ -209,7 +223,9 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 c.normalizedNumber.contains(trimmed)
             matchesFilter && matchesQuery
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val indexedContacts = contacts.map { list ->
         list.map { contact ->
@@ -268,6 +284,9 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun setHistoryFilter(filter: HistoryFilter) {
         _historyFilter.value = filter
+        if (filter == HistoryFilter.MISSED) {
+            markMissedSeen()
+        }
     }
 
     fun setHistorySearch(query: String) {
@@ -591,10 +610,23 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleMute() = callManager.toggleMute()
     fun toggleSpeaker() = callManager.toggleSpeaker()
+    fun toggleBluetooth() = callManager.toggleBluetooth()
     fun toggleHold() = callManager.toggleHold()
     fun toggleRecording() = callManager.toggleRecording()
     fun toggleInCallKeypad() = callManager.toggleInCallKeypad()
     fun sendInCallDtmf(digit: Char) = callManager.sendInCallDtmf(digit)
+
+    fun markMissedSeen() {
+        viewModelScope.launch {
+            prefsRepo.setMissedBadgeSeenAt(System.currentTimeMillis())
+        }
+    }
+
+    fun clearMissedCallNotifications() {
+        callManager.clearMissedCallNotifications()
+        markMissedSeen()
+        callManager.emitMessage("Missed call alerts cleared")
+    }
 
     fun placeSimCall(phoneNumber: String, displayName: String? = null) {
         val clean = phoneNumber.trim()
@@ -775,6 +807,54 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 if (number.isBlank()) "Cleared speed dial #$digit" else "Speed dial #$digit set to $number"
             )
         }
+    }
+
+    fun setAnnounceCallerMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setAnnounceCallerMode(mode) }
+    }
+
+    fun setAnnounceRepeat(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAnnounceRepeat(enabled) }
+    }
+
+    fun setAnnounceMissedCalls(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAnnounceMissedCalls(enabled) }
+    }
+
+    fun setFlashOnIncomingCall(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setFlashOnIncomingCall(enabled) }
+    }
+
+    fun setBlockUnknownNumbers(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBlockUnknownNumbers(enabled) }
+    }
+
+    fun setBlockPrivateNumbers(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBlockPrivateNumbers(enabled) }
+    }
+
+    fun setAutoAnswerSeconds(seconds: Int) {
+        viewModelScope.launch { prefsRepo.setAutoAnswerSeconds(seconds) }
+    }
+
+    fun setAutoRedialOnBusy(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoRedialOnBusy(enabled) }
+    }
+
+    fun setCallRecordingAnnouncement(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCallRecordingAnnouncement(enabled) }
+    }
+
+    fun setAutoRouteBluetooth(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoRouteBluetooth(enabled) }
+    }
+
+    fun setLargeCallButtons(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setLargeCallButtons(enabled) }
+    }
+
+    fun setMissedCallReminderMinutes(minutes: Int) {
+        viewModelScope.launch { prefsRepo.setMissedCallReminderMinutes(minutes) }
     }
 
     fun emitMessage(message: String) {

@@ -64,6 +64,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     val rtpSession = RtpAudioSession(appContext)
     val tonePlayer = PhoneTonePlayer(appContext)
     val notificationHelper = CallNotificationHelper(appContext)
+    val callerAnnouncer = CallerAnnouncer(appContext)
+    val flashHelper = FlashAlertHelper(appContext)
 
     private var activeDialog: SipCallDialog? = null
     private var pendingIncomingInvite: IncomingSipInvite? = null
@@ -85,9 +87,15 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var activeInviteJob: Job? = null
     private var incomingTimeoutJob: Job? = null
     private var incomingKeepAliveJob: Job? = null
+    private var autoAnswerJob: Job? = null
+    private var missedReminderJob: Job? = null
     private var keepAliveJob: Job? = null
     private var incomingListenJob: Job? = null
     private var updateCheckJob: Job? = null
+    @Volatile
+    private var missedStreakCount: Int = 0
+    @Volatile
+    private var autoRedialAttempted: Boolean = false
     @Volatile
     private var lastSwappedCallId: String? = null
     private var registeredAccount: SipAccountEntity? = null
@@ -502,12 +510,20 @@ class SipCallManager private constructor(private val appContext: Context) {
         val contact = repository.findContactByNumber(invite.callerNumber)
         val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
 
-        // Block-list auto-reject: send 603 Decline immediately without ringing
-        if (PreferencesRepository.matchesNumber(invite.callerNumber, prefs.blockedNumbers)) {
+        // Block-list, private/anonymous, and unknown caller auto-reject: send 603 Decline without ringing
+        val isBlockedListed = PreferencesRepository.matchesNumber(invite.callerNumber, prefs.blockedNumbers)
+        val isBlockedPrivate = prefs.blockPrivateNumbers && PreferencesRepository.isPrivateNumber(invite.callerNumber)
+        val isBlockedUnknown = prefs.blockUnknownNumbers && contact == null
+        if (isBlockedListed || isBlockedPrivate || isBlockedUnknown) {
             lastDeclinedCallId = invite.callId
             lastDeclinedAtMs = System.currentTimeMillis()
             sipEngine.declineIncomingInvite(invite)
-            appendSipTrace("BLOCKED ${invite.callerNumber}")
+            val blockReason = when {
+                isBlockedListed -> "BLOCKED"
+                isBlockedPrivate -> "BLOCKED_PRIVATE"
+                else -> "BLOCKED_UNKNOWN"
+            }
+            appendSipTrace("$blockReason ${invite.callerNumber}")
             notificationHelper.showBlockedCallNotification(invite.callerNumber, resolvedName)
             repository.insertCallLog(
                 CallLogEntity(
@@ -552,6 +568,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         val useHeadsUpChannel = !launchDirectFullScreen && canShowNotification
         lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
 
+        val btConnected = rtpSession.isBluetoothConnected()
         _activeCall.value = ActiveCallState(
             phase = CallPhase.INCOMING,
             displayName = resolvedName,
@@ -564,7 +581,10 @@ class SipCallManager private constructor(private val appContext: Context) {
             ratePerMinute = account.ratePerMinute,
             currencySymbol = account.currencySymbol,
             showFullScreenIncoming = showFullScreen,
-            isLikelySpam = isLikelySpam
+            isLikelySpam = isLikelySpam,
+            isBluetoothConnected = btConnected,
+            isBluetoothOn = prefs.autoRouteBluetooth && btConnected,
+            audioRouteLabel = if (prefs.autoRouteBluetooth && btConnected) "Bluetooth" else "Earpiece"
         )
 
         if (showFullScreen) {
@@ -583,6 +603,43 @@ class SipCallManager private constructor(private val appContext: Context) {
             tonePlayer.stopIncomingRingtone()
         } else {
             tonePlayer.startIncomingRingtone(vibrateEnabled = prefs.vibrateOnRing)
+        }
+
+        // Flash call alert (zero-permission torch pulse)
+        if (prefs.flashOnIncomingCall) {
+            flashHelper.startFlashing()
+        }
+
+        // Text-to-Speech incoming caller announcement
+        val announceMode = runCatching { AnnounceCallerMode.valueOf(prefs.announceCallerMode) }
+            .getOrDefault(AnnounceCallerMode.OFF)
+        if (announceMode != AnnounceCallerMode.OFF) {
+            callerAnnouncer.startIncomingAnnouncement(
+                callerName = resolvedName,
+                callerNumber = invite.callerNumber,
+                mode = announceMode,
+                repeat = prefs.announceRepeat,
+                isSpam = isLikelySpam
+            )
+        }
+
+        // Optional auto-answer for non-spam calls
+        autoAnswerJob?.cancel()
+        if (prefs.autoAnswerSeconds > 0 && !isLikelySpam) {
+            val delayMs = prefs.autoAnswerSeconds * 1000L
+            val answerInviteId = normalizeCallId(invite.callId)
+            autoAnswerJob = scope.launch {
+                delay(delayMs)
+                if (normalizeCallId(pendingIncomingInvite?.callId) == answerInviteId &&
+                    _activeCall.value.phase == CallPhase.INCOMING
+                ) {
+                    val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                        appContext,
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    answerIncomingCall(hasMicPermission = hasMic)
+                }
+            }
         }
 
         // Keep mobile carrier NAT pinhole hot while ringing so server CANCEL/BYE arrives instantaneously
@@ -711,14 +768,40 @@ class SipCallManager private constructor(private val appContext: Context) {
         incomingTimeoutJob = null
         incomingKeepAliveJob?.cancel()
         incomingKeepAliveJob = null
+        autoAnswerJob?.cancel()
+        autoAnswerJob = null
         lastSwappedCallId = null
         pendingIncomingInvite = null
         tonePlayer.stopAllCallTones()
+        callerAnnouncer.stop()
+        flashHelper.stopFlashing()
         notificationHelper.cancelActiveCallNotification()
         val current = _activeCall.value
         val displayName = current.displayName.ifBlank { pending.callerNumber }
         _activeCall.value = ActiveCallState()
-        notificationHelper.showMissedCallNotification(displayName, pending.callerNumber)
+        missedStreakCount = (missedStreakCount + 1).coerceAtLeast(1)
+        val count = missedStreakCount
+        notificationHelper.showMissedCallNotification(displayName, pending.callerNumber, missedCount = count)
+        val prefs = prefsRepo.preferences.first()
+        if (prefs.announceMissedCalls) {
+            val mode = runCatching { AnnounceCallerMode.valueOf(prefs.announceCallerMode) }
+                .getOrDefault(AnnounceCallerMode.OFF)
+            callerAnnouncer.announceMissedCall(
+                callerName = displayName,
+                callerNumber = pending.callerNumber,
+                mode = if (mode == AnnounceCallerMode.OFF) AnnounceCallerMode.ALWAYS else mode
+            )
+        }
+        if (prefs.missedCallReminderMinutes > 0) {
+            missedReminderJob?.cancel()
+            val reminderDelayMs = prefs.missedCallReminderMinutes * 60_000L
+            missedReminderJob = scope.launch {
+                delay(reminderDelayMs)
+                if (missedStreakCount > 0) {
+                    notificationHelper.showMissedCallReminderNotification(missedStreakCount)
+                }
+            }
+        }
         repository.insertCallLog(
             CallLogEntity(
                 displayName = displayName,
@@ -734,6 +817,13 @@ class SipCallManager private constructor(private val appContext: Context) {
                 currencySymbol = current.currencySymbol
             )
         )
+    }
+
+    fun clearMissedCallNotifications() {
+        missedStreakCount = 0
+        missedReminderJob?.cancel()
+        missedReminderJob = null
+        notificationHelper.cancelMissedCallNotifications()
     }
 
     private suspend fun handleRemoteHangup(statusMsg: String) {
@@ -756,13 +846,18 @@ class SipCallManager private constructor(private val appContext: Context) {
         incomingTimeoutJob = null
         incomingKeepAliveJob?.cancel()
         incomingKeepAliveJob = null
+        autoAnswerJob?.cancel()
+        autoAnswerJob = null
         lastSwappedCallId = null
         pendingIncomingInvite = null
         currentCallIsIncoming = true
         tonePlayer.stopIncomingRingtone()
+        callerAnnouncer.stop()
+        flashHelper.stopFlashing()
         notificationHelper.cancelIncomingCallNotification()
 
         scope.launch {
+            val prefs = prefsRepo.preferences.first()
             val activeAcc = registeredAccount ?: repository.accounts.first().let { list ->
                 list.firstOrNull { it.isActive } ?: list.firstOrNull()
             }
@@ -773,7 +868,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                 finishCallWithError("Unable to open audio port")
                 return@launch
             }
-            rtpSession.prepareCommunicationMode(useSpeaker = false)
+            rtpSession.prepareCommunicationMode(useSpeaker = false, autoBluetooth = prefs.autoRouteBluetooth)
+            val route = rtpSession.currentAudioRoute()
             val dialog = sipEngine.answerIncomingInvite(invite, localRtpPort, codec)
             activeDialog = dialog
 
@@ -782,7 +878,11 @@ class SipCallManager private constructor(private val appContext: Context) {
                     phase = CallPhase.CONNECTED,
                     codecLabel = codec.displayName,
                     statusText = "Connected",
-                    durationSeconds = 0
+                    durationSeconds = 0,
+                    isBluetoothConnected = rtpSession.isBluetoothConnected(),
+                    isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
+                    isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
+                    audioRouteLabel = route.label
                 )
             }
             notificationHelper.showActiveCallNotification(
@@ -801,11 +901,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                     hasMicPermission = hasMicPermission
                 )
             }
-            if (prefsRepo.preferences.first().autoRecordCalls) {
+            if (prefs.autoRecordCalls) {
                 val path = rtpSession.startRecording(invite.callerNumber)
                 _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
                 if (path != null) {
                     notificationHelper.showRecordingNotification(_activeCall.value.displayName.ifBlank { invite.callerNumber })
+                    if (prefs.callRecordingAnnouncement) {
+                        callerAnnouncer.announceRecordingStarted()
+                    }
                 }
             }
             startDurationTimer()
@@ -817,6 +920,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         incomingTimeoutJob = null
         incomingKeepAliveJob?.cancel()
         incomingKeepAliveJob = null
+        autoAnswerJob?.cancel()
+        autoAnswerJob = null
         lastSwappedCallId = null
         val invite = pendingIncomingInvite
         pendingIncomingInvite = null
@@ -825,6 +930,8 @@ class SipCallManager private constructor(private val appContext: Context) {
             lastDeclinedAtMs = System.currentTimeMillis()
         }
         tonePlayer.stopAllCallTones()
+        callerAnnouncer.stop()
+        flashHelper.stopFlashing()
         notificationHelper.cancelIncomingCallNotification()
         val current = _activeCall.value
         _activeCall.value = ActiveCallState()
@@ -899,6 +1006,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                 ?: contactMatch?.name
                 ?: formattedNumber
 
+            rtpSession.prepareCommunicationMode(useSpeaker = false, autoBluetooth = prefs.autoRouteBluetooth)
+            val route = rtpSession.currentAudioRoute()
             _activeCall.value = ActiveCallState(
                 phase = CallPhase.CONNECTING,
                 displayName = resolvedName,
@@ -909,10 +1018,13 @@ class SipCallManager private constructor(private val appContext: Context) {
                 accountId = activeAcc.id,
                 accountLabel = activeAcc.label,
                 ratePerMinute = activeAcc.ratePerMinute,
-                currencySymbol = activeAcc.currencySymbol
+                currencySymbol = activeAcc.currencySymbol,
+                isBluetoothConnected = rtpSession.isBluetoothConnected(),
+                isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
+                isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
+                audioRouteLabel = route.label
             )
 
-            rtpSession.prepareCommunicationMode(useSpeaker = false)
             notificationHelper.showActiveCallNotification(resolvedName, "Calling…", isOutgoingStart = true)
 
             activeInviteJob = launch {
@@ -1006,16 +1118,34 @@ class SipCallManager private constructor(private val appContext: Context) {
                             _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
                             if (path != null) {
                                 notificationHelper.showRecordingNotification(resolvedName)
+                                if (prefs.callRecordingAnnouncement) {
+                                    callerAnnouncer.announceRecordingStarted()
+                                }
                             }
                         }
+                        autoRedialAttempted = false
                         startDurationTimer()
                     },
                     onFailure = { error ->
                         tonePlayer.stopRingback()
                         if (!cancelRequested.get()) {
+                            val msg = error.localizedMessage ?: "SIP server unreachable"
+                            val isBusy = msg.contains("486") || msg.contains("busy", ignoreCase = true)
+                            if (isBusy && prefs.autoRedialOnBusy && !autoRedialAttempted) {
+                                autoRedialAttempted = true
+                                rtpSession.stop()
+                                _snackbarMessage.tryEmit("Line busy — auto-redialing in 3 seconds…")
+                                _activeCall.update { it.copy(phase = CallPhase.CONNECTING, statusText = "Busy — redialing…") }
+                                delay(3_000L)
+                                if (!cancelRequested.get()) {
+                                    placeSipCall(activeAcc, formattedNumber, resolvedName, hasMicPermission)
+                                    return@fold
+                                }
+                            }
+                            autoRedialAttempted = false
                             tonePlayer.playBusyTone(scope)
                             rtpSession.stop()
-                            finishCallWithError(error.localizedMessage ?: "SIP server unreachable")
+                            finishCallWithError(msg)
                         }
                     }
                 )
@@ -1034,8 +1164,13 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         // Signal cancel IMMEDIATELY so SipEngine sends CANCEL right away without waiting for timeout
         cancelRequested.set(true)
+        autoRedialAttempted = false
+        autoAnswerJob?.cancel()
+        autoAnswerJob = null
         callTimerJob?.cancel()
         tonePlayer.stopAllCallTones()
+        callerAnnouncer.stop()
+        flashHelper.stopFlashing()
         notificationHelper.cancelActiveCallNotification()
 
         val dialogSnapshot = activeDialog
@@ -1138,7 +1273,28 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun toggleSpeaker() {
         val next = !_activeCall.value.isSpeakerOn
         rtpSession.setSpeakerEnabled(next)
-        _activeCall.update { it.copy(isSpeakerOn = next) }
+        val route = rtpSession.currentAudioRoute()
+        _activeCall.update {
+            it.copy(
+                isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
+                isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
+                audioRouteLabel = route.label
+            )
+        }
+    }
+
+    fun toggleBluetooth() {
+        val next = !_activeCall.value.isBluetoothOn
+        rtpSession.setBluetoothEnabled(next)
+        val route = rtpSession.currentAudioRoute()
+        _activeCall.update {
+            it.copy(
+                isBluetoothConnected = rtpSession.isBluetoothConnected(),
+                isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
+                isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
+                audioRouteLabel = route.label
+            )
+        }
     }
 
     fun toggleHold() {
@@ -1165,6 +1321,11 @@ class SipCallManager private constructor(private val appContext: Context) {
                 notificationHelper.showRecordingNotification(current.displayName.ifBlank { current.phoneNumber })
                 _activeCall.update { it.copy(isRecording = true, recordingPath = path) }
                 _snackbarMessage.tryEmit("Recording started")
+                scope.launch {
+                    if (prefsRepo.preferences.first().callRecordingAnnouncement) {
+                        callerAnnouncer.announceRecordingStarted()
+                    }
+                }
             } else {
                 _snackbarMessage.tryEmit("Recording unavailable on this call")
             }

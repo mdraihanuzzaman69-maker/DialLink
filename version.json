@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 26,
-  "latestVersionName": "3.5",
-  "minSupportedVersionCode": 26,
+  "latestVersionCode": 27,
+  "latestVersionName": "3.6",
+  "minSupportedVersionCode": 27,
   "forceUpdate": true,
-  "message": "Google Phone feature upgrade: Caller ID & Spam protection, Blocked numbers auto-reject, Quick SMS responses on incoming calls, Speed dial (keys 2-9) & Voicemail (key 1), Contact Details/Edit/Delete/SMS, Call Recording notification, Assisted Dialing, Emergency calling & Nearby places search.",
+  "message": "Advanced Calling v3.6: Voice caller ID announcer (TTS), Bluetooth auto-routing & toggle, Flash call alerts, Unknown/Private caller blocking, Auto-answer & Auto-redial on busy, Missed call badge & reminders, Recording manager with playback, Large call buttons, smoother lag-free scrolling, and much smaller APK size.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

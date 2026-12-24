@@ -46,6 +46,8 @@ import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -190,6 +192,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.placeSipCall(target.first, target.second, hasMicPermission = hasMic)
                         }
                     }
+                    CallNotificationHelper.ACTION_CLEAR_MISSED -> viewModel.clearMissedCallNotifications()
                 }
             }
 
@@ -225,6 +228,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val filteredLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
+    val unseenMissedCount by viewModel.unseenMissedCount.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
     val filteredContacts by viewModel.filteredContacts.collectAsStateWithLifecycle()
@@ -584,10 +588,26 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 selected = selected,
                                 onClick = { viewModel.selectTab(dest.tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
+                                    val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
+                                    if (showMissedBadge) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge {
+                                                    Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    }
                                 },
                                 label = { Text(stringResource(dest.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -620,10 +640,26 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 selected = selected,
                                 onClick = { viewModel.selectTab(dest.tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
+                                    val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
+                                    if (showMissedBadge) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge {
+                                                    Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    }
                                 },
                                 label = { Text(stringResource(dest.labelRes)) },
                                 colors = NavigationRailItemDefaults.colors(
@@ -676,7 +712,8 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 onLogClick = { selectedCallDetail = it },
                                 onOpenAnalytics = { showAnalyticsSheet = true },
                                 onToggleTheme = viewModel::toggleQuickTheme,
-                                onOpenDialpad = { viewModel.selectTab(MainTab.DIALPAD) }
+                                onOpenDialpad = { viewModel.selectTab(MainTab.DIALPAD) },
+                                onClearMissedAlerts = viewModel::clearMissedCallNotifications
                             )
 
                             MainTab.CONTACTS -> ContactsScreen(
@@ -821,7 +858,20 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                 onSaveQuickResponses = viewModel::saveQuickResponses,
                                 onSetSpeedDial = viewModel::setSpeedDial,
                                 onEmergencyDial = { num -> viewModel.placeSimCall(num, "Emergency $num") },
-                                onNearbyPlacesSearch = ::openNearbyPlaces
+                                onNearbyPlacesSearch = ::openNearbyPlaces,
+                                onAnnounceModeChange = viewModel::setAnnounceCallerMode,
+                                onAnnounceRepeatToggle = viewModel::setAnnounceRepeat,
+                                onAnnounceMissedToggle = viewModel::setAnnounceMissedCalls,
+                                onFlashAlertToggle = viewModel::setFlashOnIncomingCall,
+                                onBlockUnknownToggle = viewModel::setBlockUnknownNumbers,
+                                onBlockPrivateToggle = viewModel::setBlockPrivateNumbers,
+                                onAutoAnswerSecondsChange = viewModel::setAutoAnswerSeconds,
+                                onAutoRedialBusyToggle = viewModel::setAutoRedialOnBusy,
+                                onRecordingAnnounceToggle = viewModel::setCallRecordingAnnouncement,
+                                onAutoRouteBluetoothToggle = viewModel::setAutoRouteBluetooth,
+                                onLargeCallButtonsToggle = viewModel::setLargeCallButtons,
+                                onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
+                                onNotify = viewModel::emitMessage
                             )
                         }
                     }
@@ -861,9 +911,11 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             } else {
                 ActiveCallScreen(
                     callState = activeCall,
+                    largeButtons = preferences.largeCallButtons,
                     onToggleMute = viewModel::toggleMute,
                     onToggleKeypad = viewModel::toggleInCallKeypad,
                     onToggleSpeaker = viewModel::toggleSpeaker,
+                    onToggleBluetooth = viewModel::toggleBluetooth,
                     onToggleHold = viewModel::toggleHold,
                     onToggleRecording = viewModel::toggleRecording,
                     onSendDtmf = viewModel::sendInCallDtmf,
