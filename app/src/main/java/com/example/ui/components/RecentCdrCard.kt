@@ -74,11 +74,11 @@ fun CallLogEntity.toCdrRecord(activeSipUsername: String?): CdrRecord {
     val fmt = SimpleDateFormat("dd/MM/yyyy, HH:mm:ss", Locale.US)
     val sipUser = activeSipUsername?.takeIf { it.isNotBlank() } ?: accountLabel.ifBlank { "SIP" }
     val caller = when (directionEnum) {
-        CallDirection.INCOMING, CallDirection.MISSED -> phoneNumber
+        CallDirection.INCOMING, CallDirection.MISSED, CallDirection.BLOCKED -> phoneNumber
         CallDirection.OUTGOING -> sipUser
     }
     val callee = when (directionEnum) {
-        CallDirection.INCOMING, CallDirection.MISSED -> sipUser
+        CallDirection.INCOMING, CallDirection.MISSED, CallDirection.BLOCKED -> sipUser
         CallDirection.OUTGOING -> phoneNumber
     }
     val mm = (durationSeconds / 60).coerceAtLeast(0)
@@ -87,6 +87,7 @@ fun CallLogEntity.toCdrRecord(activeSipUsername: String?): CdrRecord {
     val costStr = formatCurrency(cost, currencySymbol)
     val statusStr = when {
         durationSeconds > 0 -> "COMPLETED"
+        directionEnum == CallDirection.BLOCKED -> "BLOCKED"
         directionEnum == CallDirection.MISSED -> "MISSED"
         else -> "FAILED"
     }

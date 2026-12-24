@@ -113,7 +113,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
      * 450ms playback watchdogs, Ringtone fallback, and synthesized AudioTrack classic bell fallback.
      * Strictly respects ringer mode (Silent/Vibrate).
      */
-    fun startIncomingRingtone() {
+    fun startIncomingRingtone(vibrateEnabled: Boolean = true) {
         if (isIncomingRinging) return
         stopAllCallTones()
         val ctx = context ?: return
@@ -157,7 +157,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
             }
         }
 
-        if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
+        if (vibrateEnabled && ringerMode != AudioManager.RINGER_MODE_SILENT) {
             runCatching {
                 val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator

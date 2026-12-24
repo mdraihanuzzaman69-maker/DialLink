@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -411,13 +412,15 @@ private fun CallLogRow(
     onCallClick: () -> Unit
 ) {
     val isMissed = log.directionEnum == CallDirection.MISSED
+    val isBlocked = log.directionEnum == CallDirection.BLOCKED
     val directionIcon = when (log.directionEnum) {
         CallDirection.INCOMING -> Icons.AutoMirrored.Filled.CallReceived
         CallDirection.OUTGOING -> Icons.AutoMirrored.Filled.CallMade
         CallDirection.MISSED -> Icons.AutoMirrored.Filled.CallMissed
+        CallDirection.BLOCKED -> Icons.Filled.Block
     }
     val directionTint = when (log.directionEnum) {
-        CallDirection.MISSED -> MissedRed
+        CallDirection.MISSED, CallDirection.BLOCKED -> MissedRed
         CallDirection.INCOMING -> EmeraldPrimary
         CallDirection.OUTGOING -> MaterialTheme.colorScheme.primary
     }
@@ -425,8 +428,9 @@ private fun CallLogRow(
         CallDirection.INCOMING -> "Received"
         CallDirection.OUTGOING -> "Outgoing"
         CallDirection.MISSED -> "Missed call"
+        CallDirection.BLOCKED -> "Blocked"
     }
-    val durationPart = if (log.durationSeconds > 0 && !isMissed) {
+    val durationPart = if (log.durationSeconds > 0 && !isMissed && !isBlocked) {
         " • ${formatShortDuration(log.durationSeconds)}"
     } else {
         ""

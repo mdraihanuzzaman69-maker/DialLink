@@ -498,11 +498,43 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     private suspend fun handleIncomingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {
+        val prefs = prefsRepo.preferences.first()
+        val contact = repository.findContactByNumber(invite.callerNumber)
+        val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
+
+        // Block-list auto-reject: send 603 Decline immediately without ringing
+        if (PreferencesRepository.matchesNumber(invite.callerNumber, prefs.blockedNumbers)) {
+            lastDeclinedCallId = invite.callId
+            lastDeclinedAtMs = System.currentTimeMillis()
+            sipEngine.declineIncomingInvite(invite)
+            appendSipTrace("BLOCKED ${invite.callerNumber}")
+            notificationHelper.showBlockedCallNotification(invite.callerNumber, resolvedName)
+            repository.insertCallLog(
+                CallLogEntity(
+                    displayName = resolvedName,
+                    phoneNumber = invite.callerNumber,
+                    direction = CallDirection.BLOCKED.name,
+                    callType = CallTransportType.SIP.name,
+                    timestamp = System.currentTimeMillis(),
+                    durationSeconds = 0,
+                    accountId = account.id,
+                    accountLabel = account.label,
+                    codecUsed = invite.remoteSdp?.codec?.displayName ?: account.preferredCodec,
+                    cost = 0.0,
+                    currencySymbol = account.currencySymbol
+                )
+            )
+            return
+        }
+
+        val isLikelySpam = prefs.spamProtectionEnabled && (
+            PreferencesRepository.matchesNumber(invite.callerNumber, prefs.spamNumbers) ||
+                PreferencesRepository.isHeuristicSpam(invite.callerNumber)
+            )
+
         pendingIncomingInvite = invite
         currentCallIsIncoming = true
         currentCallStartedAt = System.currentTimeMillis()
-        val contact = repository.findContactByNumber(invite.callerNumber)
-        val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
         val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(account.preferredCodec)
 
         sipEngine.sendIncomingRinging(invite)
@@ -526,12 +558,13 @@ class SipCallManager private constructor(private val appContext: Context) {
             phoneNumber = invite.callerNumber,
             transportLabel = account.transport,
             codecLabel = codec.displayName,
-            statusText = "Incoming SIP call…",
+            statusText = if (isLikelySpam) "Suspected spam" else "Incoming SIP call…",
             accountId = account.id,
             accountLabel = account.label,
             ratePerMinute = account.ratePerMinute,
             currencySymbol = account.currencySymbol,
-            showFullScreenIncoming = showFullScreen
+            showFullScreenIncoming = showFullScreen,
+            isLikelySpam = isLikelySpam
         )
 
         if (showFullScreen) {
@@ -542,13 +575,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerName = resolvedName,
                 callerNumber = invite.callerNumber,
                 accountLabel = account.label.ifBlank { "Dial Sip" },
-                headsUpWithRingtone = useHeadsUpChannel
+                headsUpWithRingtone = useHeadsUpChannel,
+                isLikelySpam = isLikelySpam
             )
         }
         if (useHeadsUpChannel) {
             tonePlayer.stopIncomingRingtone()
         } else {
-            tonePlayer.startIncomingRingtone()
+            tonePlayer.startIncomingRingtone(vibrateEnabled = prefs.vibrateOnRing)
         }
 
         // Keep mobile carrier NAT pinhole hot while ringing so server CANCEL/BYE arrives instantaneously
@@ -573,14 +607,16 @@ class SipCallManager private constructor(private val appContext: Context) {
             }
         }
 
-        scope.launch {
-            val info = CallerInfoLookup.lookupLabel(invite.callerNumber)
-            if (!info.isNullOrBlank()) {
-                _activeCall.update { curr ->
-                    if (curr.phoneNumber == invite.callerNumber && curr.phase != CallPhase.IDLE) {
-                        curr.copy(callerInfoLabel = info)
-                    } else {
-                        curr
+        if (prefs.callerIdEnabled) {
+            scope.launch {
+                val info = CallerInfoLookup.lookupLabel(invite.callerNumber)
+                if (!info.isNullOrBlank()) {
+                    _activeCall.update { curr ->
+                        if (curr.phoneNumber == invite.callerNumber && curr.phase != CallPhase.IDLE) {
+                            curr.copy(callerInfoLabel = info)
+                        } else {
+                            curr
+                        }
                     }
                 }
             }
@@ -620,10 +656,16 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerName = curr.displayName.ifBlank { curr.phoneNumber },
                 callerNumber = curr.phoneNumber,
                 accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
-                headsUpWithRingtone = false
+                headsUpWithRingtone = false,
+                isLikelySpam = curr.isLikelySpam
             )
         }
-        tonePlayer.startIncomingRingtone()
+        scope.launch {
+            val vibrate = prefsRepo.preferences.first().vibrateOnRing
+            if (pendingIncomingInvite != null && _activeCall.value.phase == CallPhase.INCOMING) {
+                tonePlayer.startIncomingRingtone(vibrateEnabled = vibrate)
+            }
+        }
     }
 
     @SuppressLint("InvalidWakeLockTag")
@@ -762,6 +804,9 @@ class SipCallManager private constructor(private val appContext: Context) {
             if (prefsRepo.preferences.first().autoRecordCalls) {
                 val path = rtpSession.startRecording(invite.callerNumber)
                 _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
+                if (path != null) {
+                    notificationHelper.showRecordingNotification(_activeCall.value.displayName.ifBlank { invite.callerNumber })
+                }
             }
             startDurationTimer()
         }
@@ -835,15 +880,29 @@ class SipCallManager private constructor(private val appContext: Context) {
             ?: if (activeAcc.transport.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
         val callAccount = activeAcc.copy(transport = effectiveTransport)
         scope.launch {
-            val contactMatch = repository.findContactByNumber(clean)
+            val prefs = prefsRepo.preferences.first()
+            val formattedNumber = if (
+                prefs.assistedDialingEnabled &&
+                prefs.defaultCountryCode.isNotBlank() &&
+                clean.startsWith("0") &&
+                !clean.startsWith("00") &&
+                clean.length >= 9 &&
+                clean.all { it.isDigit() }
+            ) {
+                prefs.defaultCountryCode + clean.drop(1)
+            } else {
+                clean
+            }
+            val contactMatch = repository.findContactByNumber(formattedNumber)
+                ?: repository.findContactByNumber(clean)
             val resolvedName = displayName?.takeIf { it.isNotBlank() }
                 ?: contactMatch?.name
-                ?: clean
+                ?: formattedNumber
 
             _activeCall.value = ActiveCallState(
                 phase = CallPhase.CONNECTING,
                 displayName = resolvedName,
-                phoneNumber = clean,
+                phoneNumber = formattedNumber,
                 transportLabel = effectiveTransport,
                 codecLabel = codec.displayName,
                 statusText = "Calling…",
@@ -874,7 +933,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 var earlyMediaStarted = false
                 val result = sipEngine.placeInvite(
                     account = callAccount,
-                    destination = clean,
+                    destination = formattedNumber,
                     localRtpPort = localRtpPort,
                     preferredCodec = codec,
                     onDialogCreated = { dialog ->
@@ -942,9 +1001,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                                 hasMicPermission = hasMicPermission
                             )
                         }
-                        if (prefsRepo.preferences.first().autoRecordCalls) {
-                            val path = rtpSession.startRecording(clean)
+                        if (prefs.autoRecordCalls) {
+                            val path = rtpSession.startRecording(formattedNumber)
                             _activeCall.update { it.copy(isRecording = path != null, recordingPath = path) }
+                            if (path != null) {
+                                notificationHelper.showRecordingNotification(resolvedName)
+                            }
                         }
                         startDurationTimer()
                     },
@@ -1094,11 +1156,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         val current = _activeCall.value
         if (current.isRecording) {
             val savedPath = rtpSession.stopRecording()
+            notificationHelper.cancelRecordingNotification()
             _activeCall.update { it.copy(isRecording = false, recordingPath = savedPath ?: it.recordingPath) }
             _snackbarMessage.tryEmit("Call recording saved")
         } else {
             val path = rtpSession.startRecording(current.phoneNumber)
             if (path != null) {
+                notificationHelper.showRecordingNotification(current.displayName.ifBlank { current.phoneNumber })
                 _activeCall.update { it.copy(isRecording = true, recordingPath = path) }
                 _snackbarMessage.tryEmit("Recording started")
             } else {

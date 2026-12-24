@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 25,
-  "latestVersionName": "3.4",
-  "minSupportedVersionCode": 25,
+  "latestVersionCode": 26,
+  "latestVersionName": "3.5",
+  "minSupportedVersionCode": 26,
   "forceUpdate": true,
-  "message": "Fixed unlocked heads-up call pop-up staying stuck after remote hangup (removed FLAG_NO_CLEAR, added 40s system timeout & multi-step force-cancel flush), instant UI dismissal, and Google Phone-style Call back button on missed call alerts.",
+  "message": "Google Phone feature upgrade: Caller ID & Spam protection, Blocked numbers auto-reject, Quick SMS responses on incoming calls, Speed dial (keys 2-9) & Voicemail (key 1), Contact Details/Edit/Delete/SMS, Call Recording notification, Assisted Dialing, Emergency calling & Nearby places search.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

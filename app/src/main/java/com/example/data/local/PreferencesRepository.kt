@@ -24,7 +24,26 @@ data class AppPreferences(
     val dtmfTonesEnabled: Boolean = true,
     val autoRecordCalls: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
-    val accentPreset: Int = 0
+    val accentPreset: Int = 0,
+    val callerIdEnabled: Boolean = true,
+    val spamProtectionEnabled: Boolean = true,
+    val vibrateOnRing: Boolean = true,
+    val hapticDialpad: Boolean = true,
+    val assistedDialingEnabled: Boolean = false,
+    val defaultCountryCode: String = "+880",
+    val voicemailNumber: String = "*97",
+    val lastNameFirst: Boolean = false,
+    val blockedNumbers: Set<String> = emptySet(),
+    val spamNumbers: Set<String> = emptySet(),
+    val quickResponses: List<String> = DEFAULT_QUICK_RESPONSES,
+    val speedDialMap: Map<Int, String> = emptyMap()
+)
+
+val DEFAULT_QUICK_RESPONSES = listOf(
+    "Can't talk right now. What's up?",
+    "I'll call you right back.",
+    "I'm in a meeting, text me please.",
+    "Can I call you later?"
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -35,19 +54,52 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_RECORD = booleanPreferencesKey("auto_record")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val CALLER_ID_ENABLED = booleanPreferencesKey("caller_id_enabled")
+        val SPAM_PROTECTION_ENABLED = booleanPreferencesKey("spam_protection_enabled")
+        val VIBRATE_ON_RING = booleanPreferencesKey("vibrate_on_ring")
+        val HAPTIC_DIALPAD = booleanPreferencesKey("haptic_dialpad")
+        val ASSISTED_DIALING_ENABLED = booleanPreferencesKey("assisted_dialing_enabled")
+        val DEFAULT_COUNTRY_CODE = stringPreferencesKey("default_country_code")
+        val VOICEMAIL_NUMBER = stringPreferencesKey("voicemail_number")
+        val LAST_NAME_FIRST = booleanPreferencesKey("last_name_first")
+        val BLOCKED_NUMBERS = stringPreferencesKey("blocked_numbers")
+        val SPAM_NUMBERS = stringPreferencesKey("spam_numbers")
+        val QUICK_RESPONSES = stringPreferencesKey("quick_responses")
+        val SPEED_DIAL = stringPreferencesKey("speed_dial")
     }
 
     val preferences: Flow<AppPreferences> = context.dialLinkPrefs.data.map { prefs ->
         val themeStr = prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name
         val theme = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.LIGHT)
         val preset = prefs[Keys.ACCENT_PRESET]?.toIntOrNull() ?: 0
+        val blocked = decodeSet(prefs[Keys.BLOCKED_NUMBERS])
+        val spam = decodeSet(prefs[Keys.SPAM_NUMBERS])
+        val quick = prefs[Keys.QUICK_RESPONSES]
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_QUICK_RESPONSES
+        val speedDial = decodeSpeedDial(prefs[Keys.SPEED_DIAL])
         AppPreferences(
             currencySymbol = prefs[Keys.CURRENCY_SYMBOL] ?: "৳",
             defaultCodec = prefs[Keys.DEFAULT_CODEC] ?: "PCMU",
             dtmfTonesEnabled = prefs[Keys.DTMF_TONES] ?: true,
             autoRecordCalls = prefs[Keys.AUTO_RECORD] ?: false,
             themeMode = theme,
-            accentPreset = preset
+            accentPreset = preset,
+            callerIdEnabled = prefs[Keys.CALLER_ID_ENABLED] ?: true,
+            spamProtectionEnabled = prefs[Keys.SPAM_PROTECTION_ENABLED] ?: true,
+            vibrateOnRing = prefs[Keys.VIBRATE_ON_RING] ?: true,
+            hapticDialpad = prefs[Keys.HAPTIC_DIALPAD] ?: true,
+            assistedDialingEnabled = prefs[Keys.ASSISTED_DIALING_ENABLED] ?: false,
+            defaultCountryCode = prefs[Keys.DEFAULT_COUNTRY_CODE] ?: "+880",
+            voicemailNumber = prefs[Keys.VOICEMAIL_NUMBER] ?: "*97",
+            lastNameFirst = prefs[Keys.LAST_NAME_FIRST] ?: false,
+            blockedNumbers = blocked,
+            spamNumbers = spam,
+            quickResponses = quick,
+            speedDialMap = speedDial
         )
     }
 
@@ -73,5 +125,129 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun cycleAccentPreset(current: Int) {
         context.dialLinkPrefs.edit { it[Keys.ACCENT_PRESET] = ((current + 1) % 3).toString() }
+    }
+
+    suspend fun setCallerIdEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.CALLER_ID_ENABLED] = enabled }
+    }
+
+    suspend fun setSpamProtectionEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.SPAM_PROTECTION_ENABLED] = enabled }
+    }
+
+    suspend fun setVibrateOnRing(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.VIBRATE_ON_RING] = enabled }
+    }
+
+    suspend fun setHapticDialpad(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.HAPTIC_DIALPAD] = enabled }
+    }
+
+    suspend fun setAssistedDialingEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.ASSISTED_DIALING_ENABLED] = enabled }
+    }
+
+    suspend fun setDefaultCountryCode(code: String) {
+        val clean = code.trim().let { if (it.startsWith("+") || it.isEmpty()) it else "+$it" }
+        context.dialLinkPrefs.edit { it[Keys.DEFAULT_COUNTRY_CODE] = clean }
+    }
+
+    suspend fun setVoicemailNumber(number: String) {
+        context.dialLinkPrefs.edit { it[Keys.VOICEMAIL_NUMBER] = number.trim() }
+    }
+
+    suspend fun setLastNameFirst(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.LAST_NAME_FIRST] = enabled }
+    }
+
+    suspend fun blockNumber(rawNumber: String) {
+        val norm = normalizeKey(rawNumber)
+        if (norm.isBlank()) return
+        context.dialLinkPrefs.edit { prefs ->
+            val current = decodeSet(prefs[Keys.BLOCKED_NUMBERS]).toMutableSet()
+            current.add(norm)
+            prefs[Keys.BLOCKED_NUMBERS] = encodeSet(current)
+        }
+    }
+
+    suspend fun unblockNumber(rawNumber: String) {
+        val norm = normalizeKey(rawNumber)
+        context.dialLinkPrefs.edit { prefs ->
+            val current = decodeSet(prefs[Keys.BLOCKED_NUMBERS]).toMutableSet()
+            current.removeAll { it == norm || (norm.length >= 7 && it.takeLast(10) == norm.takeLast(10)) }
+            prefs[Keys.BLOCKED_NUMBERS] = encodeSet(current)
+        }
+    }
+
+    suspend fun markSpam(rawNumber: String, isSpam: Boolean) {
+        val norm = normalizeKey(rawNumber)
+        if (norm.isBlank()) return
+        context.dialLinkPrefs.edit { prefs ->
+            val current = decodeSet(prefs[Keys.SPAM_NUMBERS]).toMutableSet()
+            if (isSpam) {
+                current.add(norm)
+            } else {
+                current.removeAll { it == norm || (norm.length >= 7 && it.takeLast(10) == norm.takeLast(10)) }
+            }
+            prefs[Keys.SPAM_NUMBERS] = encodeSet(current)
+        }
+    }
+
+    suspend fun saveQuickResponses(responses: List<String>) {
+        val clean = responses.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        context.dialLinkPrefs.edit { prefs ->
+            prefs[Keys.QUICK_RESPONSES] = clean.ifEmpty { DEFAULT_QUICK_RESPONSES }.joinToString("\n")
+        }
+    }
+
+    suspend fun setSpeedDial(digit: Int, phoneNumber: String) {
+        if (digit !in 2..9) return
+        val clean = phoneNumber.trim()
+        context.dialLinkPrefs.edit { prefs ->
+            val current = decodeSpeedDial(prefs[Keys.SPEED_DIAL]).toMutableMap()
+            if (clean.isBlank()) {
+                current.remove(digit)
+            } else {
+                current[digit] = clean
+            }
+            prefs[Keys.SPEED_DIAL] = current.entries.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value}" }
+        }
+    }
+
+    private fun decodeSet(raw: String?): Set<String> =
+        raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+
+    private fun encodeSet(set: Set<String>): String =
+        set.filter { it.isNotBlank() }.sorted().joinToString(",")
+
+    private fun decodeSpeedDial(raw: String?): Map<Int, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val map = mutableMapOf<Int, String>()
+        raw.split(";").forEach { entry ->
+            val k = entry.substringBefore("=").toIntOrNull()
+            val v = entry.substringAfter("=", "").trim()
+            if (k != null && k in 2..9 && v.isNotBlank()) map[k] = v
+        }
+        return map
+    }
+
+    companion object {
+        fun normalizeKey(raw: String): String = raw.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+
+        fun matchesNumber(target: String, set: Set<String>): Boolean {
+            val norm = normalizeKey(target)
+            if (norm.isBlank()) return false
+            val targetTail = norm.filter { it.isDigit() }.takeLast(10)
+            return set.any { item ->
+                val itemNorm = normalizeKey(item)
+                itemNorm == norm || (targetTail.length >= 7 && itemNorm.filter { it.isDigit() }.takeLast(10) == targetTail)
+            }
+        }
+
+        fun isHeuristicSpam(rawNumber: String): Boolean {
+            val digits = rawNumber.filter { it.isDigit() }
+            if (digits.length in 1..3 && rawNumber != "999" && rawNumber != "112" && rawNumber != "911") return false
+            return digits.length >= 7 && digits.toSet().size == 1 // e.g., 0000000 / 1111111
+        }
     }
 }

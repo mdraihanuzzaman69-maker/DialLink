@@ -73,6 +73,7 @@ import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
 import com.example.ui.components.CdrRecord
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GooglePhoneSettingsCard
 import com.example.ui.components.RecentCdrCard
 import com.example.ui.components.formatCurrency
 import com.example.ui.components.formatMinutesSeconds
@@ -123,6 +124,20 @@ fun BalancesScreen(
     onDtmfToggle: (Boolean) -> Unit,
     onAutoRecordToggle: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onCallerIdToggle: (Boolean) -> Unit = {},
+    onSpamProtectionToggle: (Boolean) -> Unit = {},
+    onVibrateOnRingToggle: (Boolean) -> Unit = {},
+    onHapticDialpadToggle: (Boolean) -> Unit = {},
+    onAssistedDialingToggle: (Boolean) -> Unit = {},
+    onCountryCodeChange: (String) -> Unit = {},
+    onVoicemailNumberChange: (String) -> Unit = {},
+    onLastNameFirstToggle: (Boolean) -> Unit = {},
+    onBlockNumber: (String) -> Unit = {},
+    onUnblockNumber: (String) -> Unit = {},
+    onSaveQuickResponses: (List<String>) -> Unit = {},
+    onSetSpeedDial: (Int, String) -> Unit = { _, _ -> },
+    onEmergencyDial: (String) -> Unit = {},
+    onNearbyPlacesSearch: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var topUpTarget by remember { mutableStateOf<SipAccountEntity?>(null) }
@@ -274,6 +289,27 @@ fun BalancesScreen(
                 onDtmfToggle = onDtmfToggle,
                 onAutoRecordToggle = onAutoRecordToggle,
                 onThemeModeChange = onThemeModeChange
+            )
+        }
+
+        // Google Phone Features, Caller ID, Spam, Blocked Numbers, Speed Dial & Safety
+        item(key = "google_phone_settings_card") {
+            GooglePhoneSettingsCard(
+                preferences = preferences,
+                onCallerIdToggle = onCallerIdToggle,
+                onSpamProtectionToggle = onSpamProtectionToggle,
+                onVibrateOnRingToggle = onVibrateOnRingToggle,
+                onHapticDialpadToggle = onHapticDialpadToggle,
+                onAssistedDialingToggle = onAssistedDialingToggle,
+                onCountryCodeChange = onCountryCodeChange,
+                onVoicemailNumberChange = onVoicemailNumberChange,
+                onLastNameFirstToggle = onLastNameFirstToggle,
+                onBlockNumber = onBlockNumber,
+                onUnblockNumber = onUnblockNumber,
+                onSaveQuickResponses = onSaveQuickResponses,
+                onSetSpeedDial = onSetSpeedDial,
+                onEmergencyDial = onEmergencyDial,
+                onNearbyPlacesSearch = onNearbyPlacesSearch
             )
         }
     }

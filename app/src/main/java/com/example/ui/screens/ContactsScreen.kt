@@ -75,10 +75,12 @@ fun ContactsScreen(
     activeFilter: ContactsFilter,
     hasContactsPermission: Boolean,
     showPermissionBanner: Boolean,
+    lastNameFirst: Boolean = false,
     onSearchChange: (String) -> Unit,
     onFilterChange: (ContactsFilter) -> Unit,
     onToggleFavorite: (ContactEntity) -> Unit,
     onCallClick: (String, String?) -> Unit,
+    onContactClick: (ContactEntity) -> Unit = { onCallClick(it.phoneNumber, it.name) },
     onRequestContactsPermission: () -> Unit,
     onSyncContacts: () -> Unit,
     onAddContact: (String, String, Boolean) -> Unit,
@@ -88,11 +90,13 @@ fun ContactsScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    val groupedContacts = remember(contacts) {
-        contacts.groupBy { contact ->
-            val first = contact.name.trim().firstOrNull()?.uppercaseChar() ?: '#'
-            if (first.isLetter()) first.toString() else "#"
-        }.toSortedMap()
+    val groupedContacts = remember(contacts, lastNameFirst) {
+        contacts
+            .sortedBy { displayContactName(it.name, lastNameFirst).lowercase() }
+            .groupBy { contact ->
+                val first = displayContactName(contact.name, lastNameFirst).trim().firstOrNull()?.uppercaseChar() ?: '#'
+                if (first.isLetter()) first.toString() else "#"
+            }.toSortedMap()
     }
 
     val alphabet = remember { ('A'..'Z').map { it.toString() } }
@@ -320,7 +324,9 @@ fun ContactsScreen(
                     items(list, key = { it.id }) { contact ->
                         ContactListRow(
                             contact = contact,
+                            displayName = displayContactName(contact.name, lastNameFirst),
                             onToggleFavorite = { onToggleFavorite(contact) },
+                            onRowClick = { onContactClick(contact) },
                             onCallClick = { onCallClick(contact.phoneNumber, contact.name) }
                         )
                     }
@@ -374,16 +380,24 @@ fun ContactsScreen(
     }
 }
 
+private fun displayContactName(name: String, lastNameFirst: Boolean): String {
+    if (!lastNameFirst) return name
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return if (parts.size >= 2) "${parts.last()}, ${parts.dropLast(1).joinToString(" ")}" else name
+}
+
 @Composable
 private fun ContactListRow(
     contact: ContactEntity,
+    displayName: String,
     onToggleFavorite: () -> Unit,
+    onRowClick: () -> Unit,
     onCallClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCallClick)
+            .clickable(onClick = onRowClick)
             .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
             .testTag("contact_row_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
@@ -392,7 +406,7 @@ private fun ContactListRow(
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = contact.name,
+                text = displayName,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,

@@ -100,6 +100,23 @@ class DialLinkRepository(private val dao: DialLinkDao) {
         }
     }
 
+    suspend fun updateContact(
+        contact: ContactEntity,
+        newName: String,
+        newPhoneNumber: String,
+        isFavorite: Boolean
+    ) {
+        val cleanPhone = newPhoneNumber.trim().ifEmpty { contact.phoneNumber }
+        dao.updateContact(
+            contact.copy(
+                name = newName.trim().ifEmpty { cleanPhone },
+                phoneNumber = cleanPhone,
+                normalizedNumber = normalizePhoneNumber(cleanPhone),
+                isFavorite = isFavorite
+            )
+        )
+    }
+
     suspend fun toggleFavorite(contact: ContactEntity) {
         dao.setContactFavorite(contact.id, !contact.isFavorite)
     }

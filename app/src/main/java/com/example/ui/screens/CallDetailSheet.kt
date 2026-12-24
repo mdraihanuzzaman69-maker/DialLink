@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
@@ -60,10 +63,15 @@ import java.io.File
 fun CallDetailSheet(
     log: CallLogEntity,
     isFavorite: Boolean,
+    isBlocked: Boolean = false,
+    isSpam: Boolean = false,
     onDismiss: () -> Unit,
     onSipCall: () -> Unit,
     onSimCall: () -> Unit,
+    onMessage: () -> Unit = {},
     onToggleFavorite: () -> Unit,
+    onToggleBlock: () -> Unit = {},
+    onToggleSpam: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -112,7 +120,7 @@ fun CallDetailSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = onSipCall,
@@ -121,8 +129,8 @@ fun CallDetailSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Filled.Call, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_call_sip))
+                    Spacer(Modifier.width(5.dp))
+                    Text("SIP")
                 }
                 OutlinedButton(
                     onClick = onSimCall,
@@ -130,8 +138,17 @@ fun CallDetailSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Filled.SimCard, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_call_sim))
+                    Spacer(Modifier.width(5.dp))
+                    Text("SIM")
+                }
+                OutlinedButton(
+                    onClick = onMessage,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.ChatBubbleOutline, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("SMS")
                 }
             }
 
@@ -213,6 +230,37 @@ fun CallDetailSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = onToggleBlock) {
+                    Icon(
+                        imageVector = Icons.Filled.Block,
+                        contentDescription = null,
+                        tint = if (isBlocked) EmeraldPrimary else MissedRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isBlocked) "Unblock" else "Block number",
+                        color = if (isBlocked) EmeraldPrimary else MissedRed
+                    )
+                }
+                TextButton(onClick = onToggleSpam) {
+                    Icon(
+                        imageVector = Icons.Filled.Report,
+                        contentDescription = null,
+                        tint = if (isSpam) EmeraldPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isSpam) "Not spam" else "Report spam",
+                        color = if (isSpam) EmeraldPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween

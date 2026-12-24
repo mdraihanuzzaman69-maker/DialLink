@@ -77,6 +77,9 @@ fun DialpadScreen(
     dialedNumber: String,
     matchingContacts: List<ContactEntity>,
     accounts: List<SipAccountEntity>,
+    voicemailNumber: String = "*97",
+    speedDialMap: Map<Int, String> = emptyMap(),
+    hapticEnabled: Boolean = true,
     onDigitPress: (Char) -> Unit,
     onSetNumber: (String) -> Unit,
     onBackspace: () -> Unit,
@@ -85,6 +88,7 @@ fun DialpadScreen(
     onSimCall: (String, String?) -> Unit,
     onSelectAccount: (Long) -> Unit,
     onOpenAddAccount: () -> Unit,
+    onSpeedDialUnassigned: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeAccount = remember(accounts) {
@@ -134,7 +138,24 @@ fun DialpadScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Static isolated keypad grid (never recomposes when digits change!)
-                DialpadKeysGrid(onDigitPress = onDigitPress)
+                DialpadKeysGrid(
+                    hapticEnabled = hapticEnabled,
+                    speedDialMap = speedDialMap,
+                    voicemailNumber = voicemailNumber,
+                    onDigitPress = onDigitPress,
+                    onVoicemailCall = {
+                        val vm = voicemailNumber.trim().ifEmpty { "*97" }
+                        onSipCall(vm, "Voicemail")
+                    },
+                    onSpeedDialCall = { digit ->
+                        val assigned = speedDialMap[digit]
+                        if (!assigned.isNullOrBlank()) {
+                            onSipCall(assigned, "Speed Dial #$digit")
+                        } else {
+                            onSpeedDialUnassigned(digit)
+                        }
+                    }
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -380,7 +401,12 @@ private fun DialpadDisplayRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DialpadKeysGrid(
-    onDigitPress: (Char) -> Unit
+    hapticEnabled: Boolean,
+    speedDialMap: Map<Int, String>,
+    voicemailNumber: String,
+    onDigitPress: (Char) -> Unit,
+    onVoicemailCall: () -> Unit,
+    onSpeedDialCall: (Int) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val keyBg = MaterialTheme.colorScheme.surfaceVariant
@@ -399,29 +425,40 @@ private fun DialpadKeysGrid(
             ) {
                 row.forEach { key ->
                     val interaction = remember { MutableInteractionSource() }
-                    val clickMod = if (key.digit == '0') {
+                    val speedDigit = key.digit.digitToIntOrNull()
+                    val hasLongAction = key.digit == '0' || key.digit == '1' || (speedDigit != null && speedDigit in 2..9)
+                    val clickMod = if (hasLongAction) {
                         Modifier.combinedClickable(
                             interactionSource = interaction,
                             indication = ripple(bounded = true, radius = 36.dp),
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onDigitPress('0')
+                                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDigitPress(key.digit)
                             },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDigitPress('+')
+                                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                when (key.digit) {
+                                    '0' -> onDigitPress('+')
+                                    '1' -> onVoicemailCall()
+                                    else -> speedDigit?.let(onSpeedDialCall)
+                                }
                             }
                         )
                     } else {
-                        // Use fast clickable (no long-press wait delay!) for zero-lag taps
                         Modifier.clickable(
                             interactionSource = interaction,
                             indication = ripple(bounded = true, radius = 36.dp),
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDigitPress(key.digit)
                             }
                         )
+                    }
+
+                    val subLabel = when {
+                        key.digit == '1' -> "VM"
+                        speedDigit != null && speedDialMap.containsKey(speedDigit) -> "${key.letters} •"
+                        else -> key.letters
                     }
 
                     Box(
@@ -442,13 +479,13 @@ private fun DialpadKeysGrid(
                                 lineHeight = 28.sp,
                                 color = keyText
                             )
-                            if (key.letters.isNotEmpty()) {
+                            if (subLabel.isNotEmpty()) {
                                 Text(
-                                    text = key.letters,
+                                    text = subLabel,
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    letterSpacing = 1.sp,
-                                    color = subText
+                                    fontWeight = if (key.digit == '1' || (speedDigit != null && speedDialMap.containsKey(speedDigit))) FontWeight.SemiBold else FontWeight.Medium,
+                                    letterSpacing = 0.8.sp,
+                                    color = if (speedDigit != null && speedDialMap.containsKey(speedDigit)) MaterialTheme.colorScheme.primary else subText
                                 )
                             }
                         }

@@ -43,6 +43,9 @@ class CallNotificationHelper(private val context: Context) {
         const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v4"
         const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v3"
         const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
+        const val CHANNEL_BLOCKED_CALLS_ID = "diallink_blocked_calls_v1"
+        const val CHANNEL_SPAM_CALLS_ID = "diallink_spam_calls_v1"
+        const val CHANNEL_RECORDING_ID = "diallink_recording_v1"
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
         const val CHANNEL_SERVICE_STANDBY_ID = "diallink_service_standby_channel"
@@ -53,6 +56,8 @@ class CallNotificationHelper(private val context: Context) {
         private const val INCOMING_CALL_NOTIFICATION_ID = 4102
         private const val CALL_EVENT_NOTIFICATION_ID = 4103
         private const val APP_UPDATE_NOTIFICATION_ID = 4104
+        private const val BLOCKED_CALL_NOTIFICATION_ID = 4105
+        private const val RECORDING_NOTIFICATION_ID = 4106
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
         const val EXTRA_CALL_BACK_NUMBER = "diallink_call_back_number"
@@ -172,9 +177,45 @@ class CallNotificationHelper(private val context: Context) {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
+            val blockedChannel = NotificationChannel(
+                CHANNEL_BLOCKED_CALLS_ID,
+                "Blocked calls",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Silent log notifications for automatically blocked numbers"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+
+            val spamChannel = NotificationChannel(
+                CHANNEL_SPAM_CALLS_ID,
+                "Spam warnings",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Alerts and warnings for suspected spam callers"
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
+            val recordingChannel = NotificationChannel(
+                CHANNEL_RECORDING_ID,
+                "Call recording",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Shows when a SIP call is actively being recorded"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
             nm.createNotificationChannel(incomingHeadsUpChannel)
             nm.createNotificationChannel(incomingFullScreenChannel)
             nm.createNotificationChannel(missedCallChannel)
+            nm.createNotificationChannel(blockedChannel)
+            nm.createNotificationChannel(spamChannel)
+            nm.createNotificationChannel(recordingChannel)
             nm.createNotificationChannel(outgoingAlertChannel)
             nm.createNotificationChannel(activeChannel)
             nm.createNotificationChannel(serviceChannel)
@@ -284,15 +325,18 @@ class CallNotificationHelper(private val context: Context) {
         callerName: String,
         callerNumber: String,
         accountLabel: String = "Dial Sip",
-        headsUpWithRingtone: Boolean = true
+        headsUpWithRingtone: Boolean = true,
+        isLikelySpam: Boolean = false
     ) {
         if (!canPostNotifications()) return
         val via = accountLabel.ifBlank { "Dial Sip" }
-        val displayTitle = callerName.ifBlank { callerNumber }
-        val subtitle = if (callerName != callerNumber && callerName.isNotBlank()) {
-            "Incoming call via $via • $callerNumber"
-        } else {
-            "Incoming call via $via"
+        val baseTitle = callerName.ifBlank { callerNumber }
+        val displayTitle = if (isLikelySpam) "Suspected spam • $baseTitle" else baseTitle
+        val subtitle = when {
+            isLikelySpam -> "Warning: Likely spam caller via $via • $callerNumber"
+            callerName != callerNumber && callerName.isNotBlank() ->
+                "Incoming call via $via • $callerNumber"
+            else -> "Incoming call via $via"
         }
         val openIncomingIntent = activityPendingIntent(ACTION_OPEN_INCOMING_CALL, requestCode = 14)
         val fullScreenIntent = activityPendingIntent(action = null, requestCode = 15)
@@ -454,8 +498,56 @@ class CallNotificationHelper(private val context: Context) {
 
     fun cancelActiveCallNotification() {
         cancelIncomingCallNotification()
+        cancelRecordingNotification()
         runCatching {
             NotificationManagerCompat.from(context).cancel(ACTIVE_CALL_NOTIFICATION_ID)
+        }
+    }
+
+    fun showBlockedCallNotification(callerNumber: String, callerName: String = "") {
+        if (!canPostNotifications()) return
+        val label = callerName.takeIf { it.isNotBlank() && it != callerNumber } ?: callerNumber
+        val notification = NotificationCompat.Builder(context, CHANNEL_BLOCKED_CALLS_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Blocked call • $label")
+            .setContentText("Automatically declined from your blocked list")
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(activityPendingIntent(requestCode = 34))
+            .build()
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.notify(BLOCKED_CALL_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun showRecordingNotification(callerLabel: String) {
+        if (!canPostNotifications()) return
+        val notification = NotificationCompat.Builder(context, CHANNEL_RECORDING_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Recording call • ${callerLabel.ifBlank { "SIP Call" }}")
+            .setContentText("Saved privately on this device")
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(activityPendingIntent(requestCode = 35))
+            .build()
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.notify(RECORDING_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun cancelRecordingNotification() {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.cancel(RECORDING_NOTIFICATION_ID)
+            NotificationManagerCompat.from(context).cancel(RECORDING_NOTIFICATION_ID)
         }
     }
 

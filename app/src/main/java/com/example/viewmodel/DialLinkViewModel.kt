@@ -43,6 +43,7 @@ enum class MainTab {
 enum class HistoryFilter(val label: String) {
     ALL("All"),
     MISSED("Missed"),
+    BLOCKED("Blocked"),
     SIP("SIP"),
     SIM("SIM")
 }
@@ -82,7 +83,8 @@ data class ActiveCallState(
     val dtmfBuffer: String = "",
     val recordingPath: String? = null,
     val callerInfoLabel: String = "",
-    val showFullScreenIncoming: Boolean = false
+    val showFullScreenIncoming: Boolean = false,
+    val isLikelySpam: Boolean = false
 ) {
     val isVisible: Boolean
         get() = phase != CallPhase.IDLE && (phase != CallPhase.INCOMING || showFullScreenIncoming)
@@ -179,6 +181,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             val matchesFilter = when (filter) {
                 HistoryFilter.ALL -> true
                 HistoryFilter.MISSED -> log.directionEnum == CallDirection.MISSED
+                HistoryFilter.BLOCKED -> log.directionEnum == CallDirection.BLOCKED
                 HistoryFilter.SIP -> log.callTypeEnum == CallTransportType.SIP
                 HistoryFilter.SIM -> log.callTypeEnum == CallTransportType.SIM
             }
@@ -646,6 +649,14 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateContact(contact: ContactEntity, newName: String, newPhoneNumber: String, isFavorite: Boolean) {
+        if (newPhoneNumber.isBlank()) return
+        viewModelScope.launch {
+            repository.updateContact(contact, newName, newPhoneNumber, isFavorite)
+            callManager.emitMessage("Contact updated")
+        }
+    }
+
     fun toggleFavorite(contact: ContactEntity) {
         viewModelScope.launch { repository.toggleFavorite(contact) }
     }
@@ -695,6 +706,79 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             val next = if (preferences.value.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
             prefsRepo.setThemeMode(next)
         }
+    }
+
+    fun setCallerIdEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCallerIdEnabled(enabled) }
+    }
+
+    fun setSpamProtectionEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSpamProtectionEnabled(enabled) }
+    }
+
+    fun setVibrateOnRing(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setVibrateOnRing(enabled) }
+    }
+
+    fun setHapticDialpad(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setHapticDialpad(enabled) }
+    }
+
+    fun setAssistedDialingEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAssistedDialingEnabled(enabled) }
+    }
+
+    fun setDefaultCountryCode(code: String) {
+        viewModelScope.launch { prefsRepo.setDefaultCountryCode(code) }
+    }
+
+    fun setVoicemailNumber(number: String) {
+        viewModelScope.launch { prefsRepo.setVoicemailNumber(number) }
+    }
+
+    fun setLastNameFirst(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setLastNameFirst(enabled) }
+    }
+
+    fun blockNumber(number: String) {
+        viewModelScope.launch {
+            prefsRepo.blockNumber(number)
+            callManager.emitMessage("Blocked $number")
+        }
+    }
+
+    fun unblockNumber(number: String) {
+        viewModelScope.launch {
+            prefsRepo.unblockNumber(number)
+            callManager.emitMessage("Unblocked $number")
+        }
+    }
+
+    fun markSpam(number: String, isSpam: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.markSpam(number, isSpam)
+            callManager.emitMessage(if (isSpam) "Marked $number as spam" else "Removed $number from spam")
+        }
+    }
+
+    fun saveQuickResponses(responses: List<String>) {
+        viewModelScope.launch {
+            prefsRepo.saveQuickResponses(responses)
+            callManager.emitMessage("Quick responses saved")
+        }
+    }
+
+    fun setSpeedDial(digit: Int, number: String) {
+        viewModelScope.launch {
+            prefsRepo.setSpeedDial(digit, number)
+            callManager.emitMessage(
+                if (number.isBlank()) "Cleared speed dial #$digit" else "Speed dial #$digit set to $number"
+            )
+        }
+    }
+
+    fun emitMessage(message: String) {
+        callManager.emitMessage(message)
     }
 
     fun computeAnalytics(logs: List<CallLogEntity>): CallAnalytics {

@@ -39,13 +39,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Report
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -85,16 +93,24 @@ private val IncomingPillBg = Color(0xFF2B302F)
 private val IncomingAccentMint = Color(0xFF4ADE80)
 private val IncomingSoftRed = Color(0xFFF87171)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IncomingCallScreen(
     callState: ActiveCallState,
+    quickResponses: List<String> = emptyList(),
     onAnswer: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    onSendQuickResponse: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var showQuickReplySheet by remember { mutableStateOf(false) }
     // Back minimizes the screen so the call keeps ringing in the notification bar while unlocking
     BackHandler {
-        (context as? Activity)?.moveTaskToBack(true)
+        if (showQuickReplySheet) {
+            showQuickReplySheet = false
+        } else {
+            (context as? Activity)?.moveTaskToBack(true)
+        }
     }
 
     val callerTitle = callState.displayName.ifBlank { callState.phoneNumber }
@@ -234,6 +250,35 @@ fun IncomingCallScreen(
                 )
             }
 
+            if (callState.isLikelySpam) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MissedRed.copy(alpha = 0.24f),
+                    modifier = Modifier.testTag("incoming_spam_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Report,
+                            contentDescription = "Suspected spam",
+                            tint = IncomingSoftRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Suspected spam caller",
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = IncomingSoftRed
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             // Subtle codec badge
@@ -312,6 +357,37 @@ fun IncomingCallScreen(
 
             Spacer(modifier = Modifier.weight(1.1f))
 
+            if (quickResponses.isNotEmpty()) {
+                Surface(
+                    onClick = { showQuickReplySheet = true },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .padding(bottom = 16.dp)
+                        .testTag("incoming_message_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ChatBubbleOutline,
+                            contentDescription = "Reply with quick message",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Message",
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
             // Google Phone-style Bottom Swipe-or-Tap Pill Control
             IncomingSwipePillControl(
                 phoneWiggle = phoneWiggle,
@@ -321,6 +397,63 @@ fun IncomingCallScreen(
             )
 
             Spacer(modifier = Modifier.height(22.dp))
+        }
+    }
+
+    if (showQuickReplySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showQuickReplySheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF1E2322),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "Decline with quick message",
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    color = Color.White,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+                quickResponses.forEachIndexed { idx, msg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showQuickReplySheet = false
+                                onSendQuickResponse(msg)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp)
+                            .testTag("quick_reply_option_$idx"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = IncomingAccentMint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = msg,
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 15.sp,
+                            color = Color.White
+                        )
+                    }
+                    if (idx < quickResponses.lastIndex) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    }
+                }
+            }
         }
     }
 }

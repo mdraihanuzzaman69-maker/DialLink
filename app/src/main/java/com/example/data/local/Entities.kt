@@ -105,7 +105,8 @@ fun extractPortalHost(rawUrl: String): String {
 enum class CallDirection {
     INCOMING,
     OUTGOING,
-    MISSED
+    MISSED,
+    BLOCKED
 }
 
 enum class CallTransportType {
