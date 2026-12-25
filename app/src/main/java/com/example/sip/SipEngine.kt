@@ -268,11 +268,21 @@ class SipEngine {
             return "TCP"
         } else {
             val current = udpSocket
-            if (current != null && !current.isClosed) {
+            val detectedIp = detectLocalIpv4()
+            val networkIpChanged = detectedIp != "127.0.0.1" &&
+                localIpCache != "127.0.0.1" &&
+                localIpCache.isNotBlank() &&
+                detectedIp != localIpCache
+            if (current != null && !current.isClosed && !networkIpChanged) {
                 if (localIpCache == "127.0.0.1" || localIpCache.isBlank()) {
-                    localIpCache = detectLocalIpv4()
+                    localIpCache = detectedIp
                 }
                 return "UDP"
+            }
+            if (networkIpChanged) {
+                trace("NET IP $localIpCache -> $detectedIp (rebind UDP)")
+                closeSocketsOnly()
+                lastRegisteredAccountId = null
             }
             val created = DatagramSocket(0).apply {
                 soTimeout = 250
@@ -280,7 +290,7 @@ class SipEngine {
             }
             udpSocket = created
             localSipPort = created.localPort
-            localIpCache = detectLocalIpv4()
+            localIpCache = detectedIp
             return "UDP"
         }
     }
@@ -323,9 +333,8 @@ class SipEngine {
     private fun pumpOnce(): Boolean {
         if (!readInProgress.compareAndSet(false, true)) return false
         try {
-            val packet = if (activeTransport == "TCP") readTcpPacket() else readUdpPacket()
+            val packet = (if (activeTransport == "TCP") readTcpPacket() else readUdpPacket())
                 ?: return false
-            if (packet == null) return false
             val msg = packet.message.trimStart('\u0000', '\r', '\n', ' ', '\t')
             if (msg.isBlank()) return false
 
@@ -1117,9 +1126,16 @@ class SipEngine {
                 val toTag = activeIncomingToTags[normCallId] ?: UUID.randomUUID().toString().take(8).also {
                     activeIncomingToTags[normCallId] = it
                 }
-                val contactUri = parseContactUri(raw) ?: parseHeaderUri(fromHeader) ?: return@withContext null
+                val contactUri = parseContactUri(raw) ?: parseHeaderUri(fromHeader) ?: run {
+                    trace("DROP INVITE (no URI, from=${fromHeader.take(32)})")
+                    return@withContext null
+                }
                 val callerUri = parseHeaderUri(fromHeader).orEmpty()
-                val callerNumber = callerUri.removePrefix("sip:").substringBefore("@").ifBlank { "Unknown" }
+                val callerNumber = callerUri
+                    .replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
+                    .substringBefore("@")
+                    .substringBefore(";")
+                    .ifBlank { "Unknown" }
                 val displayMatch = Regex("^\"?([^\"<]+)\"?\\s*<").find(fromHeader)
                 val callerName = displayMatch?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() } ?: callerNumber
                 val recordRoutes = parseAllHeaders(raw, "Record-Route")
@@ -1191,7 +1207,9 @@ class SipEngine {
 
     suspend fun retransmit487IfUdp(invite: IncomingSipInvite) = withContext(Dispatchers.IO) {
         if (invite.transport.equals("TCP", ignoreCase = true)) return@withContext
+        if (!isCallCancelled(invite.callId)) return@withContext
         delay(100L)
+        if (!isCallCancelled(invite.callId)) return@withContext
         send487ForInvite(invite)
     }
 
@@ -1218,7 +1236,11 @@ class SipEngine {
             } else {
                 "${invite.toHeader};tag=${invite.toTag}"
             }
-            val localUser = parseHeaderUri(invite.toHeader)?.removePrefix("sip:")?.substringBefore("@") ?: "diallink"
+            val localUser = parseHeaderUri(invite.toHeader)
+                ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
+                ?.substringBefore("@")
+                ?.substringBefore(";")
+                ?.ifBlank { null } ?: "diallink"
             val trLower = invite.transport.lowercase()
             val cHost = contactHost()
             val cPort = contactPort()
@@ -1232,11 +1254,13 @@ class SipEngine {
                 append("CSeq: ${invite.cseqHeader}\r\n")
                 append("Contact: <sip:$localUser@$cHost:$cPort;transport=$trLower>\r\n")
                 append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-                append("User-Agent: DialSip/3.3\r\n")
+                append("User-Agent: DialSip/3.13\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
             trace("TX 180 (id=${shortId(invite.callId)} c=$cHost:$cPort)")
+        }.onFailure { err ->
+            trace("TX 180 ERR (${err.message?.take(40) ?: "unknown"})")
         }
     }
 
@@ -1252,7 +1276,11 @@ class SipEngine {
         } else {
             "${invite.toHeader};tag=${invite.toTag}"
         }
-        val localUser = parseHeaderUri(invite.toHeader)?.removePrefix("sip:")?.substringBefore("@") ?: "diallink"
+        val localUser = parseHeaderUri(invite.toHeader)
+            ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
+            ?.substringBefore("@")
+            ?.substringBefore(";")
+            ?.ifBlank { null } ?: "diallink"
         val trLower = invite.transport.lowercase()
         val resp = buildString {
             append("SIP/2.0 200 OK\r\n")
@@ -1425,9 +1453,11 @@ class SipEngine {
 
     private fun parseContactUri(sipMessage: String): String? {
         val contact = parseHeader(sipMessage, "Contact") ?: parseHeader(sipMessage, "m") ?: return null
-        val angleMatch = Regex("<(sip:[^>]+)>", RegexOption.IGNORE_CASE).find(contact)
+        val angleMatch = Regex("<((?:sips?|tel):[^>]+)>", RegexOption.IGNORE_CASE).find(contact)
         return angleMatch?.groupValues?.get(1) ?: contact.substringBefore(";").trim().takeIf {
-            it.startsWith("sip:", ignoreCase = true)
+            it.startsWith("sip:", ignoreCase = true) ||
+                it.startsWith("sips:", ignoreCase = true) ||
+                it.startsWith("tel:", ignoreCase = true)
         }
     }
 
@@ -1436,7 +1466,7 @@ class SipEngine {
         val received = Regex("received=([^;\\s>]+)", RegexOption.IGNORE_CASE).find(via)?.groupValues?.get(1)
         val rport = Regex("rport=(\\d+)", RegexOption.IGNORE_CASE).find(via)?.groupValues?.get(1)?.toIntOrNull()
         val prev = "$publicIpCache:$publicPortCache"
-        if (!received.isNullOrBlank()) {
+        if (!received.isNullOrBlank() && received != "0.0.0.0" && received != "127.0.0.1") {
             publicIpCache = received
         }
         if (rport != null && rport in 1..65535) {
@@ -1541,9 +1571,11 @@ class SipEngine {
 
     private fun parseHeaderUri(headerValue: String?): String? {
         if (headerValue == null) return null
-        val angleMatch = Regex("<(sip:[^>]+)>", RegexOption.IGNORE_CASE).find(headerValue)
+        val angleMatch = Regex("<((?:sips?|tel):[^>]+)>", RegexOption.IGNORE_CASE).find(headerValue)
         return angleMatch?.groupValues?.get(1) ?: headerValue.substringBefore(";").trim().takeIf {
-            it.startsWith("sip:", ignoreCase = true)
+            it.startsWith("sip:", ignoreCase = true) ||
+                it.startsWith("sips:", ignoreCase = true) ||
+                it.startsWith("tel:", ignoreCase = true)
         }
     }
 

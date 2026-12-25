@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 33,
-  "latestVersionName": "3.12",
-  "minSupportedVersionCode": 33,
+  "latestVersionCode": 34,
+  "latestVersionName": "3.13",
+  "minSupportedVersionCode": 34,
   "forceUpdate": true,
-  "message": "Instant Call Cancel & Sync Fix v3.12: Fixed Phone 2 continuing to ring after Phone 1 hangs up — added reliable RFC 3261 CANCEL/BYE/487/ACK handling with Route/NAT Contact support, instant socket-level termination callback stopping ringtone on millisecond 0, answer-vs-cancel glare protection, sticky notification flush, and clean Call Cancelled / Call Ended auto-close status.",
+  "message": "Incoming Call Reliability Fix v3.13: Fixed callers hearing 'cannot connect' — prevented failed/stale call state from stopping SIP registration or rejecting incoming calls with 603 Busy, tightened CANCEL matching strictly to Call-ID so live incoming calls are never falsely dropped, added automatic UDP re-bind on Wi-Fi/mobile network switch, and improved SIP/SIPS/TEL incoming URI handling.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

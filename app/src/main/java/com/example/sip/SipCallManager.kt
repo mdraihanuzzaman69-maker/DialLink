@@ -196,23 +196,19 @@ class SipCallManager private constructor(private val appContext: Context) {
         eventCallId: String,
         fromHeader: String,
         toHeader: String,
-        isCancel: Boolean
+        @Suppress("UNUSED_PARAMETER") isCancel: Boolean
     ): Boolean {
         val normId = normalizeCallId(eventCallId)
-        if (normalizeCallId(pending.callId) == normId) return true
+        if (normId.isNotEmpty() && normalizeCallId(pending.callId) == normId) return true
         val eventFromTag = extractTag(fromHeader)
-        if (pending.fromTag.isNotBlank() && eventFromTag.isNotBlank() && pending.fromTag == eventFromTag) return true
         val eventToTag = extractTag(toHeader)
-        if (pending.toTag.isNotBlank() && eventToTag.isNotBlank() && pending.toTag == eventToTag) return true
-        val fromDigits = extractCallerDigits(fromHeader)
-        val pendingDigits = pending.callerNumber.filter { it.isDigit() }.takeLast(10)
-        if (pendingDigits.length >= 5 && fromDigits == pendingDigits) return true
-        // Single-line safety net: any non-stale CANCEL arriving while a call is ringing terminates that ringing call
-        if (isCancel &&
-            _activeCall.value.phase == CallPhase.INCOMING &&
-            !isRecentId(recentlyCancelledIds, eventCallId) &&
-            !isRecentId(recentlyDeclinedIds, eventCallId) &&
-            (activeDialog == null || normalizeCallId(activeDialog?.callId) != normId)
+        // Strict dialog fallback only when Call-ID header is rewritten by a B2BUA AND both tags match
+        if (pending.fromTag.isNotBlank() &&
+            eventFromTag.isNotBlank() &&
+            pending.fromTag == eventFromTag &&
+            eventToTag.isNotBlank() &&
+            pending.toTag.isNotBlank() &&
+            pending.toTag == eventToTag
         ) {
             return true
         }
@@ -302,7 +298,11 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     fun ensureActiveAccountListening() {
         scope.launch {
-            if (_activeCall.value.phase != CallPhase.IDLE && _activeCall.value.phase != CallPhase.ENDING) return@launch
+            val phase = _activeCall.value.phase
+            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
+                return@launch
+            }
             val accounts = repository.accounts.first()
             val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
             if (active == null) {
@@ -472,7 +472,13 @@ class SipCallManager private constructor(private val appContext: Context) {
                     delay(20_000L)
                     ticks++
                     val acc = registeredAccount ?: continue
-                    if (_activeCall.value.phase == CallPhase.IDLE) {
+                    val currentPhase = _activeCall.value.phase
+                    val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+                    if (currentPhase == CallPhase.IDLE ||
+                        currentPhase == CallPhase.ENDING ||
+                        currentPhase == CallPhase.FAILED ||
+                        !hasLiveCall
+                    ) {
                         val isOnline = _serviceStatus.value.startsWith("Online")
                         if (!isOnline) {
                             // Auto-reconnect automatically whenever offline (skipping auth failures only on long cadence)
@@ -513,16 +519,27 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     val isRecentlyDeclined = isRecentId(recentlyDeclinedIds, event.invite.callId)
                                     val isRecentlyCancelled = isRecentId(recentlyCancelledIds, event.invite.callId) ||
                                         sipEngine.isCallCancelled(event.invite.callId)
+                                    val currentPhase = _activeCall.value.phase
+                                    val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+                                    val canAcceptIncoming = currentPhase == CallPhase.IDLE ||
+                                        currentPhase == CallPhase.ENDING ||
+                                        currentPhase == CallPhase.FAILED ||
+                                        !hasLiveCall
                                     if (isRecentlyDeclined || isRecentlyCancelled) {
                                         // Server retransmitted INVITE after user declined or caller cancelled — ignore/reject quietly
+                                        appendSipTrace(
+                                            if (isRecentlyDeclined) "IGNORE DECLINED (id=${event.invite.callId.take(8)})"
+                                            else "IGNORE CANCELLED (id=${event.invite.callId.take(8)})"
+                                        )
                                         if (isRecentlyDeclined) sipEngine.declineIncomingInvite(event.invite)
-                                    } else if (_activeCall.value.phase == CallPhase.IDLE || _activeCall.value.phase == CallPhase.ENDING) {
-                                        handleIncomingInvite(acc, event.invite)
-                                    } else if (normId == normalizeCallId(pendingIncomingInvite?.callId)) {
+                                    } else if (normId == normalizeCallId(pendingIncomingInvite?.callId) && pendingIncomingInvite != null) {
                                         // Retransmitted INVITE for the currently ringing call — acknowledge with 100/180 again
                                         sipEngine.sendIncomingRinging(event.invite)
+                                    } else if (canAcceptIncoming) {
+                                        handleIncomingInvite(acc, event.invite)
                                     } else if (normId != normalizeCallId(activeDialog?.callId)) {
-                                        // Busy on another call
+                                        // Busy on another genuinely live call
+                                        appendSipTrace("BUSY 603 (phase=$currentPhase, id=${event.invite.callId.take(8)})")
                                         sipEngine.declineIncomingInvite(event.invite)
                                     }
                                 }
@@ -645,6 +662,8 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         endingAutoCloseJob?.cancel()
         endingAutoCloseJob = null
+        activeDialog = null
+        cancelRequested.set(false)
         pendingIncomingInvite = invite
         currentCallIsIncoming = true
         currentCallStartedAt = System.currentTimeMillis()
@@ -1198,7 +1217,15 @@ class SipCallManager private constructor(private val appContext: Context) {
                 showEndingState("Call Cancelled", delayMs = 1000L)
                 return@launch
             }
-            val dialog = sipEngine.answerIncomingInvite(invite, localRtpPort, codec)
+            val dialog = runCatching {
+                sipEngine.answerIncomingInvite(invite, localRtpPort, codec)
+            }.getOrElse { err ->
+                answeringCallId = null
+                rtpSession.stop()
+                appendSipTrace("ANSWER ERR (${err.message?.take(40) ?: "unknown"})")
+                finishCallWithError("Unable to answer SIP call")
+                return@launch
+            }
             answeringCallId = null
             activeDialog = dialog
 
