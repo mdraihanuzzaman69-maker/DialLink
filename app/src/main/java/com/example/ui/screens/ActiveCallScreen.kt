@@ -119,11 +119,12 @@ fun ActiveCallScreen(
         else listOf(LightCallBgTop, LightCallBgBottom)
     )
 
+    val isEnding = callState.phase == CallPhase.ENDING
     val isWaiting = callState.phase == CallPhase.CONNECTING || callState.phase == CallPhase.RINGING
     val isLiveAudio = callState.phase == CallPhase.CONNECTED && !callState.isOnHold && !callState.isMuted
     val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
     val glowColor = when {
-        callState.phase == CallPhase.FAILED -> MissedRed
+        callState.phase == CallPhase.FAILED || isEnding -> MissedRed
         callState.isOnHold -> HoldAmber
         else -> EmeraldPrimary
     }
@@ -314,12 +315,13 @@ fun ActiveCallScreen(
             val statusDisplay = when (callState.phase) {
                 CallPhase.CONNECTED -> if (callState.isOnHold) "On hold • ${formatCallTimer(callState.durationSeconds)}"
                 else formatCallTimer(callState.durationSeconds)
+                CallPhase.ENDING -> callState.statusText.ifBlank { "Call Ended" }
                 CallPhase.FAILED -> callState.statusText.ifBlank { "Call failed" }
                 else -> callState.statusText.ifBlank { "Calling…" }
             }
             Text(
                 text = statusDisplay,
-                fontFamily = JetBrainsMonoFamily,
+                fontFamily = if (isEnding) PlusJakartaSansFamily else JetBrainsMonoFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = if (callState.phase == CallPhase.FAILED) 15.sp else 20.sp,
                 color = glowColor,
@@ -424,127 +426,131 @@ fun ActiveCallScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Optional In-Call DTMF Keypad Overlay
-            AnimatedVisibility(
-                visible = callState.showKeypad,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                InCallDtmfPad(
-                    buffer = callState.dtmfBuffer,
-                    onDigit = onSendDtmf,
-                    modifier = Modifier.padding(bottom = 20.dp)
-                )
-            }
-
-            // Optional Bluetooth audio route toggle pill when headset/car audio is connected
-            if (callState.isBluetoothConnected || callState.isBluetoothOn) {
-                Surface(
-                    onClick = onToggleBluetooth,
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (callState.isBluetoothOn) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .padding(bottom = 14.dp)
-                        .testTag("call_bluetooth_button")
+            if (!isEnding) {
+                // Optional In-Call DTMF Keypad Overlay
+                AnimatedVisibility(
+                    visible = callState.showKeypad,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    InCallDtmfPad(
+                        buffer = callState.dtmfBuffer,
+                        onDigit = onSendDtmf,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+                }
+
+                // Optional Bluetooth audio route toggle pill when headset/car audio is connected
+                if (callState.isBluetoothConnected || callState.isBluetoothOn) {
+                    Surface(
+                        onClick = onToggleBluetooth,
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (callState.isBluetoothOn) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .padding(bottom = 14.dp)
+                            .testTag("call_bluetooth_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BluetoothAudio,
+                                contentDescription = "Bluetooth audio",
+                                tint = if (callState.isBluetoothOn) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (callState.isBluetoothOn) "Bluetooth ON • Tap to switch" else "Route via Bluetooth",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (callState.isBluetoothOn) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                // 5-button circular action row with smooth spring feedback
+                val ctrlSize = if (largeButtons) 64.dp else 58.dp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    CallControlCircle(
+                        icon = if (callState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        label = if (callState.isMuted) stringResource(R.string.call_unmute) else stringResource(R.string.call_mute),
+                        active = callState.isMuted,
+                        buttonSize = ctrlSize,
+                        onClick = onToggleMute,
+                        testTag = "call_mute_button"
+                    )
+                    CallControlCircle(
+                        icon = Icons.Filled.Dialpad,
+                        label = stringResource(R.string.call_keypad),
+                        active = callState.showKeypad,
+                        buttonSize = ctrlSize,
+                        onClick = onToggleKeypad,
+                        testTag = "call_keypad_button"
+                    )
+                    CallControlCircle(
+                        icon = if (callState.isSpeakerOn) Icons.Filled.VolumeUp else Icons.Outlined.VolumeUp,
+                        label = stringResource(R.string.call_speaker),
+                        active = callState.isSpeakerOn,
+                        highlightColor = EmeraldPrimary,
+                        buttonSize = ctrlSize,
+                        onClick = onToggleSpeaker,
+                        testTag = "call_speaker_button"
+                    )
+                    CallControlCircle(
+                        icon = if (callState.isOnHold) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        label = if (callState.isOnHold) stringResource(R.string.call_resume) else stringResource(R.string.call_hold),
+                        active = callState.isOnHold,
+                        buttonSize = ctrlSize,
+                        onClick = onToggleHold,
+                        testTag = "call_hold_button"
+                    )
+                    CallControlCircle(
+                        icon = Icons.Filled.FiberManualRecord,
+                        label = if (callState.isRecording) stringResource(R.string.call_stop_record) else stringResource(R.string.call_record),
+                        active = callState.isRecording,
+                        isRecordButton = true,
+                        buttonSize = ctrlSize,
+                        onClick = onToggleRecording,
+                        testTag = "call_record_button"
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                // Prominent Red End Call / Close Button with soft outer glow
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clip(CircleShape)
+                            .background(MissedRed.copy(alpha = 0.2f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(MissedRed)
+                            .clickable(onClick = onEndCall)
+                            .testTag("call_end_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.BluetoothAudio,
-                            contentDescription = "Bluetooth audio",
-                            tint = if (callState.isBluetoothOn) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (callState.isBluetoothOn) "Bluetooth ON • Tap to switch" else "Route via Bluetooth",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (callState.isBluetoothOn) Color.White else MaterialTheme.colorScheme.onSurface
+                            imageVector = Icons.Filled.CallEnd,
+                            contentDescription = stringResource(R.string.call_end),
+                            tint = Color.White,
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                 }
-            }
-
-            // 5-button circular action row with smooth spring feedback
-            val ctrlSize = if (largeButtons) 64.dp else 58.dp
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                CallControlCircle(
-                    icon = if (callState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                    label = if (callState.isMuted) stringResource(R.string.call_unmute) else stringResource(R.string.call_mute),
-                    active = callState.isMuted,
-                    buttonSize = ctrlSize,
-                    onClick = onToggleMute,
-                    testTag = "call_mute_button"
-                )
-                CallControlCircle(
-                    icon = Icons.Filled.Dialpad,
-                    label = stringResource(R.string.call_keypad),
-                    active = callState.showKeypad,
-                    buttonSize = ctrlSize,
-                    onClick = onToggleKeypad,
-                    testTag = "call_keypad_button"
-                )
-                CallControlCircle(
-                    icon = if (callState.isSpeakerOn) Icons.Filled.VolumeUp else Icons.Outlined.VolumeUp,
-                    label = stringResource(R.string.call_speaker),
-                    active = callState.isSpeakerOn,
-                    highlightColor = EmeraldPrimary,
-                    buttonSize = ctrlSize,
-                    onClick = onToggleSpeaker,
-                    testTag = "call_speaker_button"
-                )
-                CallControlCircle(
-                    icon = if (callState.isOnHold) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                    label = if (callState.isOnHold) stringResource(R.string.call_resume) else stringResource(R.string.call_hold),
-                    active = callState.isOnHold,
-                    buttonSize = ctrlSize,
-                    onClick = onToggleHold,
-                    testTag = "call_hold_button"
-                )
-                CallControlCircle(
-                    icon = Icons.Filled.FiberManualRecord,
-                    label = if (callState.isRecording) stringResource(R.string.call_stop_record) else stringResource(R.string.call_record),
-                    active = callState.isRecording,
-                    isRecordButton = true,
-                    buttonSize = ctrlSize,
-                    onClick = onToggleRecording,
-                    testTag = "call_record_button"
-                )
-            }
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            // Prominent Red End Call / Close Button with soft outer glow
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(MissedRed.copy(alpha = 0.2f))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(MissedRed)
-                        .clickable(onClick = onEndCall)
-                        .testTag("call_end_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CallEnd,
-                        contentDescription = stringResource(R.string.call_end),
-                        tint = Color.White,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
+            } else {
+                Spacer(modifier = Modifier.height(96.dp))
             }
 
             Spacer(modifier = Modifier.height(10.dp))

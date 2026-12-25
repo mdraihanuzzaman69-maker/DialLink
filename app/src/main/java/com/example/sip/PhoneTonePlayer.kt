@@ -53,6 +53,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
     private var ringWakeLock: PowerManager.WakeLock? = null
     private var mediaWatchdog: Runnable? = null
     private var ringtoneWatchdog: Runnable? = null
+    private val ringLock = Any()
     @Volatile
     private var ringSessionId: Long = 0L
 
@@ -114,11 +115,14 @@ class PhoneTonePlayer(private val context: Context? = null) {
      * Strictly respects ringer mode (Silent/Vibrate).
      */
     fun startIncomingRingtone(vibrateEnabled: Boolean = true) {
-        if (isIncomingRinging) return
-        stopAllCallTones()
         val ctx = context ?: return
-        isIncomingRinging = true
-        val sessionId = ++ringSessionId
+        val sessionId: Long
+        synchronized(ringLock) {
+            if (isIncomingRinging) return
+            stopAllCallTones()
+            isIncomingRinging = true
+            sessionId = ++ringSessionId
+        }
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
 
@@ -391,14 +395,16 @@ class PhoneTonePlayer(private val context: Context? = null) {
     }
 
     fun stopIncomingRingtone() {
-        isIncomingRinging = false
-        ringSessionId++
-        cancelWatchdogs()
-        fallbackRingJob?.cancel()
-        fallbackRingJob = null
-
-        val track = fallbackRingTrack
-        fallbackRingTrack = null
+        val track: AudioTrack?
+        synchronized(ringLock) {
+            isIncomingRinging = false
+            ringSessionId++
+            cancelWatchdogs()
+            fallbackRingJob?.cancel()
+            fallbackRingJob = null
+            track = fallbackRingTrack
+            fallbackRingTrack = null
+        }
         if (track != null) {
             runCatching { track.pause(); track.flush(); track.stop(); track.release() }
         }

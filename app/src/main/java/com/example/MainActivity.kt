@@ -612,7 +612,8 @@ private fun DialLinkApp(
     val primaryCurrency = activeAccount?.currencySymbol ?: preferences.currencySymbol
     val anyRegistered = activeAccount?.statusEnum == SipRegistrationStatus.REGISTERED
 
-    val showIncomingInstant = callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)
+    val showIncomingInstant = (callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)) ||
+        (callPhase == CallPhase.ENDING && launchedForIncoming)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp

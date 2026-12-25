@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 32,
-  "latestVersionName": "3.11",
-  "minSupportedVersionCode": 32,
+  "latestVersionCode": 33,
+  "latestVersionName": "3.12",
+  "minSupportedVersionCode": 33,
   "forceUpdate": true,
-  "message": "Default Phone App & Incoming UI v3.11: Dial Sip now appears in Android Default Apps -> Phone app (with full InCallService & DIAL/tel support), refreshed incoming call screen matching the clean Google Phone layout with smooth breathing halo & chevron animation (zero pill glitch), and eliminated the 1-second main app flash when calls arrive.",
+  "message": "Instant Call Cancel & Sync Fix v3.12: Fixed Phone 2 continuing to ring after Phone 1 hangs up — added reliable RFC 3261 CANCEL/BYE/487/ACK handling with Route/NAT Contact support, instant socket-level termination callback stopping ringtone on millisecond 0, answer-vs-cancel glare protection, sticky notification flush, and clean Call Cancelled / Call Ended auto-close status.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

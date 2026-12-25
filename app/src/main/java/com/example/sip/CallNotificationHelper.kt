@@ -417,11 +417,11 @@ class CallNotificationHelper(private val context: Context) {
                 NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIFICATION_ID)
             }
         }
-        fun forceFlushIfStillActive() {
+        fun forceFlushIfStillActive(checkActive: Boolean = true) {
             if (incomingNotifyToken != cancelToken) return
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return
-                val stillShowing = nm.activeNotifications.any { it.id == INCOMING_CALL_NOTIFICATION_ID }
+                val stillShowing = !checkActive || nm.activeNotifications.any { it.id == INCOMING_CALL_NOTIFICATION_ID }
                 if (stillShowing) {
                     // Replace sticky CallStyle/FLAG_INSISTENT banner with a silent 1ms non-ongoing stub & cancel it.
                     val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
@@ -439,9 +439,10 @@ class CallNotificationHelper(private val context: Context) {
             }
         }
         dismissNow()
-        mainHandler.postDelayed({ forceFlushIfStillActive() }, 120L)
-        mainHandler.postDelayed({ forceFlushIfStillActive() }, 400L)
-        mainHandler.postDelayed({ forceFlushIfStillActive() }, 900L)
+        forceFlushIfStillActive(checkActive = true)
+        mainHandler.postDelayed({ forceFlushIfStillActive(checkActive = true) }, 80L)
+        mainHandler.postDelayed({ forceFlushIfStillActive(checkActive = true) }, 260L)
+        mainHandler.postDelayed({ forceFlushIfStillActive(checkActive = true) }, 750L)
     }
 
     fun showMissedCallNotification(callerName: String, callerNumber: String, missedCount: Int = 1) {
