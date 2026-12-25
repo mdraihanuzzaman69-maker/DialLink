@@ -40,6 +40,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -60,12 +62,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -86,12 +92,48 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val IncomingSurfaceTop = Color(0xFF1A1E1D)
-private val IncomingSurfaceMid = Color(0xFF141817)
-private val IncomingSurfaceBottom = Color(0xFF0E1110)
-private val IncomingPillBg = Color(0xFF2B302F)
-private val IncomingAccentMint = Color(0xFF4ADE80)
-private val IncomingSoftRed = Color(0xFFF87171)
+private val IncomingBgTop = Color(0xFF282A29)
+private val IncomingBgMid = Color(0xFF222423)
+private val IncomingBgBottom = Color(0xFF1C1E1D)
+private val IncomingPillSurface = Color(0xFF353837)
+private val IncomingMessageBg = Color(0xFF383B3A)
+private val IncomingMint = Color(0xFF4ADE80)
+private val IncomingMintBright = Color(0xFF6EE7B7)
+private val IncomingCoral = Color(0xFFF87171)
+
+private val DefaultQuickReplies = listOf(
+    "Can't talk now. What's up?",
+    "I'll call you right back.",
+    "In a meeting, text me please."
+)
+
+private fun formatIncomingNumber(raw: String): String {
+    val cleaned = raw.trim()
+    val digits = cleaned.filter { it.isDigit() }
+    return when {
+        digits.startsWith("880") && digits.length == 13 ->
+            "+880 ${digits.substring(3, 7)}-${digits.substring(7)}"
+        digits.startsWith("01") && digits.length == 11 ->
+            "${digits.substring(0, 5)}-${digits.substring(5)}"
+        else -> cleaned
+    }
+}
+
+private fun inferCountryLabel(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    return when {
+        digits.startsWith("880") || (digits.startsWith("01") && digits.length == 11) -> "Bangladesh"
+        digits.startsWith("91") && digits.length >= 12 -> "India"
+        digits.startsWith("92") && digits.length >= 12 -> "Pakistan"
+        digits.startsWith("971") -> "UAE"
+        digits.startsWith("966") -> "Saudi Arabia"
+        digits.startsWith("44") && digits.length >= 11 -> "United Kingdom"
+        digits.startsWith("1") && digits.length == 11 -> "United States / Canada"
+        digits.startsWith("60") && digits.length >= 11 -> "Malaysia"
+        digits.startsWith("65") && digits.length == 10 -> "Singapore"
+        else -> ""
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,7 +146,7 @@ fun IncomingCallScreen(
 ) {
     val context = LocalContext.current
     var showQuickReplySheet by remember { mutableStateOf(false) }
-    // Back minimizes the screen so the call keeps ringing in the notification bar while unlocking
+
     BackHandler {
         if (showQuickReplySheet) {
             showQuickReplySheet = false
@@ -113,137 +155,116 @@ fun IncomingCallScreen(
         }
     }
 
-    val callerTitle = callState.displayName.ifBlank { callState.phoneNumber }
-    val showNumber = callState.displayName.isNotBlank() &&
-        callState.displayName.trim() != callState.phoneNumber.trim()
+    val rawNumber = callState.phoneNumber.trim()
+    val hasSavedName = callState.displayName.isNotBlank() &&
+        callState.displayName.trim() != rawNumber
+    val headlineText = remember(callState.displayName, rawNumber) {
+        if (hasSavedName) callState.displayName.trim() else formatIncomingNumber(rawNumber)
+    }
+    val subtitleText = remember(callState.callerInfoLabel, rawNumber, hasSavedName) {
+        when {
+            callState.callerInfoLabel.isNotBlank() -> callState.callerInfoLabel
+            hasSavedName -> formatIncomingNumber(rawNumber)
+            else -> inferCountryLabel(rawNumber)
+        }
+    }
     val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
+    val replyOptions = quickResponses.ifEmpty { DefaultQuickReplies }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "incoming_motion")
+    val infiniteTransition = rememberInfiniteTransition(label = "google_incoming_anim")
     val ring1 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "ring1"
     )
     val ring2 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2200, delayMillis = 730, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(2400, delayMillis = 800, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "ring2"
     )
-    val ring3 by infiniteTransition.animateFloat(
+    val knobPulse by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2200, delayMillis = 1460, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "ring3"
-    )
-    val phoneWiggle by infiniteTransition.animateFloat(
-        initialValue = -9f,
-        targetValue = 9f,
-        animationSpec = infiniteRepeatable(tween(190, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "phone_wiggle"
-    )
-    val knobPulse by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.07f,
-        animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "knob_pulse"
     )
-    val dotPhase by infiniteTransition.animateFloat(
+    val phoneWiggle by infiniteTransition.animateFloat(
+        initialValue = -7f,
+        targetValue = 7f,
+        animationSpec = infiniteRepeatable(tween(210, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "phone_wiggle"
+    )
+    val chevronWave by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-        label = "dot_phase"
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        label = "chevron_wave"
     )
+
+    val bgBrush = remember {
+        Brush.verticalGradient(colors = listOf(IncomingBgTop, IncomingBgMid, IncomingBgBottom))
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(IncomingSurfaceTop, IncomingSurfaceMid, IncomingSurfaceBottom)
-                )
-            )
+            .background(bgBrush)
     ) {
-        // Subtle atmospheric ambient glow behind caller area
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        EmeraldPrimary.copy(alpha = 0.16f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.28f),
-                    radius = size.width * 0.72f
-                ),
-                center = Offset(size.width * 0.5f, size.height * 0.28f),
-                radius = size.width * 0.72f
-            )
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(48.dp))
 
-            // Clean Google Phone-style "Call via <provider> from" header
+            // Clean Google Phone header: "Call via <provider> from"
             Text(
                 text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Medium)) {
+                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
                         append("Call via ")
                     }
-                    withStyle(SpanStyle(color = IncomingAccentMint, fontWeight = FontWeight.SemiBold)) {
+                    withStyle(SpanStyle(color = IncomingMint, fontWeight = FontWeight.SemiBold)) {
                         append(viaLabel)
                     }
-                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Medium)) {
+                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
                         append(" from")
                     }
                 },
                 fontFamily = PlusJakartaSansFamily,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Prominent Caller Name
+            // Big crisp caller number or saved name
             Text(
-                text = callerTitle,
+                text = headlineText,
                 fontFamily = PlusJakartaSansFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 36.sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = 35.sp,
                 lineHeight = 42.sp,
+                letterSpacing = (-0.4).sp,
                 color = Color.White,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (showNumber) {
+            if (subtitleText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "SIP ${callState.phoneNumber}",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 16.sp,
-                    color = Color.White.copy(alpha = 0.78f),
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            if (callState.callerInfoLabel.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = callState.callerInfoLabel,
-                    fontFamily = PlusJakartaSansFamily,
+                    text = subtitleText,
+                    fontFamily = if (hasSavedName) JetBrainsMonoFamily else PlusJakartaSansFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                    color = Color(0xFF93C5FD),
+                    fontSize = 15.sp,
+                    color = Color.White.copy(alpha = 0.78f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -251,7 +272,7 @@ fun IncomingCallScreen(
             }
 
             if (callState.isLikelySpam) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MissedRed.copy(alpha = 0.24f),
@@ -265,7 +286,7 @@ fun IncomingCallScreen(
                         Icon(
                             imageVector = Icons.Filled.Report,
                             contentDescription = "Suspected spam",
-                            tint = IncomingSoftRed,
+                            tint = IncomingCoral,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -273,130 +294,97 @@ fun IncomingCallScreen(
                             fontFamily = PlusJakartaSansFamily,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = IncomingSoftRed
+                            color = IncomingCoral
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Subtle codec badge
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White.copy(alpha = 0.08f)
-            ) {
-                Text(
-                    text = "HD Voice • ${callState.codecLabel}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = IncomingAccentMint.copy(alpha = 0.92f),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Animated Sonar Ripple Rings + Contact Avatar
+            // Spacious middle canvas with ultra-clean breathing ring animation
             Box(
-                modifier = Modifier.size(220.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val baseRadius = 52.dp.toPx()
-                    val maxExtra = 58.dp.toPx()
-                    listOf(ring1, ring2, ring3).forEach { progress ->
-                        val radius = baseRadius + progress * maxExtra
-                        val alpha = (1f - progress) * 0.38f
-                        drawCircle(
-                            color = IncomingAccentMint.copy(alpha = alpha),
-                            radius = radius,
-                            center = center,
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-                        drawCircle(
-                            color = EmeraldPrimary.copy(alpha = alpha * 0.25f),
-                            radius = radius,
-                            center = center
-                        )
+                if (hasSavedName) {
+                    Canvas(modifier = Modifier.size(210.dp)) {
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val baseR = 52.dp.toPx()
+                        val expand = 48.dp.toPx()
+                        listOf(ring1, ring2).forEach { p ->
+                            val r = baseR + p * expand
+                            val a = (1f - p) * 0.26f
+                            drawCircle(
+                                color = IncomingMint.copy(alpha = a),
+                                radius = r,
+                                center = c,
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                        }
+                    }
+                    ContactAvatar(
+                        name = callState.displayName,
+                        size = 104.dp
+                    )
+                } else {
+                    // Airy minimalist pulse echoing the clean Google Phone screen in the user's screenshots
+                    Canvas(modifier = Modifier.size(200.dp)) {
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        listOf(ring1, ring2).forEach { p ->
+                            val r = 24.dp.toPx() + p * 74.dp.toPx()
+                            val a = (1f - p) * 0.14f
+                            drawCircle(
+                                color = IncomingMint.copy(alpha = a),
+                                radius = r,
+                                center = c,
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                        }
                     }
                 }
-                ContactAvatar(
-                    name = callerTitle,
-                    size = 104.dp
-                )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Animated ringing indicator dots
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Floating "Message" pill right above the slider (exact Google Phone placement)
+            Surface(
+                onClick = { showQuickReplySheet = true },
+                shape = CircleShape,
+                color = IncomingMessageBg,
+                modifier = Modifier
+                    .padding(bottom = 26.dp)
+                    .testTag("incoming_message_button")
             ) {
-                Text(
-                    text = "Ringing",
-                    fontFamily = PlusJakartaSansFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = IncomingAccentMint
-                )
-                repeat(3) { idx ->
-                    val active = ((dotPhase * 3f).toInt() % 3) == idx
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .scale(if (active) 1.35f else 0.85f)
-                            .alpha(if (active) 1f else 0.35f)
-                            .clip(CircleShape)
-                            .background(IncomingAccentMint)
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChatBubbleOutline,
+                        contentDescription = "Reply with quick message",
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "Message",
+                        fontFamily = PlusJakartaSansFamily,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1.1f))
-
-            if (quickResponses.isNotEmpty()) {
-                Surface(
-                    onClick = { showQuickReplySheet = true },
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier
-                        .padding(bottom = 16.dp)
-                        .testTag("incoming_message_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ChatBubbleOutline,
-                            contentDescription = "Reply with quick message",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Message",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-
-            // Google Phone-style Bottom Swipe-or-Tap Pill Control
+            // Smooth, glitch-free horizontal Decline / Answer pill slider
             IncomingSwipePillControl(
-                phoneWiggle = phoneWiggle,
                 knobPulse = knobPulse,
+                phoneWiggle = phoneWiggle,
+                chevronWave = chevronWave,
                 onDecline = onDecline,
                 onAnswer = onAnswer
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(52.dp))
         }
     }
 
@@ -404,7 +392,7 @@ fun IncomingCallScreen(
         ModalBottomSheet(
             onDismissRequest = { showQuickReplySheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF1E2322),
+            containerColor = Color(0xFF262928),
             contentColor = Color.White,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
@@ -422,7 +410,7 @@ fun IncomingCallScreen(
                     color = Color.White,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
-                quickResponses.forEachIndexed { idx, msg ->
+                replyOptions.forEachIndexed { idx, msg ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -438,7 +426,7 @@ fun IncomingCallScreen(
                         Icon(
                             imageVector = Icons.Filled.ChatBubbleOutline,
                             contentDescription = null,
-                            tint = IncomingAccentMint,
+                            tint = IncomingMint,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(12.dp))
@@ -449,7 +437,7 @@ fun IncomingCallScreen(
                             color = Color.White
                         )
                     }
-                    if (idx < quickResponses.lastIndex) {
+                    if (idx < replyOptions.lastIndex) {
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     }
                 }
@@ -460,165 +448,196 @@ fun IncomingCallScreen(
 
 @Composable
 private fun IncomingSwipePillControl(
-    phoneWiggle: Float,
     knobPulse: Float,
+    phoneWiggle: Float,
+    chevronWave: Float,
     onDecline: () -> Unit,
     onAnswer: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val maxDragPx = with(density) { 96.dp.toPx() }
-    val thresholdPx = maxDragPx * 0.72f
+    val haptic = LocalHapticFeedback.current
+    val maxDragPx = with(density) { 104.dp.toPx() }
+    val thresholdPx = maxDragPx * 0.68f
     val dragOffset = remember { Animatable(0f) }
+    var crossedThreshold by remember { mutableStateOf(false) }
 
     val progress = (dragOffset.value / maxDragPx).coerceIn(-1f, 1f)
-    val isDragging = abs(dragOffset.value) > 6f
+    val absProgress = abs(progress)
+    val isDragging = abs(dragOffset.value) > 4f
 
-    val pillColor by animateColorAsState(
-        targetValue = when {
-            progress < -0.35f -> MissedRed.copy(alpha = 0.28f + (-progress * 0.32f))
-            progress > 0.35f -> EmeraldPrimary.copy(alpha = 0.28f + (progress * 0.32f))
-            else -> IncomingPillBg
-        },
-        label = "pill_color"
-    )
+    val trackColor = when {
+        progress < 0f -> lerp(IncomingPillSurface, Color(0xFF4F2A2A), (-progress).coerceIn(0f, 1f))
+        progress > 0f -> lerp(IncomingPillSurface, Color(0xFF204532), progress.coerceIn(0f, 1f))
+        else -> IncomingPillSurface
+    }
     val knobColor by animateColorAsState(
         targetValue = when {
-            progress < -0.45f -> MissedRed
-            progress > 0.45f -> EmeraldPrimary
+            progress < -0.5f -> MissedRed
+            progress > 0.5f -> EmeraldPrimary
             else -> Color.White
         },
         label = "knob_color"
     )
     val knobIconColor by animateColorAsState(
         targetValue = when {
-            progress < -0.45f || progress > 0.45f -> Color.White
+            progress < -0.5f || progress > 0.5f -> Color.White
             else -> EmeraldPrimary
         },
         label = "knob_icon_color"
     )
+    val declineTextColor = lerp(Color.White, IncomingCoral, (-progress * 1.6f).coerceIn(0f, 1f))
+    val answerTextColor = lerp(Color.White, IncomingMintBright, (progress * 1.6f).coerceIn(0f, 1f))
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxWidth()
+    val leftChevronAlpha = if (isDragging) 0f else (0.18f + 0.34f * abs(chevronWave - 0.5f) * 2f)
+    val rightChevronAlpha = if (isDragging) 0f else (0.18f + 0.34f * abs(((chevronWave + 0.5f) % 1f) - 0.5f) * 2f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 324.dp)
+            .height(74.dp)
+            .clip(CircleShape)
+            .background(trackColor),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = when {
-                progress < -0.45f -> "Release to decline"
-                progress > 0.45f -> "Release to answer"
-                else -> "Swipe or tap to respond"
-            },
-            fontFamily = PlusJakartaSansFamily,
-            fontSize = 12.sp,
-            color = when {
-                progress < -0.45f -> IncomingSoftRed
-                progress > 0.45f -> IncomingAccentMint
-                else -> Color.White.copy(alpha = 0.55f)
-            },
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
+        // Subtle animated concentric breathing ring strictly clipped inside the pill (zero dark oval glitch!)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val knobCenter = Offset(size.width / 2f + dragOffset.value, size.height / 2f)
+            val baseR = 29.dp.toPx()
+            val haloR = baseR + (if (isDragging) 7.dp.toPx() else (3.dp.toPx() + knobPulse * 7.dp.toPx()))
+            val haloColor = when {
+                progress < -0.25f -> IncomingCoral.copy(alpha = 0.22f + absProgress * 0.22f)
+                progress > 0.25f -> IncomingMint.copy(alpha = 0.22f + absProgress * 0.22f)
+                else -> Color.White.copy(alpha = 0.08f + knobPulse * 0.07f)
+            }
+            drawCircle(
+                color = haloColor,
+                radius = haloR,
+                center = knobCenter
+            )
+        }
 
-        Box(
+        Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 312.dp)
-                .height(76.dp)
-                .clip(CircleShape)
-                .background(pillColor),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
+            // Decline tap zone + subtle chevron hint
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .height(62.dp)
+                    .widthIn(min = 104.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDecline)
+                    .testTag("incoming_decline_button"),
+                contentAlignment = Alignment.Center
             ) {
-                // Decline Tap Zone
-                Box(
-                    modifier = Modifier
-                        .height(60.dp)
-                        .widthIn(min = 96.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onDecline)
-                        .testTag("incoming_decline_button"),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.alpha((1f - (progress.coerceAtLeast(0f) * 1.5f)).coerceIn(0.15f, 1f))
                 ) {
                     Text(
                         text = "Decline",
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = if (progress < -0.2f) IncomingSoftRed else Color.White,
-                        modifier = Modifier.alpha((1f - (progress.coerceAtLeast(0f) * 1.4f)).coerceIn(0.2f, 1f))
+                        fontSize = 15.sp,
+                        color = declineTextColor
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ChevronLeft,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = leftChevronAlpha),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
+            }
 
-                // Answer Tap Zone
-                Box(
-                    modifier = Modifier
-                        .height(60.dp)
-                        .widthIn(min = 96.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onAnswer)
-                        .testTag("incoming_answer_button"),
-                    contentAlignment = Alignment.Center
+            // Answer tap zone + subtle chevron hint
+            Box(
+                modifier = Modifier
+                    .height(62.dp)
+                    .widthIn(min = 104.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onAnswer)
+                    .testTag("incoming_answer_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.alpha((1f - ((-progress).coerceAtLeast(0f) * 1.5f)).coerceIn(0.15f, 1f))
                 ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = rightChevronAlpha),
+                        modifier = Modifier.size(16.dp)
+                    )
                     Text(
                         text = "Answer",
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = if (progress > 0.2f) IncomingAccentMint else Color.White,
-                        modifier = Modifier.alpha((1f - ((-progress).coerceAtLeast(0f) * 1.4f)).coerceIn(0.2f, 1f))
+                        fontSize = 15.sp,
+                        color = answerTextColor
                     )
                 }
             }
+        }
 
-            // Center Draggable Animated Phone Knob
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
-                    .scale(if (isDragging) 1.06f else knobPulse)
-                    .size(62.dp)
-                    .clip(CircleShape)
-                    .background(knobColor)
-                    .draggable(
-                        orientation = Orientation.Horizontal,
-                        state = rememberDraggableState { delta ->
-                            scope.launch {
-                                val next = (dragOffset.value + delta).coerceIn(-maxDragPx, maxDragPx)
-                                dragOffset.snapTo(next)
+        // Smooth center draggable white knob with subtle breathing scale & ring wiggle
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
+                .scale(if (isDragging) 1.05f else (1f + knobPulse * 0.045f))
+                .size(58.dp)
+                .shadow(elevation = if (isDragging) 6.dp else 3.dp, shape = CircleShape)
+                .clip(CircleShape)
+                .background(knobColor)
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        scope.launch {
+                            val next = (dragOffset.value + delta).coerceIn(-maxDragPx, maxDragPx)
+                            val nowCrossed = abs(next) >= thresholdPx
+                            if (nowCrossed && !crossedThreshold) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
-                        },
-                        onDragStopped = {
-                            val current = dragOffset.value
-                            when {
-                                current <= -thresholdPx -> onDecline()
-                                current >= thresholdPx -> onAnswer()
-                                else -> scope.launch {
-                                    dragOffset.animateTo(
-                                        0f,
-                                        spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
+                            crossedThreshold = nowCrossed
+                            dragOffset.snapTo(next)
+                        }
+                    },
+                    onDragStopped = {
+                        val current = dragOffset.value
+                        crossedThreshold = false
+                        when {
+                            current <= -thresholdPx -> onDecline()
+                            current >= thresholdPx -> onAnswer()
+                            else -> scope.launch {
+                                dragOffset.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
                                     )
-                                }
+                                )
                             }
                         }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (progress < -0.45f) Icons.Filled.CallEnd else Icons.Filled.Call,
-                    contentDescription = "Swipe left to decline or right to answer",
-                    tint = knobIconColor,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .rotate(if (isDragging) 0f else phoneWiggle)
-                )
-            }
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (progress < -0.4f) Icons.Filled.CallEnd else Icons.Filled.Call,
+                contentDescription = "Swipe left to decline or right to answer",
+                tint = knobIconColor,
+                modifier = Modifier
+                    .size(26.dp)
+                    .rotate(if (isDragging) 0f else phoneWiggle)
+            )
         }
     }
 }

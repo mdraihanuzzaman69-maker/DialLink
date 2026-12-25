@@ -136,6 +136,40 @@ class SipEngine {
     private val incomingRequestQueue = ConcurrentLinkedQueue<RawSipPacket>()
     private val activeIncomingToTags = ConcurrentHashMap<String, String>()
     private val activeIncomingInvites = ConcurrentHashMap<String, IncomingSipInvite>()
+    private val cancelledCallIds = ConcurrentHashMap<String, Long>()
+
+    private fun pruneCancelledIds(now: Long = System.currentTimeMillis()) {
+        if (cancelledCallIds.size > 32) {
+            cancelledCallIds.entries.removeIf { now - it.value > 60_000L }
+        }
+    }
+
+    fun markCallCancelled(callId: String) {
+        val norm = normalizeCallId(callId)
+        if (norm.isEmpty()) return
+        val now = System.currentTimeMillis()
+        pruneCancelledIds(now)
+        cancelledCallIds[norm] = now
+    }
+
+    fun isCallCancelled(callId: String): Boolean {
+        val norm = normalizeCallId(callId)
+        if (norm.isEmpty()) return false
+        val at = cancelledCallIds[norm] ?: return false
+        return if (System.currentTimeMillis() - at < 60_000L) {
+            true
+        } else {
+            cancelledCallIds.remove(norm)
+            false
+        }
+    }
+
+    fun clearIncomingInvite(callId: String) {
+        val norm = normalizeCallId(callId)
+        if (norm.isEmpty()) return
+        activeIncomingInvites.remove(norm)
+        activeIncomingToTags.remove(norm)
+    }
 
     @Volatile var onSipTrace: ((String) -> Unit)? = null
 
@@ -212,7 +246,7 @@ class SipEngine {
             val created = Socket()
             created.tcpNoDelay = true
             created.keepAlive = true
-            created.soTimeout = 450
+            created.soTimeout = 250
             created.connect(InetSocketAddress(remote, port), 5000)
             tcpSocket = created
             tcpInput = BufferedInputStream(created.getInputStream(), 8192)
@@ -222,11 +256,13 @@ class SipEngine {
         } else {
             val current = udpSocket
             if (current != null && !current.isClosed) {
-                localIpCache = detectLocalIpv4()
+                if (localIpCache == "127.0.0.1" || localIpCache.isBlank()) {
+                    localIpCache = detectLocalIpv4()
+                }
                 return "UDP"
             }
             val created = DatagramSocket(0).apply {
-                soTimeout = 450
+                soTimeout = 250
                 reuseAddress = true
             }
             udpSocket = created
@@ -287,6 +323,12 @@ class SipEngine {
                     responseQueues[callId]?.offer(packet)
                 }
             } else if (Regex("^(INVITE|OPTIONS|BYE|CANCEL)\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine)) {
+                if (Regex("^CANCEL\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine)) {
+                    val cancelCallId = (parseHeader(msg, "Call-ID") ?: parseHeader(msg, "i"))?.trim().orEmpty()
+                    if (cancelCallId.isNotEmpty()) {
+                        markCallCancelled(cancelCallId)
+                    }
+                }
                 incomingRequestQueue.offer(packet)
             } else {
                 val method = firstLine.substringBefore(' ').take(16)
@@ -399,7 +441,19 @@ class SipEngine {
 
     suspend fun sendNatKeepAlive(account: SipAccountEntity) = withContext(Dispatchers.IO) {
         runCatching {
-            val tr = ensureTransport(account.transport, account.domain, account.port)
+            val tr = if (account.transport.equals("AUTO", ignoreCase = true) || account.transport.isBlank()) {
+                activeTransport
+            } else {
+                normalizeTransport(account.transport)
+            }
+            val hasOpenSocket = if (tr == "TCP") {
+                tcpSocket?.let { !it.isClosed && it.isConnected } == true
+            } else {
+                udpSocket?.let { !it.isClosed } == true
+            }
+            if (!hasOpenSocket) {
+                ensureTransport(tr, account.domain, account.port)
+            }
             val remote = InetAddress.getByName(account.domain.trim())
             sendRaw("\r\n\r\n", remote, account.port, tr)
         }
@@ -870,6 +924,7 @@ class SipEngine {
                 SipIncomingEvent.Bye(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
             Regex("^CANCEL\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+                markCallCancelled(callId)
                 trace("RX CANCEL (id=${shortId(callId)})")
                 val origInvite = activeIncomingInvites.remove(normCallId)
                 val savedTag = activeIncomingToTags.remove(normCallId) ?: origInvite?.toTag
@@ -886,6 +941,10 @@ class SipEngine {
                         "${origInvite.toHeader};tag=${origInvite.toTag}"
                     }
                     sendSimpleResponse("487 Request Terminated", origInvite.viaHeader, origInvite.fromHeader, invTo, origInvite.callId, origInvite.cseqHeader, origInvite.remoteAddress, origInvite.remotePort)
+                    if (activeTransport != "TCP") {
+                        delay(80L)
+                        sendSimpleResponse("487 Request Terminated", origInvite.viaHeader, origInvite.fromHeader, invTo, origInvite.callId, origInvite.cseqHeader, origInvite.remoteAddress, origInvite.remotePort)
+                    }
                 } else {
                     val inviteCseq = cseqHeader.replace("CANCEL", "INVITE", ignoreCase = true)
                     sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, cancelTo, callId, inviteCseq, queued.remoteAddress, queued.remotePort)
@@ -952,6 +1011,10 @@ class SipEngine {
     }
 
     suspend fun sendIncomingRinging(invite: IncomingSipInvite) = withContext(Dispatchers.IO) {
+        if (isCallCancelled(invite.callId)) {
+            trace("SKIP 180 (already cancelled id=${shortId(invite.callId)})")
+            return@withContext
+        }
         runCatching {
             val trying = buildString {
                 append("SIP/2.0 100 Trying\r\n")
@@ -1315,6 +1378,7 @@ class SipEngine {
         incomingRequestQueue.clear()
         activeIncomingToTags.clear()
         activeIncomingInvites.clear()
+        cancelledCallIds.clear()
         closeSocketsOnly()
     }
 }

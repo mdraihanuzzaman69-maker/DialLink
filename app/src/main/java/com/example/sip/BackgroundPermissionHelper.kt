@@ -1,6 +1,7 @@
 package com.example.sip
 
 import android.app.NotificationManager
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.telecom.TelecomManager
 import java.util.Locale
 
 /**
@@ -48,6 +50,29 @@ object BackgroundPermissionHelper {
     fun isBatteryUnrestricted(context: Context): Boolean {
         val pm = context.getSystemService(PowerManager::class.java) ?: return true
         return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun isDefaultDialer(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+        } else {
+            context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage == context.packageName
+        }
+    }
+
+    fun createDefaultDialerIntent(context: Context): Intent? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = context.getSystemService(RoleManager::class.java) ?: return null
+            if (rm.isRoleAvailable(RoleManager.ROLE_DIALER) && !rm.isRoleHeld(RoleManager.ROLE_DIALER)) {
+                rm.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+            } else {
+                Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+            }
+        } else {
+            Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
+                putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
+            }
+        }
     }
 
     fun isOemWithBackgroundPopupToggle(): Boolean {

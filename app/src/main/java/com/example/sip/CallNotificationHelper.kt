@@ -61,6 +61,7 @@ class CallNotificationHelper(private val context: Context) {
         private const val MISSED_REMINDER_NOTIFICATION_ID = 4107
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
+        const val EXTRA_INCOMING_CALL = "diallink_incoming_call"
         const val EXTRA_CALL_BACK_NUMBER = "diallink_call_back_number"
         const val EXTRA_CALL_BACK_NAME = "diallink_call_back_name"
         const val ACTION_ANSWER_CALL = "answer"
@@ -237,13 +238,20 @@ class CallNotificationHelper(private val context: Context) {
         return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    private fun activityPendingIntent(action: String? = null, requestCode: Int = 0): PendingIntent {
+    private fun activityPendingIntent(
+        action: String? = null,
+        requestCode: Int = 0,
+        isIncomingCall: Boolean = false
+    ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             if (action != null) {
                 putExtra(EXTRA_CALL_ACTION, action)
+            }
+            if (isIncomingCall) {
+                putExtra(EXTRA_INCOMING_CALL, true)
             }
         }
         return PendingIntent.getActivity(
@@ -340,8 +348,16 @@ class CallNotificationHelper(private val context: Context) {
                 "Incoming call via $via • $callerNumber"
             else -> "Incoming call via $via"
         }
-        val openIncomingIntent = activityPendingIntent(ACTION_OPEN_INCOMING_CALL, requestCode = 14)
-        val fullScreenIntent = activityPendingIntent(action = null, requestCode = 15)
+        val openIncomingIntent = activityPendingIntent(
+            action = ACTION_OPEN_INCOMING_CALL,
+            requestCode = 14,
+            isIncomingCall = true
+        )
+        val fullScreenIntent = activityPendingIntent(
+            action = null,
+            requestCode = 15,
+            isIncomingCall = true
+        )
         val answerIntent = activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
         val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
         val callerPerson = buildCallerPerson(displayTitle)
@@ -358,7 +374,7 @@ class CallNotificationHelper(private val context: Context) {
             .setShowWhen(true)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setTimeoutAfter(40_000L)
+            .setTimeoutAfter(28_000L)
             .setOnlyAlertOnce(!headsUpWithRingtone)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(priority)
@@ -425,6 +441,7 @@ class CallNotificationHelper(private val context: Context) {
         dismissNow()
         mainHandler.postDelayed({ forceFlushIfStillActive() }, 120L)
         mainHandler.postDelayed({ forceFlushIfStillActive() }, 400L)
+        mainHandler.postDelayed({ forceFlushIfStillActive() }, 900L)
     }
 
     fun showMissedCallNotification(callerName: String, callerNumber: String, missedCount: Int = 1) {

@@ -101,6 +101,8 @@ fun BalancesScreen(
     isBatteryUnrestricted: Boolean,
     hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
+    isDefaultDialer: Boolean = false,
+    onRequestDefaultDialer: () -> Unit = {},
     serviceStatus: String,
     sipTraceLog: List<String> = emptyList(),
     isCheckingUpdate: Boolean,
@@ -293,6 +295,8 @@ fun BalancesScreen(
                 isBatteryUnrestricted = isBatteryUnrestricted,
                 hasOpenedBatterySettings = hasOpenedBatterySettings,
                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
+                isDefaultDialer = isDefaultDialer,
+                onRequestDefaultDialer = onRequestDefaultDialer,
                 serviceStatus = serviceStatus,
                 sipTraceLog = sipTraceLog,
                 isCheckingUpdate = isCheckingUpdate,
@@ -895,6 +899,8 @@ private fun CallingPreferencesCard(
     isBatteryUnrestricted: Boolean,
     hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
+    isDefaultDialer: Boolean = false,
+    onRequestDefaultDialer: () -> Unit = {},
     serviceStatus: String,
     sipTraceLog: List<String>,
     isCheckingUpdate: Boolean,
@@ -1076,6 +1082,14 @@ private fun CallingPreferencesCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
 
+            PermissionStatusRow(
+                title = "Default phone app",
+                subtitle = if (isDefaultDialer) "Dial Sip is set as your default phone app" else "Tap to set Dial Sip as your default phone app",
+                isGranted = isDefaultDialer,
+                grantedLabel = "Default",
+                allowClickWhenGranted = true,
+                onClick = onRequestDefaultDialer
+            )
             PermissionStatusRow(
                 title = "Full-screen call alerts",
                 subtitle = if (hasFullScreenIntentPermission) "Incoming calls wake screen with Answer & Decline" else "Tap to allow full-screen lockscreen call alerts",

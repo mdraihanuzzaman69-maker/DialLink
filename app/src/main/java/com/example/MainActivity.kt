@@ -158,15 +158,33 @@ private val NavDestinations = listOf(
 class MainActivity : ComponentActivity() {
     private var pendingNotificationAction = mutableStateOf<String?>(null)
     private var pendingCallBackTarget = mutableStateOf<Pair<String, String?>?>(null)
+    private var launchedForIncomingCall = mutableStateOf(false)
+    private var pendingDialNumber = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true) {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF222423.toInt()))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
+        }
         enableEdgeToEdge()
         captureNotificationIntent(intent)
         setContent {
             val viewModel: DialLinkViewModel = viewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val notifAction by pendingNotificationAction
+            val dialPrefill by pendingDialNumber
+            val isIncomingLaunch by launchedForIncomingCall
+
+            LaunchedEffect(dialPrefill) {
+                val num = dialPrefill ?: return@LaunchedEffect
+                pendingDialNumber.value = null
+                viewModel.setDialedNumber(num)
+                viewModel.selectTab(MainTab.DIALPAD)
+            }
 
             LaunchedEffect(notifAction) {
                 val action = notifAction ?: return@LaunchedEffect
@@ -198,7 +216,11 @@ class MainActivity : ComponentActivity() {
             }
 
             DialLinkTheme(themeMode = preferences.themeMode) {
-                DialLinkApp(viewModel = viewModel)
+                DialLinkApp(
+                    viewModel = viewModel,
+                    launchedForIncoming = isIncomingLaunch,
+                    onConsumeIncomingLaunch = { launchedForIncomingCall.value = false }
+                )
             }
         }
     }
@@ -206,10 +228,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false)) {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF222423.toInt()))
+        }
         captureNotificationIntent(intent)
     }
 
     private fun captureNotificationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true) {
+            launchedForIncomingCall.value = true
+        }
+        val dataUri = intent?.data
+        if ((intent?.action == Intent.ACTION_DIAL || intent?.action == Intent.ACTION_VIEW) &&
+            dataUri?.scheme.equals("tel", ignoreCase = true)
+        ) {
+            val number = dataUri?.schemeSpecificPart?.trim().orEmpty()
+            if (number.isNotEmpty()) {
+                pendingDialNumber.value = number
+            }
+        }
         val action = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
         if (action == CallNotificationHelper.ACTION_CALL_BACK) {
             val number = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_BACK_NUMBER).orEmpty()
@@ -221,7 +258,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DialLinkApp(viewModel: DialLinkViewModel) {
+private fun DialLinkApp(
+    viewModel: DialLinkViewModel,
+    launchedForIncoming: Boolean = false,
+    onConsumeIncomingLaunch: () -> Unit = {}
+) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -305,6 +346,14 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
             } else true
         )
     }
+    var isDefaultDialer by remember {
+        mutableStateOf(BackgroundPermissionHelper.isDefaultDialer(context))
+    }
+    val defaultDialerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(context)
+    }
     var activeSpecialPermStep by remember { mutableStateOf<SpecialPermStep?>(null) }
     var dismissedSpecialSteps by remember { mutableStateOf(setOf<SpecialPermStep>()) }
     var startupRuntimeFinished by remember { mutableStateOf(false) }
@@ -320,6 +369,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         isBatteryUnrestricted = BackgroundPermissionHelper.isBatteryUnrestricted(context)
         hasOpenedBatterySettings = BackgroundPermissionHelper.isBatterySettingsOpened(context)
         hasConfirmedBackgroundPopup = BackgroundPermissionHelper.canDrawOverlays(context)
+        isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(context)
     }
 
     fun showNextSpecialPermissionStep() {
@@ -381,6 +431,9 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     }
 
     LaunchedEffect(callPhase) {
+        if (callPhase == CallPhase.IDLE && launchedForIncoming) {
+            onConsumeIncomingLaunch()
+        }
         val activity = context as? Activity ?: return@LaunchedEffect
         activity.volumeControlStream = when (callPhase) {
             CallPhase.INCOMING -> AudioManager.STREAM_RING
@@ -559,220 +612,239 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     val primaryCurrency = activeAccount?.currencySymbol ?: preferences.currencySymbol
     val anyRegistered = activeAccount?.statusEnum == SipRegistrationStatus.REGISTERED
 
+    val showIncomingInstant = callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useRail && !isCallVisible) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 3.dp,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        NavDestinations.forEach { dest ->
-                            val selected = selectedTab == dest.tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
-                                    if (showMissedBadge) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
+        if (!showIncomingInstant) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!useRail && !isCallVisible) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 3.dp,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            NavDestinations.forEach { dest ->
+                                val selected = selectedTab == dest.tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
+                                        if (showMissedBadge) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge {
+                                                        Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
+                                                    }
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes)
+                                                )
                                             }
-                                        ) {
+                                        } else {
                                             Icon(
                                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                 contentDescription = stringResource(dest.labelRes)
                                             )
                                         }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    }
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag(dest.testTag)
+                                )
+                            }
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useRail && !isCallVisible) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        NavDestinations.forEach { dest ->
-                            val selected = selectedTab == dest.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
-                                    if (showMissedBadge) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    }
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                ),
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
-                        }
-                    }
-                }
-
-                Column(
+            ) { innerPadding ->
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.background),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxSize()
+                        .padding(innerPadding)
                 ) {
-                    // Persistent top brand bar + live balance & minutes pill
-                    DialLinkTopHeader(
-                        totalBalance = totalBalance,
-                        totalMinutes = totalMinutes,
-                        currencySymbol = primaryCurrency,
-                        isRegistered = anyRegistered,
-                        hasAccounts = accounts.isNotEmpty(),
-                        onBalanceClick = { viewModel.selectTab(MainTab.BALANCES) },
-                        modifier = Modifier.widthIn(max = 720.dp)
-                    )
+                    if (useRail && !isCallVisible) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            NavDestinations.forEach { dest ->
+                                val selected = selectedTab == dest.tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
+                                        if (showMissedBadge) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge {
+                                                        Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes)
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes)
+                                            )
+                                        }
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    ),
+                                    modifier = Modifier.testTag(dest.testTag)
+                                )
+                            }
+                        }
+                    }
 
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .widthIn(max = 720.dp)
-                            .fillMaxSize()
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.background),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        when (selectedTab) {
-                            MainTab.RECENTS -> RecentsTabContent(
-                                viewModel = viewModel,
-                                themeMode = preferences.themeMode,
-                                onCallClick = ::initiateSipCall,
-                                onLogClick = { selectedCallDetail = it },
-                                onOpenAnalytics = { showAnalyticsSheet = true }
-                            )
+                        // Persistent top brand bar + live balance & minutes pill
+                        DialLinkTopHeader(
+                            totalBalance = totalBalance,
+                            totalMinutes = totalMinutes,
+                            currencySymbol = primaryCurrency,
+                            isRegistered = anyRegistered,
+                            hasAccounts = accounts.isNotEmpty(),
+                            onBalanceClick = { viewModel.selectTab(MainTab.BALANCES) },
+                            modifier = Modifier.widthIn(max = 720.dp)
+                        )
 
-                            MainTab.CONTACTS -> ContactsTabContent(
-                                viewModel = viewModel,
-                                hasContactsPermission = hasContactsPermission,
-                                onCallClick = ::initiateSipCall,
-                                onContactClick = { contact -> selectedContactId = contact.id },
-                                onRequestContactsPermission = {
-                                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                                }
-                            )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(max = 720.dp)
+                                .fillMaxSize()
+                        ) {
+                            when (selectedTab) {
+                                MainTab.RECENTS -> RecentsTabContent(
+                                    viewModel = viewModel,
+                                    themeMode = preferences.themeMode,
+                                    onCallClick = ::initiateSipCall,
+                                    onLogClick = { selectedCallDetail = it },
+                                    onOpenAnalytics = { showAnalyticsSheet = true }
+                                )
 
-                            MainTab.DIALPAD -> DialpadTabContent(
-                                viewModel = viewModel,
-                                accounts = accounts,
-                                voicemailNumber = preferences.voicemailNumber,
-                                speedDialMap = preferences.speedDialMap,
-                                hapticEnabled = preferences.hapticDialpad,
-                                onSipCall = ::initiateSipCall,
-                                onOpenAddAccount = {
-                                    if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
-                                        viewModel.notifyMaxAccountsReached()
-                                    } else {
-                                        editingAccount = null
+                                MainTab.CONTACTS -> ContactsTabContent(
+                                    viewModel = viewModel,
+                                    hasContactsPermission = hasContactsPermission,
+                                    onCallClick = ::initiateSipCall,
+                                    onContactClick = { contact -> selectedContactId = contact.id },
+                                    onRequestContactsPermission = {
+                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    }
+                                )
+
+                                MainTab.DIALPAD -> DialpadTabContent(
+                                    viewModel = viewModel,
+                                    accounts = accounts,
+                                    voicemailNumber = preferences.voicemailNumber,
+                                    speedDialMap = preferences.speedDialMap,
+                                    hapticEnabled = preferences.hapticDialpad,
+                                    onSipCall = ::initiateSipCall,
+                                    onOpenAddAccount = {
+                                        if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                            viewModel.notifyMaxAccountsReached()
+                                        } else {
+                                            editingAccount = null
+                                            showAddEditAccountSheet = true
+                                        }
+                                    }
+                                )
+
+                                MainTab.BALANCES -> BalancesTabContent(
+                                    viewModel = viewModel,
+                                    accounts = accounts,
+                                    activeAccountUsername = activeAccount?.username.orEmpty(),
+                                    hasFullScreenIntentPermission = hasFullScreenIntentPermission,
+                                    hasNotificationPermission = hasNotificationPermission,
+                                    isBatteryUnrestricted = isBatteryUnrestricted,
+                                    hasOpenedBatterySettings = hasOpenedBatterySettings,
+                                    hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
+                                    isDefaultDialer = isDefaultDialer,
+                                    onRequestDefaultDialer = {
+                                        BackgroundPermissionHelper.createDefaultDialerIntent(context)?.let { intent ->
+                                            runCatching { defaultDialerLauncher.launch(intent) }
+                                        }
+                                    },
+                                    onBatterySettingsOpened = { hasOpenedBatterySettings = true },
+                                    onRequestNotificationPermission = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    },
+                                    onInitiateSipCall = ::initiateSipCall,
+                                    onAddAccount = {
+                                        if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                            viewModel.notifyMaxAccountsReached()
+                                        } else {
+                                            editingAccount = null
+                                            showAddEditAccountSheet = true
+                                        }
+                                    },
+                                    onEditAccount = { acc ->
+                                        editingAccount = acc
                                         showAddEditAccountSheet = true
-                                    }
-                                }
-                            )
-
-                            MainTab.BALANCES -> BalancesTabContent(
-                                viewModel = viewModel,
-                                accounts = accounts,
-                                activeAccountUsername = activeAccount?.username.orEmpty(),
-                                hasFullScreenIntentPermission = hasFullScreenIntentPermission,
-                                hasNotificationPermission = hasNotificationPermission,
-                                isBatteryUnrestricted = isBatteryUnrestricted,
-                                hasOpenedBatterySettings = hasOpenedBatterySettings,
-                                hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
-                                onBatterySettingsOpened = { hasOpenedBatterySettings = true },
-                                onRequestNotificationPermission = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                },
-                                onInitiateSipCall = ::initiateSipCall,
-                                onAddAccount = {
-                                    if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
-                                        viewModel.notifyMaxAccountsReached()
-                                    } else {
-                                        editingAccount = null
-                                        showAddEditAccountSheet = true
-                                    }
-                                },
-                                onEditAccount = { acc ->
-                                    editingAccount = acc
-                                    showAddEditAccountSheet = true
-                                },
-                                onVerifyAmarIp = {},
-                                onNearbyPlacesSearch = ::openNearbyPlaces
-                            )
+                                    },
+                                    onVerifyAmarIp = {},
+                                    onNearbyPlacesSearch = ::openNearbyPlaces
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Full-screen Incoming / Active Call Overlay (isolated so 1s timer ticks never recompose the app shell)
-        AnimatedVisibility(
-            visible = isCallVisible,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
-        ) {
+        // Instant zero-flash Incoming Call Screen on frame 1 (never shows main app UI underneath)
+        if (showIncomingInstant) {
             CallOverlayHost(
                 viewModel = viewModel,
                 onInitiateSipCall = ::initiateSipCall,
                 onOpenSmsComposer = ::openSmsComposer
             )
+        } else {
+            // Smooth Active / Outgoing Call Overlay
+            AnimatedVisibility(
+                visible = isCallVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                CallOverlayHost(
+                    viewModel = viewModel,
+                    onInitiateSipCall = ::initiateSipCall,
+                    onOpenSmsComposer = ::openSmsComposer
+                )
+            }
         }
     }
 
@@ -1012,6 +1084,8 @@ private fun BalancesTabContent(
     isBatteryUnrestricted: Boolean,
     hasOpenedBatterySettings: Boolean,
     hasConfirmedBackgroundPopup: Boolean,
+    isDefaultDialer: Boolean = false,
+    onRequestDefaultDialer: () -> Unit = {},
     onBatterySettingsOpened: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onInitiateSipCall: (String, String?) -> Unit,
@@ -1044,6 +1118,8 @@ private fun BalancesTabContent(
         isBatteryUnrestricted = isBatteryUnrestricted,
         hasOpenedBatterySettings = hasOpenedBatterySettings,
         hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
+        isDefaultDialer = isDefaultDialer,
+        onRequestDefaultDialer = onRequestDefaultDialer,
         serviceStatus = serviceStatus,
         sipTraceLog = sipTraceLog,
         isCheckingUpdate = isCheckingUpdate,

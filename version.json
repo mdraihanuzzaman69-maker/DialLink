@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 30,
-  "latestVersionName": "3.9",
-  "minSupportedVersionCode": 30,
+  "latestVersionCode": 32,
+  "latestVersionName": "3.11",
+  "minSupportedVersionCode": 32,
   "forceUpdate": true,
-  "message": "Auto-Sync & Profile Polish v3.9: Removed Unrestricted battery row and popup, hidden Recent CDR when no SIP account is configured, removed manual Verify button in favor of seamless auto-sync for balance, rate & CDR, and added automatic call rate detection with accurate poisha rounding.",
+  "message": "Default Phone App & Incoming UI v3.11: Dial Sip now appears in Android Default Apps -> Phone app (with full InCallService & DIAL/tel support), refreshed incoming call screen matching the clean Google Phone layout with smooth breathing halo & chevron animation (zero pill glitch), and eliminated the 1-second main app flash when calls arrive.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
