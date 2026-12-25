@@ -292,6 +292,7 @@ private fun DialLinkApp(
     var selectedContactId by remember { mutableStateOf<Long?>(null) }
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var pendingSimCallTarget by remember { mutableStateOf<Triple<String, String?, com.example.telecom.SimSlotInfo?>?>(null) }
 
     fun openSmsComposer(number: String, body: String = "") {
         val clean = number.trim()
@@ -349,6 +350,12 @@ private fun DialLinkApp(
     var isDefaultDialer by remember {
         mutableStateOf(BackgroundPermissionHelper.isDefaultDialer(context))
     }
+    var hasPhoneStatePermission by remember {
+        mutableStateOf(com.example.telecom.SimCallHelper.hasReadPhoneStatePermission(context))
+    }
+    val availableSims = remember(hasPhoneStatePermission) {
+        if (hasPhoneStatePermission) com.example.telecom.SimCallHelper.getAvailableSims(context) else emptyList()
+    }
     val defaultDialerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -370,6 +377,7 @@ private fun DialLinkApp(
         hasOpenedBatterySettings = BackgroundPermissionHelper.isBatterySettingsOpened(context)
         hasConfirmedBackgroundPopup = BackgroundPermissionHelper.canDrawOverlays(context)
         isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(context)
+        hasPhoneStatePermission = com.example.telecom.SimCallHelper.hasReadPhoneStatePermission(context)
     }
 
     fun showNextSpecialPermissionStep() {
@@ -471,11 +479,40 @@ private fun DialLinkApp(
         refreshAllPermissions()
     }
 
+    val callPhonePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        pendingSimCallTarget?.let { (number, name, simSlot) ->
+            pendingSimCallTarget = null
+            viewModel.placeSimCall(number, name, simSlot)
+        }
+        refreshAllPermissions()
+    }
+
+    fun initiateSimCall(
+        number: String,
+        name: String? = null,
+        simSlot: com.example.telecom.SimSlotInfo? = null
+    ) {
+        val clean = number.trim()
+        if (clean.isEmpty()) return
+        if (com.example.telecom.SimCallHelper.hasCallPhonePermission(context)) {
+            viewModel.placeSimCall(clean, name, simSlot)
+        } else {
+            pendingSimCallTarget = Triple(clean, name, simSlot)
+            callPhonePermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
+
     fun initiateSipCall(number: String, name: String?) {
+        if (accounts.isEmpty()) {
+            initiateSimCall(number, name, availableSims.firstOrNull())
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted || accounts.isEmpty()) {
-            viewModel.placeSipCall(number, name, hasMicPermission = granted)
+        if (granted) {
+            viewModel.placeSipCall(number, name, hasMicPermission = true)
         } else {
             pendingCallTarget = number to name
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -627,8 +664,8 @@ private fun DialLinkApp(
                 bottomBar = {
                     if (!useRail && !isCallVisible) {
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 3.dp,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            tonalElevation = 0.dp,
                             windowInsets = WindowInsets.navigationBars
                         ) {
                             NavDestinations.forEach { dest ->
@@ -660,8 +697,8 @@ private fun DialLinkApp(
                                     },
                                     label = { Text(stringResource(dest.labelRes)) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -680,7 +717,7 @@ private fun DialLinkApp(
                 ) {
                     if (useRail && !isCallVisible) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             NavDestinations.forEach { dest ->
@@ -712,8 +749,8 @@ private fun DialLinkApp(
                                     },
                                     label = { Text(stringResource(dest.labelRes)) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                     ),
                                     modifier = Modifier.testTag(dest.testTag)
@@ -768,10 +805,19 @@ private fun DialLinkApp(
                                 MainTab.DIALPAD -> DialpadTabContent(
                                     viewModel = viewModel,
                                     accounts = accounts,
+                                    availableSims = availableSims,
                                     voicemailNumber = preferences.voicemailNumber,
                                     speedDialMap = preferences.speedDialMap,
                                     hapticEnabled = preferences.hapticDialpad,
-                                    onSipCall = ::initiateSipCall,
+                                    onSipCall = { number, name ->
+                                        if (accounts.isEmpty()) {
+                                            viewModel.selectTab(MainTab.BALANCES)
+                                            viewModel.emitMessage("Add a SIP account to make SIP calls — or tap SIM to call directly")
+                                        } else {
+                                            initiateSipCall(number, name)
+                                        }
+                                    },
+                                    onSimCall = ::initiateSimCall,
                                     onOpenAddAccount = {
                                         if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
                                             viewModel.notifyMaxAccountsReached()
@@ -831,6 +877,7 @@ private fun DialLinkApp(
             CallOverlayHost(
                 viewModel = viewModel,
                 onInitiateSipCall = ::initiateSipCall,
+                onInitiateSimCall = { num, name -> initiateSimCall(num, name, null) },
                 onOpenSmsComposer = ::openSmsComposer
             )
         } else {
@@ -843,6 +890,7 @@ private fun DialLinkApp(
                 CallOverlayHost(
                     viewModel = viewModel,
                     onInitiateSipCall = ::initiateSipCall,
+                    onInitiateSimCall = { num, name -> initiateSimCall(num, name, null) },
                     onOpenSmsComposer = ::openSmsComposer
                 )
             }
@@ -896,6 +944,7 @@ private fun DialLinkApp(
             spamNumbers = preferences.spamNumbers,
             onDismiss = { selectedCallDetail = null },
             onInitiateSipCall = ::initiateSipCall,
+            onInitiateSimCall = { num, name -> initiateSimCall(num, name, null) },
             onOpenSmsComposer = ::openSmsComposer
         )
     }
@@ -907,6 +956,7 @@ private fun DialLinkApp(
             blockedNumbers = preferences.blockedNumbers,
             onDismiss = { selectedContactId = null },
             onInitiateSipCall = ::initiateSipCall,
+            onInitiateSimCall = { num, name -> initiateSimCall(num, name, null) },
             onOpenSmsComposer = ::openSmsComposer
         )
     }
@@ -1045,10 +1095,12 @@ private fun ContactsTabContent(
 private fun DialpadTabContent(
     viewModel: DialLinkViewModel,
     accounts: List<SipAccountEntity>,
+    availableSims: List<com.example.telecom.SimSlotInfo>,
     voicemailNumber: String,
     speedDialMap: Map<Int, String>,
     hapticEnabled: Boolean,
     onSipCall: (String, String?) -> Unit,
+    onSimCall: (String, String?, com.example.telecom.SimSlotInfo?) -> Unit,
     onOpenAddAccount: () -> Unit
 ) {
     val dialedNumber by viewModel.dialedNumber.collectAsStateWithLifecycle()
@@ -1058,6 +1110,7 @@ private fun DialpadTabContent(
         dialedNumber = dialedNumber,
         matchingContacts = dialpadMatches,
         accounts = accounts,
+        availableSims = availableSims,
         voicemailNumber = voicemailNumber,
         speedDialMap = speedDialMap,
         hapticEnabled = hapticEnabled,
@@ -1066,7 +1119,7 @@ private fun DialpadTabContent(
         onBackspace = viewModel::backspaceDialDigit,
         onClearNumber = viewModel::clearDialedNumber,
         onSipCall = onSipCall,
-        onSimCall = viewModel::placeSimCall,
+        onSimCall = onSimCall,
         onSelectAccount = viewModel::setActiveAccount,
         onOpenAddAccount = onOpenAddAccount,
         onSpeedDialUnassigned = { digit ->
@@ -1210,6 +1263,7 @@ private fun BalancesTabContent(
 private fun CallOverlayHost(
     viewModel: DialLinkViewModel,
     onInitiateSipCall: (String, String?) -> Unit,
+    onInitiateSimCall: (String, String?) -> Unit,
     onOpenSmsComposer: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -1260,7 +1314,15 @@ private fun CallOverlayHost(
                 val number = activeCall.phoneNumber
                 val name = activeCall.displayName
                 viewModel.endActiveCall()
-                viewModel.placeSimCall(number, name.takeIf { it != number })
+                onInitiateSimCall(number, name.takeIf { it != number })
+            },
+            onDeclineWaiting = viewModel::declineWaitingCall,
+            onAnswerWaiting = {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                viewModel.endCurrentAndAnswerWaiting(hasMicPermission = hasMic)
             },
             onEndCall = viewModel::endActiveCall
         )
@@ -1290,6 +1352,7 @@ private fun CallDetailSheetHost(
     spamNumbers: Set<String>,
     onDismiss: () -> Unit,
     onInitiateSipCall: (String, String?) -> Unit,
+    onInitiateSimCall: (String, String?) -> Unit,
     onOpenSmsComposer: (String, String) -> Unit
 ) {
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
@@ -1314,7 +1377,7 @@ private fun CallDetailSheetHost(
         },
         onSimCall = {
             onDismiss()
-            viewModel.placeSimCall(log.phoneNumber, log.displayName)
+            onInitiateSimCall(log.phoneNumber, log.displayName)
         },
         onMessage = {
             onDismiss()
@@ -1344,6 +1407,7 @@ private fun ContactDetailSheetHost(
     blockedNumbers: Set<String>,
     onDismiss: () -> Unit,
     onInitiateSipCall: (String, String?) -> Unit,
+    onInitiateSimCall: (String, String?) -> Unit,
     onOpenSmsComposer: (String, String) -> Unit
 ) {
     val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
@@ -1363,7 +1427,7 @@ private fun ContactDetailSheetHost(
         },
         onSimCall = {
             onDismiss()
-            viewModel.placeSimCall(contact.phoneNumber, contact.name)
+            onInitiateSimCall(contact.phoneNumber, contact.name)
         },
         onMessage = {
             onDismiss()

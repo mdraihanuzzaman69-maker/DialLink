@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,20 +28,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.BuildConfig
+import com.example.R
 import com.example.ui.theme.EmeraldBright
-import com.example.ui.theme.EmeraldDeep
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldFavorite
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlusJakartaSansFamily
@@ -65,12 +61,6 @@ private val AvatarColors = listOf(
     SlateAvatarIndigo,
     SlateAvatarPlum
 )
-
-private val BrandBadgeBrush = Brush.linearGradient(listOf(EmeraldBright, EmeraldDeep))
-private val ActivePillBrush = Brush.horizontalGradient(listOf(Color(0xFF06D68B), Color(0xFF04B47B)))
-private val IdlePillBrush = Brush.horizontalGradient(listOf(Color(0xFF08B87E), Color(0xFF0B9571)))
-private val FavoriteBadgeBg = Color(0xFF1F2A38)
-private val RegisteredDotColor = Color(0xFFB5FFE1)
 
 fun avatarColorFor(name: String): Color {
     if (name.isBlank()) return SlateAvatarBlue
@@ -157,74 +147,67 @@ fun DialLinkTopHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Brand Wordmark
+        // Minimal Phone by Google style app header
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .background(BrandBadgeBrush, CircleShape),
+                    .size(28.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_diallink_emblem),
+                    painter = painterResource(id = R.drawable.ic_diallink_emblem),
                     contentDescription = "Dial Sip logo",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Dial",
-                    fontFamily = PlusJakartaSansFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 22.sp,
-                    color = EmeraldPrimary,
-                    letterSpacing = (-0.5).sp
-                )
-                Text(
-                    text = " Sip",
-                    fontFamily = PlusJakartaSansFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 22.sp,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    letterSpacing = (-0.5).sp
-                )
-            }
+            Text(
+                text = "Dial Sip",
+                fontFamily = PlusJakartaSansFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 19.sp,
+                color = MaterialTheme.colorScheme.onBackground,
+                letterSpacing = (-0.2).sp
+            )
         }
 
-        // Live Balance & Minutes Emerald Pill
-        val pillBrush = if (hasAccounts) ActivePillBrush else IdlePillBrush
-        Box(
+        // Calm Material 3 tonal status & balance pill
+        Surface(
+            onClick = onBalanceClick,
+            shape = CircleShape,
+            color = if (hasAccounts && isRegistered) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            contentColor = if (hasAccounts && isRegistered) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
             modifier = Modifier
-                .clip(RoundedCornerShape(24.dp))
-                .background(pillBrush)
-                .clickable(onClick = onBalanceClick)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-                .testTag("header_balance_pill"),
-            contentAlignment = Alignment.Center
+                .minimumInteractiveComponentSize()
+                .testTag("header_balance_pill")
         ) {
             Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(9.dp)
+                        .size(8.dp)
                         .background(
-                            if (isRegistered) RegisteredDotColor else Color.White.copy(alpha = 0.25f),
+                            if (isRegistered) EmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                             CircleShape
-                        )
-                        .border(
-                            width = 1.5.dp,
-                            color = Color.White,
-                            shape = CircleShape
                         )
                 )
                 val pillText = if (hasAccounts) {
@@ -235,9 +218,8 @@ fun DialLinkTopHeader(
                 Text(
                     text = pillText,
                     fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.5.sp,
-                    color = Color.White,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -249,7 +231,7 @@ fun DialLinkTopHeader(
 @Composable
 fun ContactAvatar(
     name: String,
-    size: Dp = 46.dp,
+    size: Dp = 44.dp,
     showFavoriteBadge: Boolean = false,
     modifier: Modifier = Modifier,
     precomputedInitial: String? = null,
@@ -267,25 +249,25 @@ fun ContactAvatar(
             Text(
                 text = initial,
                 fontFamily = PlusJakartaSansFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = (size.value * 0.43f).sp,
                 color = Color.White
             )
         }
         if (showFavoriteBadge) {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(18.dp)
                     .align(Alignment.BottomEnd)
-                    .background(FavoriteBadgeBg, CircleShape)
-                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                    .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Star,
                     contentDescription = "Favorite",
                     tint = GoldFavorite,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(11.dp)
                 )
             }
         }
@@ -302,15 +284,32 @@ fun DialLinkFilterChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .then(
+                if (!selected) {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                } else Modifier
+            )
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -318,8 +317,12 @@ fun DialLinkFilterChip(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    modifier = Modifier.size(15.dp),
+                    tint = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
             Text(
@@ -349,9 +352,9 @@ fun EmptyStateCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
         Column(
@@ -369,8 +372,8 @@ fun EmptyStateCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(30.dp)
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(28.dp)
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))
@@ -395,10 +398,10 @@ fun EmptyStateCard(
                 ) {
                     Button(
                         onClick = onPrimaryAction,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldPrimary,
-                            contentColor = Color.White
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
                         Text(primaryActionLabel, style = MaterialTheme.typography.labelLarge)
@@ -406,9 +409,9 @@ fun EmptyStateCard(
                     if (secondaryActionLabel != null && onSecondaryAction != null) {
                         Surface(
                             onClick = onSecondaryAction,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         ) {
                             Text(
                                 text = secondaryActionLabel,

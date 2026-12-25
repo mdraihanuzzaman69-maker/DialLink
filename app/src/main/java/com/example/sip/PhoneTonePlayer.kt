@@ -476,6 +476,20 @@ class PhoneTonePlayer(private val context: Context? = null) {
         }
     }
 
+    fun playCallWaitingBeep() {
+        toneScope.launch {
+            vibrateOnce(durationMs = 140L)
+            runCatching {
+                val gen = callToneGenerator ?: ToneGenerator(AudioManager.STREAM_VOICE_CALL, 72).also {
+                    callToneGenerator = it
+                }
+                gen.startTone(ToneGenerator.TONE_SUP_CALL_WAITING, 180)
+                delay(320L)
+                gen.startTone(ToneGenerator.TONE_SUP_CALL_WAITING, 180)
+            }
+        }
+    }
+
     private fun vibrateOnce(durationMs: Long) {
         val ctx = context ?: return
         runCatching {

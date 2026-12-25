@@ -106,20 +106,26 @@ fun ContactDetailSheet(
                 Button(
                     onClick = onSipCall,
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .testTag("contact_detail_sip_call")
                 ) {
                     Icon(Icons.Filled.Call, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text("SIP")
                 }
-                OutlinedButton(
+                Button(
                     onClick = onSimCall,
-                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .testTag("contact_detail_sim_call")
                 ) {
                     Icon(Icons.Filled.SimCard, null, modifier = Modifier.size(18.dp))
@@ -128,9 +134,10 @@ fun ContactDetailSheet(
                 }
                 OutlinedButton(
                     onClick = onMessage,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .testTag("contact_detail_message")
                 ) {
                     Icon(Icons.Filled.ChatBubbleOutline, null, modifier = Modifier.size(18.dp))

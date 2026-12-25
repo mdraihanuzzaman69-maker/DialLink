@@ -180,7 +180,7 @@ fun BalancesScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.balances_title),
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
@@ -197,7 +197,7 @@ fun BalancesScreen(
                 if (accounts.isNotEmpty()) {
                     Surface(
                         onClick = onAddAccount,
-                        shape = RoundedCornerShape(22.dp),
+                        shape = CircleShape,
                         color = if (maxReached) {
                             MaterialTheme.colorScheme.surfaceVariant
                         } else {
@@ -206,7 +206,7 @@ fun BalancesScreen(
                         contentColor = if (maxReached) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()

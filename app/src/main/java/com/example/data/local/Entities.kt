@@ -50,18 +50,7 @@ data class SipAccountEntity(
         }
 
     val effectivePortalUrl: String
-        get() {
-            val cleaned = normalizePortalUrl(portalUrl)
-            if (cleaned.isNotBlank()) return cleaned
-            return if (
-                label.contains("bangla call", ignoreCase = true) ||
-                domain.trim() == "103.170.231.10"
-            ) {
-                "https://amarip.net"
-            } else {
-                ""
-            }
-        }
+        get() = derivePortalUrlFromDomain(domain = domain, label = label)
 
     val portalHost: String
         get() = extractPortalHost(effectivePortalUrl)
@@ -76,6 +65,32 @@ data class SipAccountEntity(
                 base
             }
         }
+}
+
+private fun isPrivateOrLoopbackHost(host: String): Boolean {
+    val h = host.trim().lowercase(Locale.US)
+    if (h.isBlank() || h == "localhost" || h.startsWith("127.") || h.startsWith("0.")) return true
+    if (h.startsWith("10.") || h.startsWith("192.168.")) return true
+    val parts = h.split(".")
+    if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+        val first = parts[0].toInt()
+        val second = parts[1].toInt()
+        if (first == 172 && second in 16..31) return true
+    }
+    return false
+}
+
+fun derivePortalUrlFromDomain(domain: String, label: String = ""): String {
+    val cleanDomain = domain.trim()
+    if (label.contains("bangla call", ignoreCase = true) || cleanDomain == "103.170.231.10") {
+        return "https://amarip.net"
+    }
+    if (cleanDomain.isBlank()) return ""
+    val normalized = normalizePortalUrl(cleanDomain)
+    if (normalized.isBlank()) return ""
+    val host = extractPortalHost(normalized)
+    if (host.isBlank() || isPrivateOrLoopbackHost(host)) return ""
+    return "https://$host"
 }
 
 fun normalizePortalUrl(raw: String): String {

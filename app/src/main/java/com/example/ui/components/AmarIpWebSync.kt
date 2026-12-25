@@ -236,7 +236,7 @@ fun HiddenAmarIpWebSync(
     DisposableEffect(cleanUrl, username, password) {
         if (cleanUrl.isBlank()) {
             finished = true
-            onNeedsManualVerify("Add a provider website URL to sync")
+            onNeedsManualVerify("Add your SIP domain & password to sync")
         }
         val timeoutRunnable = Runnable {
             if (!finished) {
@@ -254,6 +254,12 @@ fun HiddenAmarIpWebSync(
             webViewRef = null
         }
     }
+
+    val fallbackRootUrl = remember(host) {
+        val stripped = host.replace(Regex("^(sip|voip|pbx|proxy|voice)\\."), "")
+        if (stripped != host && stripped.contains('.')) "https://$stripped" else ""
+    }
+    var triedRootFallback by remember(cleanUrl, username, password) { mutableStateOf(false) }
 
     if (cleanUrl.isBlank()) return
 
@@ -306,6 +312,9 @@ fun HiddenAmarIpWebSync(
                                     }
                                 } else if (attempt < 10) {
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1200L)
+                                } else if (fallbackRootUrl.isNotBlank() && !triedRootFallback) {
+                                    triedRootFallback = true
+                                    view.loadUrl(fallbackRootUrl)
                                 } else {
                                     finished = true
                                     onNeedsManualVerify("Auto-sync will retry later — tap Sync anytime")
@@ -322,6 +331,9 @@ fun HiddenAmarIpWebSync(
                             else -> {
                                 if (attempt < 6) {
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1200L)
+                                } else if (fallbackRootUrl.isNotBlank() && !triedRootFallback) {
+                                    triedRootFallback = true
+                                    view.loadUrl(fallbackRootUrl)
                                 } else {
                                     finished = true
                                     onNeedsManualVerify("Could not auto-sync $host — tap Sync to retry")

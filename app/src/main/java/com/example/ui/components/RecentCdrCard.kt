@@ -236,7 +236,7 @@ fun RecentCdrCard(
                         text = if (providerHost.isNotBlank()) {
                             "No CDR records yet. Make a call or tap Sync to load from $providerHost."
                         } else {
-                            "No CDR records yet. Make a call or add a provider website URL to sync."
+                            "No CDR records yet. Make a call or tap Sync to refresh from your SIP domain."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

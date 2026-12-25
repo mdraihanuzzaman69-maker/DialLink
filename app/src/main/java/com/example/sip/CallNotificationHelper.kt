@@ -59,6 +59,7 @@ class CallNotificationHelper(private val context: Context) {
         private const val BLOCKED_CALL_NOTIFICATION_ID = 4105
         private const val RECORDING_NOTIFICATION_ID = 4106
         private const val MISSED_REMINDER_NOTIFICATION_ID = 4107
+        private const val CALL_WAITING_NOTIFICATION_ID = 4108
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
         const val EXTRA_INCOMING_CALL = "diallink_incoming_call"
@@ -553,10 +554,46 @@ class CallNotificationHelper(private val context: Context) {
         }
     }
 
+    fun showCallWaitingNotification(callerName: String, callerNumber: String) {
+        if (!canPostNotifications()) return
+        val title = callerName.ifBlank { callerNumber.ifBlank { "Incoming call" } }
+        val subtitle = if (callerName.isNotBlank() && callerName != callerNumber && callerNumber.isNotBlank()) {
+            "Call waiting • $callerNumber"
+        } else {
+            "Call waiting — tap to view"
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALLS_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(activityPendingIntent(requestCode = 24))
+            .build()
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.notify(CALL_WAITING_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun cancelCallWaitingNotification() {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.cancel(CALL_WAITING_NOTIFICATION_ID)
+            NotificationManagerCompat.from(context).cancel(CALL_WAITING_NOTIFICATION_ID)
+        }
+    }
+
     fun cancelActiveCallNotification() {
         cancelIncomingCallNotification()
+        cancelCallWaitingNotification()
         cancelRecordingNotification()
         runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.cancel(ACTIVE_CALL_NOTIFICATION_ID)
             NotificationManagerCompat.from(context).cancel(ACTIVE_CALL_NOTIFICATION_ID)
         }
     }

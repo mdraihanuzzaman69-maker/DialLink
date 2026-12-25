@@ -96,7 +96,12 @@ data class ActiveCallState(
     val isLikelySpam: Boolean = false,
     val isBluetoothConnected: Boolean = false,
     val isBluetoothOn: Boolean = false,
-    val audioRouteLabel: String = "Earpiece"
+    val audioRouteLabel: String = "Earpiece",
+    val waitingCallerName: String = "",
+    val waitingCallerNumber: String = "",
+    val waitingAccountLabel: String = "",
+    val waitingIsLikelySpam: Boolean = false,
+    val hasCallWaiting: Boolean = false
 ) {
     val isVisible: Boolean
         get() = phase != CallPhase.IDLE && (phase != CallPhase.INCOMING || showFullScreenIncoming)
@@ -496,11 +501,13 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             }
             val existing = if (existingId > 0L) repository.getAccountById(existingId) else null
             val previousActiveId = accounts.value.firstOrNull { it.isActive }?.id
-            val cleanPortalUrl = normalizePortalUrl(portalUrl)
-            val portalHostLabel = extractPortalHost(cleanPortalUrl)
+            val cleanDomain = domain.trim()
+            val derivedPortal = com.example.data.local.derivePortalUrlFromDomain(cleanDomain, label)
+            val derivedHost = extractPortalHost(derivedPortal)
             val fallbackLabel = when {
-                portalHostLabel.isNotBlank() -> portalHostLabel
-                domain.trim().isNotBlank() -> domain.trim()
+                cleanDomain == "103.170.231.10" -> "Bangla Call"
+                derivedHost.isNotBlank() -> derivedHost
+                cleanDomain.isNotBlank() -> cleanDomain
                 else -> "SIP Account"
             }
             val shouldBeActive = setActive || accounts.value.isEmpty() || existing?.isActive == true
@@ -508,10 +515,10 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 id = existingId,
                 label = label.trim().ifEmpty { fallbackLabel },
                 username = username.trim(),
-                domain = domain.trim(),
+                domain = cleanDomain,
                 port = port.coerceIn(1, 65535),
                 password = password,
-                transport = if (transport.equals("TCP", ignoreCase = true)) "TCP" else "UDP",
+                transport = if (transport.equals("TCP", ignoreCase = true)) "TCP" else if (transport.equals("UDP", ignoreCase = true)) "UDP" else "AUTO",
                 preferredCodec = codec,
                 balance = balance.coerceAtLeast(0.0),
                 ratePerMinute = ratePerMinute.coerceAtLeast(0.0),
@@ -522,7 +529,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 lastLatencyMs = existing?.lastLatencyMs,
                 lastRegisteredAt = existing?.lastRegisteredAt,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis(),
-                portalUrl = cleanPortalUrl
+                portalUrl = ""
             )
             val savedId = repository.saveAccount(account, shouldBeActive)
             val finalAccount = account.copy(id = if (existingId > 0L) existingId else savedId)
@@ -541,7 +548,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                         registerAccount(finalAccount)
                     }
                 }
-                if (finalAccount.effectivePortalUrl.isNotBlank()) {
+                if (finalAccount.effectivePortalUrl.isNotBlank() && finalAccount.password.isNotBlank()) {
                     syncBalanceFromAmarIp(finalAccount, silent = false)
                 }
             }
@@ -552,7 +559,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         if (_syncingBalanceIds.value.contains(account.id)) return
         val portalUrl = account.effectivePortalUrl
         if (portalUrl.isBlank()) {
-            val note = "No provider website URL set — edit account to add"
+            val note = "Add your SIP domain & password to auto-sync"
             _balanceSyncNotes.update { it + (account.id to note) }
             if (!silent) callManager.emitMessage(note)
             return
@@ -602,7 +609,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         if (_syncingBalanceIds.value.contains(target.id)) return
         val portalUrl = target.effectivePortalUrl
         if (portalUrl.isBlank()) {
-            val note = "Edit ${target.label} to add its website URL for CDR sync"
+            val note = "Add your SIP domain & password to auto-sync CDR"
             _balanceSyncNotes.update { it + (target.id to note) }
             callManager.emitMessage(note)
             return
@@ -767,6 +774,11 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         callManager.endActiveCall()
     }
 
+    fun declineWaitingCall() = callManager.declineWaitingCall()
+
+    fun endCurrentAndAnswerWaiting(hasMicPermission: Boolean) =
+        callManager.endCurrentAndAnswerWaiting(hasMicPermission)
+
     fun toggleMute() = callManager.toggleMute()
     fun toggleSpeaker() = callManager.toggleSpeaker()
     fun toggleBluetooth() = callManager.toggleBluetooth()
@@ -787,10 +799,23 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         callManager.emitMessage("Missed call alerts cleared")
     }
 
-    fun placeSimCall(phoneNumber: String, displayName: String? = null) {
+    fun placeSimCall(
+        phoneNumber: String,
+        displayName: String? = null,
+        simSlot: com.example.telecom.SimSlotInfo? = null
+    ) {
         val clean = phoneNumber.trim()
         if (clean.isEmpty()) return
         val app = getApplication<Application>()
+        val simLabel = if (simSlot != null) {
+            if (simSlot.carrierName.isNotBlank() && simSlot.carrierName != simSlot.label) {
+                "${simSlot.label} • ${simSlot.carrierName}"
+            } else {
+                simSlot.label
+            }
+        } else {
+            "SIM"
+        }
         viewModelScope.launch {
             val contactMatch = repository.findContactByNumber(clean)
             repository.insertCallLog(
@@ -801,19 +826,15 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                     callType = CallTransportType.SIM.name,
                     timestamp = System.currentTimeMillis(),
                     durationSeconds = 0,
-                    accountLabel = "SIM",
+                    accountLabel = simLabel,
                     codecUsed = "Carrier",
                     cost = 0.0,
                     currencySymbol = preferences.value.currencySymbol
                 )
             )
-            runCatching {
-                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}")).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                app.startActivity(intent)
-            }.onFailure {
-                callManager.emitMessage("No system phone dialer available")
+            val directPlaced = com.example.telecom.SimCallHelper.placeSimCall(app, clean, simSlot)
+            if (!directPlaced) {
+                callManager.emitMessage("Allow Phone permission for direct SIM calling")
             }
         }
     }

@@ -65,7 +65,7 @@ class AmarIpBalanceFetcher {
         withContext(Dispatchers.IO) {
             val baseUrl = com.example.data.local.normalizePortalUrl(portalUrl)
             if (baseUrl.isBlank()) {
-                return@withContext BalanceSyncResult.Failure("No provider website URL set")
+                return@withContext BalanceSyncResult.Failure("Add your SIP domain & password to auto-sync")
             }
             val host = com.example.data.local.extractPortalHost(baseUrl).ifBlank { "provider" }
             val origin = runCatching {
@@ -73,6 +73,8 @@ class AmarIpBalanceFetcher {
                 val portPart = if (uri.port != -1) ":${uri.port}" else ""
                 "${uri.scheme}://${uri.host}$portPart"
             }.getOrDefault(baseUrl)
+            val rootHost = host.replace(Regex("^(sip|voip|pbx|proxy|voice)\\."), "")
+            val rootOrigin = if (rootHost != host && rootHost.contains('.')) "https://$rootHost" else null
 
             if (username.isBlank() || password.isBlank()) {
                 return@withContext BalanceSyncResult.Failure("SIP username & password required")
@@ -82,12 +84,17 @@ class AmarIpBalanceFetcher {
                 val client = createClient()
                 val userAgent = "Mozilla/5.0 (Linux; Android 14; DialSip) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
 
-                val loginCandidates = listOf(
-                    baseUrl,
-                    "$origin/login",
-                    "$origin/index.php",
-                    "$origin/user/login"
-                ).distinct()
+                val loginCandidates = buildList {
+                    add(baseUrl)
+                    add("$origin/login")
+                    add("$origin/index.php")
+                    add("$origin/user/login")
+                    if (rootOrigin != null) {
+                        add(rootOrigin)
+                        add("$rootOrigin/login")
+                        add("$rootOrigin/index.php")
+                    }
+                }.distinct()
 
                 var loginPageHtml = ""
                 var pageUrl = baseUrl

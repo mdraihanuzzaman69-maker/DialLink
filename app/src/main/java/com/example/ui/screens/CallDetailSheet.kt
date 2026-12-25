@@ -125,17 +125,25 @@ fun CallDetailSheet(
                 Button(
                     onClick = onSipCall,
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Icon(Icons.Filled.Call, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text("SIP")
                 }
-                OutlinedButton(
+                Button(
                     onClick = onSimCall,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Icon(Icons.Filled.SimCard, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
@@ -143,8 +151,10 @@ fun CallDetailSheet(
                 }
                 OutlinedButton(
                     onClick = onMessage,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Icon(Icons.Filled.ChatBubbleOutline, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))

@@ -72,9 +72,6 @@ fun AddEditSipAccountSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var portalUrl by remember(existingAccount) {
-        mutableStateOf(existingAccount?.portalUrl?.ifBlank { existingAccount.effectivePortalUrl }.orEmpty())
-    }
     var label by remember(existingAccount) { mutableStateOf(existingAccount?.label.orEmpty()) }
     var username by remember(existingAccount) { mutableStateOf(existingAccount?.username.orEmpty()) }
     var domain by remember(existingAccount) { mutableStateOf(existingAccount?.domain.orEmpty()) }
@@ -108,23 +105,9 @@ fun AddEditSipAccountSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Credentials are stored strictly locally on this device.",
+                text = "Credentials are stored strictly locally. Balance, call rate & Recent CDR sync automatically from your SIP domain.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            OutlinedTextField(
-                value = portalUrl,
-                onValueChange = { portalUrl = it },
-                label = { Text("Provider Website URL (e.g. amarip.net)") },
-                supportingText = {
-                    Text("Used to auto-sync balance, Recent CDR & recharge link for any SIP provider.")
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("sip_portal_url_input")
             )
 
             OutlinedTextField(
@@ -271,7 +254,7 @@ fun AddEditSipAccountSheet(
                 )
             }
             Text(
-                text = "Balance, call rate & Recent CDR auto-sync from your provider website after saving.",
+                text = "Balance, call rate & Recent CDR auto-sync directly using your domain, username & password.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -306,7 +289,7 @@ fun AddEditSipAccountSheet(
                         rateText.toDoubleOrNull() ?: 0.30,
                         existingAccount?.currencySymbol ?: defaultCurrency,
                         setActive,
-                        portalUrl
+                        ""
                     )
                 },
                 enabled = canSave,

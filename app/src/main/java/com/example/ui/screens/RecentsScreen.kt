@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,13 +30,16 @@ import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -67,8 +70,6 @@ import com.example.data.local.ThemeMode
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.DialLinkFilterChip
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.MissedRed
 import com.example.viewmodel.CallLogRowUi
 import com.example.viewmodel.HistoryFilter
 import com.example.viewmodel.RecentsListItem
@@ -94,40 +95,38 @@ fun RecentsScreen(
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp)
-    ) {
-        // Search Bar + Analytics & Theme action buttons
-        item(key = "recents_search", contentType = "search") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 96.dp)
+        ) {
+            // Iconic Phone by Google full-pill search bar with trailing inline action icons
+            item(key = "recents_search", contentType = "search") {
                 Surface(
-                    shape = RoundedCornerShape(26.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .height(52.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp),
+                            .padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
                             if (searchQuery.isEmpty()) {
                                 Text(
                                     text = stringResource(R.string.search_history_hint),
@@ -154,189 +153,188 @@ fun RecentsScreen(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Clear search",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = onOpenAnalytics,
+                                modifier = Modifier.testTag("open_analytics_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.BarChart,
+                                    contentDescription = stringResource(R.string.cd_call_analytics),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleTheme,
+                                modifier = Modifier.testTag("quick_theme_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (themeMode == ThemeMode.DARK) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                    contentDescription = stringResource(R.string.cd_theme_toggle),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
                     }
                 }
-
-                Surface(
-                    onClick = onOpenAnalytics,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("open_analytics_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.BarChart,
-                            contentDescription = stringResource(R.string.cd_call_analytics),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onToggleTheme,
-                    shape = CircleShape,
-                    color = EmeraldPrimary,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("quick_theme_toggle_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (themeMode == ThemeMode.DARK) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                            contentDescription = stringResource(R.string.cd_theme_toggle),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
             }
-        }
 
-        // Filter Chips Row + Clear All
-        item(key = "recents_filters", contentType = "filters") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Filter Chips Row + Clear action
+            item(key = "recents_filters", contentType = "filters") {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HistoryFilter.entries.forEach { filter ->
-                        DialLinkFilterChip(
-                            label = filter.label,
-                            selected = activeFilter == filter,
-                            onClick = { onFilterChange(filter) },
-                            testTag = "history_filter_${filter.name.lowercase()}"
-                        )
-                    }
-                }
-                if (activeFilter == HistoryFilter.MISSED) {
-                    TextButton(
-                        onClick = onClearMissedAlerts,
-                        modifier = Modifier.testTag("clear_missed_alerts_button")
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Clear alerts",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                } else if (items.isNotEmpty()) {
-                    TextButton(
-                        onClick = { showClearDialog = true },
-                        modifier = Modifier.testTag("clear_all_history_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_clear_all),
-                            color = MissedRed,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
-        }
-
-        // Favorites Horizontal Strip
-        if (favorites.isNotEmpty()) {
-            item(key = "recents_favorites", contentType = "favorites_strip") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = stringResource(R.string.section_favorites),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                        items(favorites, key = { it.id }, contentType = { "favorite" }) { fav ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onCallClick(fav.phoneNumber, fav.name) }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("favorite_avatar_${fav.id}")
-                            ) {
-                                ContactAvatar(
-                                    name = fav.name,
-                                    size = 58.dp,
-                                    showFavoriteBadge = true
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = fav.name,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        HistoryFilter.entries.forEach { filter ->
+                            DialLinkFilterChip(
+                                label = filter.label,
+                                selected = activeFilter == filter,
+                                onClick = { onFilterChange(filter) },
+                                testTag = "history_filter_${filter.name.lowercase()}"
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    if (activeFilter == HistoryFilter.MISSED) {
+                        TextButton(
+                            onClick = onClearMissedAlerts,
+                            modifier = Modifier.testTag("clear_missed_alerts_button")
+                        ) {
+                            Text(
+                                text = "Clear alerts",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    } else if (items.isNotEmpty()) {
+                        TextButton(
+                            onClick = { showClearDialog = true },
+                            modifier = Modifier.testTag("clear_all_history_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_clear_all),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Favorites Horizontal Strip (Google Phone Speed Dial look)
+            if (favorites.isNotEmpty()) {
+                item(key = "recents_favorites", contentType = "favorites_strip") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_favorites),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(favorites, key = { it.id }, contentType = { "favorite" }) { fav ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(72.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onCallClick(fav.phoneNumber, fav.name) }
+                                        .padding(vertical = 6.dp)
+                                        .testTag("favorite_avatar_${fav.id}")
+                                ) {
+                                    ContactAvatar(
+                                        name = fav.name,
+                                        size = 56.dp,
+                                        showFavoriteBadge = true
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = fav.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                }
+            }
+
+            if (items.isEmpty()) {
+                item(key = "recents_empty", contentType = "empty") {
+                    Spacer(modifier = Modifier.height(24.dp))
+                    EmptyStateCard(
+                        icon = Icons.Filled.History,
+                        title = stringResource(R.string.empty_recents_title),
+                        subtitle = stringResource(R.string.empty_recents_subtitle),
+                        primaryActionLabel = "Open Dialpad",
+                        onPrimaryAction = onOpenDialpad
+                    )
+                }
+            } else {
+                items(
+                    items = items,
+                    key = { it.stableKey },
+                    contentType = { if (it is RecentsListItem.Header) "header" else "call_log" }
+                ) { entry ->
+                    when (entry) {
+                        is RecentsListItem.Header -> Text(
+                            text = entry.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)
+                        )
+                        is RecentsListItem.Row -> CallLogRow(
+                            row = entry.model,
+                            onLogClick = onLogClick,
+                            onDeleteLog = onDeleteLog,
+                            onCallClick = onCallClick
+                        )
+                    }
                 }
             }
         }
 
-        if (items.isEmpty()) {
-            item(key = "recents_empty", contentType = "empty") {
-                Spacer(modifier = Modifier.height(20.dp))
-                EmptyStateCard(
-                    icon = Icons.Filled.History,
-                    title = stringResource(R.string.empty_recents_title),
-                    subtitle = stringResource(R.string.empty_recents_subtitle),
-                    primaryActionLabel = "Open Dialpad",
-                    onPrimaryAction = onOpenDialpad
-                )
-            }
-        } else {
-            item(key = "recents_hint", contentType = "hint") {
-                Text(
-                    text = stringResource(R.string.recents_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-            }
-
-            items(
-                items = items,
-                key = { it.stableKey },
-                contentType = { if (it is RecentsListItem.Header) "header" else "call_log" }
-            ) { entry ->
-                when (entry) {
-                    is RecentsListItem.Header -> Text(
-                        text = entry.label,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                    is RecentsListItem.Row -> CallLogRow(
-                        row = entry.model,
-                        onLogClick = onLogClick,
-                        onDeleteLog = onDeleteLog,
-                        onCallClick = onCallClick
-                    )
-                }
-            }
+        // Signature Phone by Google rounded-square Dialpad FAB
+        FloatingActionButton(
+            onClick = onOpenDialpad,
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 2.dp,
+                pressedElevation = 4.dp
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 18.dp)
+                .size(56.dp)
+                .testTag("recents_dialpad_fab")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Dialpad,
+                contentDescription = stringResource(R.string.nav_dialpad),
+                modifier = Modifier.size(24.dp)
+            )
         }
     }
 
@@ -352,7 +350,7 @@ fun RecentsScreen(
                         onClearAll()
                     }
                 ) {
-                    Text(stringResource(R.string.action_clear_all), color = MissedRed)
+                    Text(stringResource(R.string.action_clear_all), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -381,25 +379,27 @@ private fun CallLogRow(
         CallDirection.BLOCKED -> Icons.Filled.Block
     }
     val directionTint = when (row.direction) {
-        CallDirection.MISSED, CallDirection.BLOCKED -> MissedRed
-        CallDirection.INCOMING -> EmeraldPrimary
-        CallDirection.OUTGOING -> MaterialTheme.colorScheme.primary
+        CallDirection.MISSED, CallDirection.BLOCKED -> MaterialTheme.colorScheme.error
+        CallDirection.INCOMING -> MaterialTheme.colorScheme.secondary
+        CallDirection.OUTGOING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = { onLogClick(log) },
                 onLongClick = { onDeleteLog(log.id) }
             )
-            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp)
             .testTag("call_log_row_${log.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ContactAvatar(
             name = row.displayTitle,
-            size = 48.dp,
+            size = 44.dp,
             precomputedInitial = row.avatarInitial,
             precomputedColor = row.avatarColor
         )
@@ -408,10 +408,10 @@ private fun CallLogRow(
             Text(
                 text = row.displayTitle,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = if (isMissed) FontWeight.SemiBold else FontWeight.Normal,
                     fontSize = 16.sp
                 ),
-                color = if (isMissed) MissedRed else MaterialTheme.colorScheme.onSurface,
+                color = if (isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -426,7 +426,7 @@ private fun CallLogRow(
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = row.metaLine,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -436,14 +436,15 @@ private fun CallLogRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
+                .clip(CircleShape)
                 .clickable(role = Role.Button) { onCallClick(log.phoneNumber, log.displayName) }
                 .testTag("call_log_dial_${log.id}"),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Filled.Call,
+                imageVector = Icons.Outlined.Call,
                 contentDescription = "Call ${row.displayTitle}",
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )
         }

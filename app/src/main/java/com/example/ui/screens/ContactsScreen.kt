@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,16 +17,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -61,7 +63,6 @@ import com.example.data.local.ContactEntity
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.DialLinkFilterChip
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldFavorite
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.viewmodel.ContactRowUi
@@ -101,101 +102,76 @@ fun ContactsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(end = if (items.isNotEmpty()) 22.dp else 0.dp),
-            contentPadding = PaddingValues(bottom = 28.dp)
+            contentPadding = PaddingValues(bottom = 32.dp)
         ) {
-            // Search Bar + Add Contact & Sync icons
+            // Google Phone pill search bar with inline sync action
             item(key = "contacts_search", contentType = "search") {
-                Row(
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .height(52.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.search_contacts_hint),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = onSearchChange,
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("contacts_search_input")
-                                )
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear search",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp))
-                            .clickable(role = Role.Button) { showAddDialog = true }
-                            .testTag("add_contact_button"),
-                        contentAlignment = Alignment.Center
+                            .fillMaxSize()
+                            .padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PersonAdd,
-                            contentDescription = stringResource(R.string.action_add_contact),
-                            tint = MaterialTheme.colorScheme.primary,
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
-                    }
-
-                    if (hasContactsPermission) {
+                        Spacer(modifier = Modifier.width(12.dp))
                         Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
-                                .clickable(role = Role.Button, onClick = onSyncContacts)
-                                .testTag("sync_contacts_button"),
-                            contentAlignment = Alignment.Center
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Sync,
-                                contentDescription = "Sync phone contacts",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.search_contacts_hint),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("contacts_search_input")
                             )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else if (hasContactsPermission) {
+                            IconButton(
+                                onClick = onSyncContacts,
+                                modifier = Modifier.testTag("sync_contacts_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Sync,
+                                    contentDescription = "Sync phone contacts",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -226,57 +202,81 @@ fun ContactsScreen(
                 }
             }
 
-            // Helper note & optional permission banner
-            item(key = "contacts_note", contentType = "note") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = stringResource(R.string.contacts_favorite_note),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            // Authentic Phone by Google "Create new contact" row
+            item(key = "create_new_contact_row", contentType = "action") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(role = Role.Button) { showAddDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("add_contact_button"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PersonAdd,
+                        contentDescription = stringResource(R.string.action_add_contact),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
                     )
+                    Spacer(modifier = Modifier.width(18.dp))
+                    Text(
+                        text = "Create new contact",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
 
-                    if (!hasContactsPermission && showPermissionBanner) {
-                        Surface(
+            // Optional permission banner
+            if (!hasContactsPermission && showPermissionBanner) {
+                item(key = "contacts_permission_banner", contentType = "banner") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Contacts,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
+                            Icon(
+                                imageVector = Icons.Filled.Contacts,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.contacts_permission_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.contacts_permission_title),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.contacts_permission_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                    )
-                                }
-                                Button(
-                                    onClick = onRequestContactsPermission,
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                                ) {
-                                    Text(stringResource(R.string.action_allow_contacts), fontSize = 12.sp)
-                                }
+                                Text(
+                                    text = stringResource(R.string.contacts_permission_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Button(
+                                onClick = onRequestContactsPermission,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Text(stringResource(R.string.action_allow_contacts), fontSize = 12.sp)
                             }
                         }
                     }
@@ -285,9 +285,9 @@ fun ContactsScreen(
 
             if (items.isEmpty()) {
                 item(key = "contacts_empty", contentType = "empty") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
                     EmptyStateCard(
-                        icon = Icons.Filled.Contacts,
+                        icon = Icons.Filled.PersonAdd,
                         title = stringResource(R.string.empty_contacts_title),
                         subtitle = stringResource(R.string.empty_contacts_subtitle),
                         primaryActionLabel = stringResource(R.string.action_add_contact),
@@ -305,11 +305,11 @@ fun ContactsScreen(
                     when (entry) {
                         is ContactsListItem.Header -> Text(
                             text = entry.letter,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             ),
-                            modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 4.dp)
+                            modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 4.dp)
                         )
                         is ContactsListItem.Row -> ContactListRow(
                             row = entry.model,
@@ -338,11 +338,11 @@ fun ContactsScreen(
                     Text(
                         text = letter,
                         fontSize = 10.sp,
-                        fontWeight = if (available) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (available) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (available) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                         },
                         modifier = Modifier
                             .clickable(enabled = available) {
@@ -379,14 +379,16 @@ private fun ContactListRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable { onContactClick(contact) }
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             .testTag("contact_row_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ContactAvatar(
             name = contact.name,
-            size = 48.dp,
+            size = 44.dp,
             precomputedInitial = row.avatarInitial,
             precomputedColor = row.avatarColor
         )
@@ -394,7 +396,10 @@ private fun ContactListRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = row.displayName,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 16.sp
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -411,6 +416,7 @@ private fun ContactListRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
+                .clip(CircleShape)
                 .clickable(role = Role.Button) { onToggleFavorite(contact) }
                 .testTag("contact_star_${contact.id}"),
             contentAlignment = Alignment.Center
@@ -419,21 +425,22 @@ private fun ContactListRow(
                 imageVector = if (contact.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                 contentDescription = stringResource(R.string.cd_toggle_favorite),
                 tint = if (contact.isFavorite) GoldFavorite else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
         Box(
             modifier = Modifier
                 .size(48.dp)
+                .clip(CircleShape)
                 .clickable(role = Role.Button) { onCallClick(contact.phoneNumber, contact.name) }
                 .testTag("contact_call_${contact.id}"),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Filled.Call,
+                imageVector = Icons.Outlined.Call,
                 contentDescription = "Call ${contact.name}",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(21.dp)
             )
         }
     }
@@ -485,7 +492,7 @@ private fun AddContactDialog(
             Button(
                 onClick = { onSave(name.trim(), phone.trim(), isFavorite) },
                 enabled = phone.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                shape = CircleShape
             ) {
                 Text(stringResource(R.string.action_save))
             }

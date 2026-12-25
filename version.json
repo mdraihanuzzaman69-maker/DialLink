@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 34,
-  "latestVersionName": "3.13",
-  "minSupportedVersionCode": 34,
+  "latestVersionCode": 39,
+  "latestVersionName": "3.18",
+  "minSupportedVersionCode": 39,
   "forceUpdate": true,
-  "message": "Incoming Call Reliability Fix v3.13: Fixed callers hearing 'cannot connect' — prevented failed/stale call state from stopping SIP registration or rejecting incoming calls with 603 Busy, tightened CANCEL matching strictly to Call-ID so live incoming calls are never falsely dropped, added automatic UDP re-bind on Wi-Fi/mobile network switch, and improved SIP/SIPS/TEL incoming URI handling.",
+  "message": "Dial Sip v3.18: Added direct dual-SIM carrier calling alongside SIP calling inside one app — side-by-side SIM & SIP Call pills on Dialpad, automatic dual-SIM card picker (with carrier names), direct Telecom/CALL_PHONE routing into Dial Sip's call screen, and smart SIM fallback when no SIP account is added.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

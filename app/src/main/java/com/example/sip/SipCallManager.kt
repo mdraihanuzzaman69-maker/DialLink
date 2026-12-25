@@ -74,6 +74,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var activeTelecomService: android.telecom.InCallService? = null
     @Volatile
     private var pendingIncomingInvite: IncomingSipInvite? = null
+    @Volatile
+    private var waitingIncomingInvite: IncomingSipInvite? = null
     private val recentlyDeclinedIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val recentlyCancelledIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private var currentCallIsIncoming: Boolean = false
@@ -107,6 +109,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var callTimerJob: Job? = null
     private var activeInviteJob: Job? = null
     private var incomingTimeoutJob: Job? = null
+    private var waitingTimeoutJob: Job? = null
     private var incomingKeepAliveJob: Job? = null
     private var autoAnswerJob: Job? = null
     private var endingAutoCloseJob: Job? = null
@@ -143,9 +146,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         sipEngine.onSipTrace = { line -> appendSipTrace(line) }
         sipEngine.onInstantCallTermination = { rxCallId, method, fromHeader, toHeader ->
             val pending = pendingIncomingInvite
+            val waiting = waitingIncomingInvite
             val normRx = normalizeCallId(rxCallId)
             val matchesPending = pending != null && matchesPendingInvite(
                 pending, rxCallId, fromHeader, toHeader, isCancel = method == "CANCEL"
+            )
+            val matchesWaiting = waiting != null && matchesPendingInvite(
+                waiting, rxCallId, fromHeader, toHeader, isCancel = method == "CANCEL"
             )
             val matchesAnswering = !answeringCallId.isNullOrBlank() && answeringCallId == normRx
             val matchesActive = activeDialog?.let { normalizeCallId(it.callId) == normRx } == true
@@ -155,6 +162,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerAnnouncer.stop()
                 flashHelper.stopFlashing()
                 notificationHelper.cancelIncomingCallNotification()
+                if (matchesActive) {
+                    notificationHelper.cancelActiveCallNotification()
+                }
                 if (matchesPending || matchesAnswering) {
                     markRecentId(recentlyCancelledIds, rxCallId)
                     answeringCallId = null
@@ -167,6 +177,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                     scope.launch {
                         handleRemoteHangup("Call Ended")
                     }
+                }
+            } else if (matchesWaiting && waiting != null) {
+                markRecentId(recentlyCancelledIds, rxCallId)
+                notificationHelper.cancelCallWaitingNotification()
+                scope.launch {
+                    handleWaitingCancel(waiting, reason = "$method (instant)")
                 }
             }
         }
@@ -535,10 +551,16 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     } else if (normId == normalizeCallId(pendingIncomingInvite?.callId) && pendingIncomingInvite != null) {
                                         // Retransmitted INVITE for the currently ringing call — acknowledge with 100/180 again
                                         sipEngine.sendIncomingRinging(event.invite)
+                                    } else if (normId == normalizeCallId(waitingIncomingInvite?.callId) && waitingIncomingInvite != null) {
+                                        // Retransmitted INVITE for the currently waiting call
+                                        sipEngine.sendIncomingRinging(event.invite)
                                     } else if (canAcceptIncoming) {
                                         handleIncomingInvite(acc, event.invite)
+                                    } else if (activeDialog != null && waitingIncomingInvite == null && normId != normalizeCallId(activeDialog?.callId)) {
+                                        // Real Google Phone-style Call Waiting for a 2nd concurrent incoming SIP call
+                                        handleCallWaitingInvite(acc, event.invite)
                                     } else if (normId != normalizeCallId(activeDialog?.callId)) {
-                                        // Busy on another genuinely live call
+                                        // Busy on 2 live calls already
                                         appendSipTrace("BUSY 603 (phase=$currentPhase, id=${event.invite.callId.take(8)})")
                                         sipEngine.declineIncomingInvite(event.invite)
                                     }
@@ -547,6 +569,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     val normId = normalizeCallId(event.callId)
                                     val dialog = activeDialog
                                     val pending = pendingIncomingInvite
+                                    val waiting = waitingIncomingInvite
                                     when {
                                         dialog != null && normalizeCallId(dialog.callId) == normId -> {
                                             handleRemoteHangup("Call ended by remote")
@@ -556,18 +579,31 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         ) -> {
                                             handleRemoteCancel(pending, reason = "BYE")
                                         }
+                                        waiting != null && matchesPendingInvite(
+                                            waiting, event.callId, event.fromHeader, event.toHeader, isCancel = false
+                                        ) -> {
+                                            handleWaitingCancel(waiting, reason = "BYE")
+                                        }
                                     }
                                 }
                                 is SipIncomingEvent.Cancel -> {
                                     val pending = pendingIncomingInvite
-                                    if (pending != null && matchesPendingInvite(
+                                    val waiting = waitingIncomingInvite
+                                    when {
+                                        pending != null && matchesPendingInvite(
                                             pending, event.callId, event.fromHeader, event.toHeader, isCancel = true
-                                        )
-                                    ) {
-                                        handleRemoteCancel(pending, reason = "CANCEL")
-                                    } else {
-                                        markRecentId(recentlyCancelledIds, event.callId)
-                                        appendSipTrace("UNMATCHED CANCEL (id=${event.callId.take(8)})")
+                                        ) -> {
+                                            handleRemoteCancel(pending, reason = "CANCEL")
+                                        }
+                                        waiting != null && matchesPendingInvite(
+                                            waiting, event.callId, event.fromHeader, event.toHeader, isCancel = true
+                                        ) -> {
+                                            handleWaitingCancel(waiting, reason = "CANCEL")
+                                        }
+                                        !isRecentId(recentlyCancelledIds, event.callId) -> {
+                                            markRecentId(recentlyCancelledIds, event.callId)
+                                            appendSipTrace("UNMATCHED CANCEL (id=${event.callId.take(8)})")
+                                        }
                                     }
                                 }
                                 is SipIncomingEvent.Options -> {
@@ -1141,6 +1177,194 @@ class SipCallManager private constructor(private val appContext: Context) {
         notificationHelper.cancelMissedCallNotifications()
     }
 
+    private suspend fun handleCallWaitingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {
+        val prefs = prefsRepo.preferences.first()
+        val contact = repository.findContactByNumber(invite.callerNumber)
+        val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
+
+        val isBlockedListed = PreferencesRepository.matchesNumber(invite.callerNumber, prefs.blockedNumbers)
+        val isBlockedPrivate = prefs.blockPrivateNumbers && PreferencesRepository.isPrivateNumber(invite.callerNumber)
+        val isBlockedUnknown = prefs.blockUnknownNumbers && contact == null
+        if (isBlockedListed || isBlockedPrivate || isBlockedUnknown) {
+            markRecentId(recentlyDeclinedIds, invite.callId)
+            sipEngine.declineIncomingInvite(invite)
+            notificationHelper.showBlockedCallNotification(invite.callerNumber, resolvedName)
+            return
+        }
+
+        val isLikelySpam = prefs.spamProtectionEnabled && (
+            PreferencesRepository.matchesNumber(invite.callerNumber, prefs.spamNumbers) ||
+                PreferencesRepository.isHeuristicSpam(invite.callerNumber)
+            )
+        if (sipEngine.isCallCancelled(invite.callId) || isRecentId(recentlyCancelledIds, invite.callId)) {
+            sipEngine.clearIncomingInvite(invite.callId)
+            recordQuickMissedCall(account, invite, resolvedName)
+            return
+        }
+
+        waitingIncomingInvite = invite
+        sipEngine.sendIncomingRinging(invite)
+        appendSipTrace("CALL WAITING ${invite.callerNumber} (id=${invite.callId.take(8)})")
+
+        _activeCall.update {
+            it.copy(
+                hasCallWaiting = true,
+                waitingCallerName = resolvedName,
+                waitingCallerNumber = invite.callerNumber,
+                waitingAccountLabel = account.label.ifBlank { "Dial Sip" },
+                waitingIsLikelySpam = isLikelySpam
+            )
+        }
+        tonePlayer.playCallWaitingBeep()
+        notificationHelper.showCallWaitingNotification(resolvedName, invite.callerNumber)
+
+        val waitNormId = normalizeCallId(invite.callId)
+        waitingTimeoutJob?.cancel()
+        waitingTimeoutJob = scope.launch {
+            delay(25_000L)
+            val currentWait = waitingIncomingInvite
+            if (currentWait != null && normalizeCallId(currentWait.callId) == waitNormId) {
+                handleWaitingCancel(currentWait, reason = "25s timeout")
+            }
+        }
+    }
+
+    private suspend fun handleWaitingCancel(waiting: IncomingSipInvite, reason: String = "CANCEL") {
+        val currentWait = waitingIncomingInvite ?: return
+        if (normalizeCallId(currentWait.callId) != normalizeCallId(waiting.callId)) return
+        appendSipTrace("WAIT MISSED ($reason, id=${waiting.callId.take(8)})")
+        markRecentId(recentlyCancelledIds, waiting.callId)
+        sipEngine.markCallCancelled(waiting.callId)
+        sipEngine.clearIncomingInvite(waiting.callId)
+        scope.launch { sipEngine.retransmit487IfUdp(waiting) }
+        waitingTimeoutJob?.cancel()
+        waitingTimeoutJob = null
+        val displayName = _activeCall.value.waitingCallerName.ifBlank { waiting.callerNumber }
+        waitingIncomingInvite = null
+        notificationHelper.cancelCallWaitingNotification()
+        _activeCall.update {
+            it.copy(
+                hasCallWaiting = false,
+                waitingCallerName = "",
+                waitingCallerNumber = "",
+                waitingAccountLabel = "",
+                waitingIsLikelySpam = false
+            )
+        }
+        val acc = registeredAccount ?: repository.accounts.first().let { list ->
+            list.firstOrNull { it.isActive } ?: list.firstOrNull()
+        }
+        if (acc != null) {
+            recordQuickMissedCall(acc, waiting, displayName)
+        }
+    }
+
+    private fun clearWaitingStateUi() {
+        waitingTimeoutJob?.cancel()
+        waitingTimeoutJob = null
+        notificationHelper.cancelCallWaitingNotification()
+        _activeCall.update {
+            it.copy(
+                hasCallWaiting = false,
+                waitingCallerName = "",
+                waitingCallerNumber = "",
+                waitingAccountLabel = "",
+                waitingIsLikelySpam = false
+            )
+        }
+    }
+
+    fun declineWaitingCall() {
+        val waiting = waitingIncomingInvite ?: return
+        waitingIncomingInvite = null
+        clearWaitingStateUi()
+        markRecentId(recentlyDeclinedIds, waiting.callId)
+        sipEngine.markCallCancelled(waiting.callId)
+        sipEngine.clearIncomingInvite(waiting.callId)
+        scope.launch {
+            sipEngine.declineIncomingInvite(waiting)
+            val acc = registeredAccount ?: repository.accounts.first().let { list ->
+                list.firstOrNull { it.isActive } ?: list.firstOrNull()
+            }
+            if (acc != null) {
+                recordQuickMissedCall(acc, waiting, waiting.callerName.ifBlank { waiting.callerNumber })
+            }
+        }
+    }
+
+    fun endCurrentAndAnswerWaiting(hasMicPermission: Boolean) {
+        val waiting = waitingIncomingInvite ?: return
+        waitingIncomingInvite = null
+        clearWaitingStateUi()
+
+        val oldCall = _activeCall.value
+        val oldDialog = activeDialog
+        activeDialog = null
+        oldDialog?.terminated?.set(true)
+        callTimerJob?.cancel()
+        tonePlayer.stopAllCallTones()
+        callerAnnouncer.stop()
+        flashHelper.stopFlashing()
+        notificationHelper.cancelActiveCallNotification()
+
+        scope.launch {
+            if (oldDialog != null) {
+                if (oldCall.phase == CallPhase.CONNECTED || oldDialog.answered200Ok.get()) {
+                    sipEngine.sendBye(oldDialog)
+                } else {
+                    sipEngine.sendCancel(oldDialog)
+                }
+            }
+            val savedRec = rtpSession.stopRecording() ?: oldCall.recordingPath
+            rtpSession.stop()
+            saveCompletedCallLog(oldCall, savedRec)
+
+            val acc = registeredAccount ?: repository.accounts.first().let { list ->
+                list.firstOrNull { it.isActive } ?: list.firstOrNull()
+            }
+            if (acc != null) {
+                if (sipEngine.isCallCancelled(waiting.callId) || isRecentId(recentlyCancelledIds, waiting.callId)) {
+                    recordQuickMissedCall(acc, waiting, waiting.callerName.ifBlank { waiting.callerNumber })
+                    showEndingState("Call Cancelled", delayMs = 900L)
+                    return@launch
+                }
+                pendingIncomingInvite = waiting
+                currentCallIsIncoming = true
+                currentCallStartedAt = System.currentTimeMillis()
+                val contact = repository.findContactByNumber(waiting.callerNumber)
+                val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: waiting.callerName
+                _activeCall.value = ActiveCallState(
+                    phase = CallPhase.INCOMING,
+                    displayName = resolvedName,
+                    phoneNumber = waiting.callerNumber,
+                    transportLabel = acc.transport,
+                    codecLabel = (waiting.remoteSdp?.codec ?: SipCodec.fromCode(acc.preferredCodec)).displayName,
+                    statusText = "Connecting…",
+                    accountId = acc.id,
+                    accountLabel = acc.label,
+                    ratePerMinute = acc.ratePerMinute,
+                    currencySymbol = acc.currencySymbol,
+                    showFullScreenIncoming = true
+                )
+                answerIncomingCall(hasMicPermission = hasMicPermission)
+            }
+        }
+    }
+
+    private suspend fun promoteWaitingCallIfAny() {
+        val waiting = waitingIncomingInvite ?: return
+        waitingIncomingInvite = null
+        clearWaitingStateUi()
+        val acc = registeredAccount ?: repository.accounts.first().let { list ->
+            list.firstOrNull { it.isActive } ?: list.firstOrNull()
+        } ?: return
+        if (sipEngine.isCallCancelled(waiting.callId) || isRecentId(recentlyCancelledIds, waiting.callId)) {
+            recordQuickMissedCall(acc, waiting, waiting.callerName.ifBlank { waiting.callerNumber })
+            return
+        }
+        handleIncomingInvite(acc, waiting)
+    }
+
     private suspend fun handleRemoteHangup(statusMsg: String) {
         val current = _activeCall.value
         if (current.phase == CallPhase.IDLE || current.phase == CallPhase.ENDING) return
@@ -1151,10 +1375,14 @@ class SipCallManager private constructor(private val appContext: Context) {
         notificationHelper.cancelActiveCallNotification()
         activeDialog?.terminated?.set(true)
         activeDialog = null
-        showEndingState(statusMsg.ifBlank { "Call Ended" }, delayMs = 1100L)
         val savedRecording = rtpSession.stopRecording() ?: current.recordingPath
         rtpSession.stop()
         saveCompletedCallLog(current, savedRecording)
+        if (waitingIncomingInvite != null) {
+            promoteWaitingCallIfAny()
+        } else {
+            showEndingState(statusMsg.ifBlank { "Call Ended" }, delayMs = 1100L)
+        }
     }
 
     fun answerIncomingCall(hasMicPermission: Boolean) {
@@ -1586,6 +1814,9 @@ class SipCallManager private constructor(private val appContext: Context) {
             if (isConnected || isRingingOrConnecting) {
                 saveCompletedCallLog(current, savedRecording)
             }
+            if (waitingIncomingInvite != null) {
+                promoteWaitingCallIfAny()
+            }
         }
     }
 
@@ -1619,6 +1850,8 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     private suspend fun finishCallWithError(message: String) {
         val current = _activeCall.value
+        activeDialog = null
+        notificationHelper.cancelActiveCallNotification()
         _activeCall.update { it.copy(phase = CallPhase.FAILED, statusText = message) }
         notificationHelper.showCallFailedNotification(
             current.displayName.ifBlank { current.phoneNumber },
