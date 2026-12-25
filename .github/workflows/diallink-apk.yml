@@ -74,9 +74,9 @@ jobs:
         run: |
           VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
           VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
-          echo "name=${VER_NAME:-3.18}" >> "$GITHUB_OUTPUT"
-          echo "code=${VER_CODE:-39}" >> "$GITHUB_OUTPUT"
-          echo "apk=DialSip-v${VER_NAME:-3.18}.apk" >> "$GITHUB_OUTPUT"
+          echo "name=${VER_NAME:-3.19}" >> "$GITHUB_OUTPUT"
+          echo "code=${VER_CODE:-40}" >> "$GITHUB_OUTPUT"
+          echo "apk=DialSip-v${VER_NAME:-3.19}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         shell: bash
@@ -91,15 +91,21 @@ jobs:
             unzip -q -o /tmp/gradle.zip -d /tmp
             GRADLE_CMD="/tmp/gradle-9.3.1/bin/gradle"
           fi
+          LOG_FILE="/tmp/gradle-build.log"
           for attempt in 1 2 3; do
             echo "Gradle build attempt $attempt/3..."
-            if "$GRADLE_CMD" :app:assembleDebug --no-daemon --stacktrace \
+            set +e
+            "$GRADLE_CMD" :app:assembleDebug --no-daemon --stacktrace --console=plain \
               -Dorg.gradle.internal.http.connectionTimeout=60000 \
-              -Dorg.gradle.internal.http.socketTimeout=60000; then
+              -Dorg.gradle.internal.http.socketTimeout=60000 2>&1 | tee "$LOG_FILE"
+            STATUS=${PIPESTATUS[0]}
+            set -e
+            if [ "$STATUS" -eq 0 ]; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
-              echo "::error::Gradle build failed after 3 attempts."
+              SUMMARY=$(grep -E "^(e: |ERROR:|> Could not|FAILURE:|Execution failed)" "$LOG_FILE" | head -n 12 | tr '\n' ' ')
+              echo "::error::Gradle build failed after 3 attempts. ${SUMMARY:-See build log above.}"
               exit 1
             fi
             echo "Transient failure detected — retrying in 10s..."

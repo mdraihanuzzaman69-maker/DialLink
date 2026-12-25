@@ -1,8 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/dial_sip_gphone_icon_1798224092147"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pure vector Phone by Google style two-tone blue handset centered in 108dp safe zone -->
+    <group
+        android:translateX="28.8"
+        android:translateY="28.8"
+        android:scaleX="2.1"
+        android:scaleY="2.1">
+        <group
+            android:pivotX="12"
+            android:pivotY="12"
+            android:scaleX="-1">
+            <path
+                android:fillColor="#1A73E8"
+                android:pathData="M20.01,15.38c-1.23,0 -2.42,-0.2 -3.53,-0.56c-0.35,-0.12 -0.74,-0.03 -1.01,0.24l-1.57,1.97c-2.83,-1.35 -5.48,-3.9 -6.89,-6.83l1.95,-1.66c0.27,-0.28 0.35,-0.67 0.24,-1.02c-0.37,-1.11 -0.56,-2.3 -0.56,-3.53c0,-0.54 -0.45,-0.99 -0.99,-0.99H4.19C3.65,3 3,3.24 3,3.99C3,13.28 10.73,21 20.01,21c0.71,0 0.99,-0.63 0.99,-1.18v-3.45c0,-0.54 -0.45,-0.99 -0.99,-0.99z" />
+            <!-- Subtle classic Google Phone deeper blue tip accents -->
+            <group>
+                <clip-path android:pathData="M20.01,15.38c-1.23,0 -2.42,-0.2 -3.53,-0.56c-0.35,-0.12 -0.74,-0.03 -1.01,0.24l-1.57,1.97c-2.83,-1.35 -5.48,-3.9 -6.89,-6.83l1.95,-1.66c0.27,-0.28 0.35,-0.67 0.24,-1.02c-0.37,-1.11 -0.56,-2.3 -0.56,-3.53c0,-0.54 -0.45,-0.99 -0.99,-0.99H4.19C3.65,3 3,3.24 3,3.99C3,13.28 10.73,21 20.01,21c0.71,0 0.99,-0.63 0.99,-1.18v-3.45c0,-0.54 -0.45,-0.99 -0.99,-0.99z" />
+                <path
+                    android:fillColor="#1558B0"
+                    android:pathData="M0,0 L12,0 L6.8,10.2 L0,10.2 Z" />
+                <path
+                    android:fillColor="#1558B0"
+                    android:pathData="M14.2,13.5 L24,13.5 L24,24 L14.2,24 Z" />
+                <path
+                    android:fillColor="#2463EB"
+                    android:pathData="M7.5,9.5 L15.5,14.5 L11.5,20.5 L4,14 Z" />
+            </group>
+        </group>
+    </group>
+</vector>

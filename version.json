@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 39,
-  "latestVersionName": "3.18",
-  "minSupportedVersionCode": 39,
+  "latestVersionCode": 40,
+  "latestVersionName": "3.19",
+  "minSupportedVersionCode": 40,
   "forceUpdate": true,
-  "message": "Dial Sip v3.18: Added direct dual-SIM carrier calling alongside SIP calling inside one app — side-by-side SIM & SIP Call pills on Dialpad, automatic dual-SIM card picker (with carrier names), direct Telecom/CALL_PHONE routing into Dial Sip's call screen, and smart SIM fallback when no SIP account is added.",
+  "message": "Dial Sip v3.19: Fixed GitHub Actions APK build by converting the Phone by Google logo, monochrome icon & header emblem into crisp pure XML vector drawables (removing the binary JPEG reference that broke CI sync), plus improved CI error reporting.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
