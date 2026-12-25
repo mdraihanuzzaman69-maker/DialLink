@@ -270,6 +270,11 @@ fun AddEditSipAccountSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
+            Text(
+                text = "Balance, call rate & Recent CDR auto-sync from your provider website after saving.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

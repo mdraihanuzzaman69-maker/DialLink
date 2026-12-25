@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 29,
-  "latestVersionName": "3.8",
-  "minSupportedVersionCode": 29,
+  "latestVersionCode": 30,
+  "latestVersionName": "3.9",
+  "minSupportedVersionCode": 30,
   "forceUpdate": true,
-  "message": "Ultra-Smooth Scrolling v3.8: Rebuilt Recents & Contacts lists with precomputed background UI models (zero tab-switch flicker or main-thread formatting), removed heavy per-row SwipeToDismiss/clip/shadow/IconButton overhead, replaced Enum.valueOf exception wrappers, capped call log memory at 500 entries, and hoisted brushes for buttery smooth scrolling on low-RAM phones.",
+  "message": "Auto-Sync & Profile Polish v3.9: Removed Unrestricted battery row and popup, hidden Recent CDR when no SIP account is configured, removed manual Verify button in favor of seamless auto-sync for balance, rate & CDR, and added automatic call rate detection with accurate poisha rounding.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

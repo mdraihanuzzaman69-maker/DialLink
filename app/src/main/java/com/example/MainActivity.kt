@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Fullscreen
@@ -87,7 +86,6 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
-import com.example.ui.components.AmarIpVerifySheet
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DialLinkTopHeader
 import com.example.ui.components.HiddenAmarIpWebSync
@@ -115,8 +113,7 @@ import kotlinx.coroutines.flow.map
 
 private enum class SpecialPermStep {
     FULL_SCREEN,
-    BACKGROUND_POPUP,
-    BATTERY
+    BACKGROUND_POPUP
 }
 
 private data class NavDestination(
@@ -252,7 +249,6 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
     var showAnalyticsSheet by remember { mutableStateOf(false) }
     var selectedCallDetail by remember { mutableStateOf<CallLogEntity?>(null) }
     var selectedContactId by remember { mutableStateOf<Long?>(null) }
-    var verifyAmarIpAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
 
@@ -333,8 +329,6 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 SpecialPermStep.FULL_SCREEN
             !hasConfirmedBackgroundPopup && !dismissedSpecialSteps.contains(SpecialPermStep.BACKGROUND_POPUP) ->
                 SpecialPermStep.BACKGROUND_POPUP
-            !isBatteryUnrestricted && !hasOpenedBatterySettings && !dismissedSpecialSteps.contains(SpecialPermStep.BATTERY) ->
-                SpecialPermStep.BATTERY
             else -> null
         }
     }
@@ -759,7 +753,7 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                                     editingAccount = acc
                                     showAddEditAccountSheet = true
                                 },
-                                onVerifyAmarIp = { verifyAmarIpAccount = it },
+                                onVerifyAmarIp = {},
                                 onNearbyPlacesSearch = ::openNearbyPlaces
                             )
                         }
@@ -844,38 +838,20 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
         )
     }
 
-    // Invisible Chromium WebView sync runs while provider portal requires JS/AJAX execution (balance + Recent CDR)
+    // Invisible Chromium WebView sync runs while provider portal requires JS/AJAX execution (balance + call rate + Recent CDR)
     webFallbackAccount?.let { acc ->
         if (acc.effectivePortalUrl.isNotBlank()) {
             HiddenAmarIpWebSync(
                 portalUrl = acc.effectivePortalUrl,
                 username = acc.username,
                 password = acc.password,
-                onBalanceFound = { balance, raw, cdrRows ->
-                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
+                onBalanceFound = { balance, raw, cdrRows, detectedRate ->
+                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows, detectedRate)
                 },
                 onNeedsManualVerify = { reason ->
                     viewModel.onWebSyncNeedsVerify(acc, reason)
                 }
             )
-        }
-    }
-
-    // One-time verification sheet only opened if user taps "Verify" on the Profile card
-    verifyAmarIpAccount?.let { acc ->
-        if (acc.effectivePortalUrl.isNotBlank()) {
-            AmarIpVerifySheet(
-                portalUrl = acc.effectivePortalUrl,
-                username = acc.username,
-                password = acc.password,
-                onBalanceFound = { balance, raw, cdrRows ->
-                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows)
-                    verifyAmarIpAccount = null
-                },
-                onDismiss = { verifyAmarIpAccount = null }
-            )
-        } else {
-            verifyAmarIpAccount = null
         }
     }
 
@@ -922,21 +898,6 @@ private fun DialLinkApp(viewModel: DialLinkViewModel) {
                 },
                 onDeny = {
                     dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.BACKGROUND_POPUP
-                    showNextSpecialPermissionStep()
-                }
-            )
-            SpecialPermStep.BATTERY -> SinglePermissionPromptDialog(
-                icon = Icons.Filled.BatteryChargingFull,
-                title = "Allow Dial Sip unrestricted battery usage?",
-                subtitle = "On Nothing/Android 14+, tap 'Allow background usage' text → Unrestricted.",
-                onAllow = {
-                    activeSpecialPermStep = null
-                    BackgroundPermissionHelper.markBatterySettingsOpened(context)
-                    hasOpenedBatterySettings = true
-                    BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
-                },
-                onDeny = {
-                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.BATTERY
                     showNextSpecialPermissionStep()
                 }
             )

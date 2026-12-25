@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 enum class MainTab {
     RECENTS,
@@ -541,7 +542,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 if (finalAccount.effectivePortalUrl.isNotBlank()) {
-                    syncBalanceFromAmarIp(finalAccount, silent = true)
+                    syncBalanceFromAmarIp(finalAccount, silent = false)
                 }
             }
         }
@@ -560,35 +561,37 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _syncingBalanceIds.update { it + account.id }
             _balanceNeedsVerifyIds.update { it - account.id }
-            _balanceSyncNotes.update { it + (account.id to "Connecting to $host…") }
+            _balanceSyncNotes.update { it + (account.id to "Auto-syncing from $host…") }
 
             when (val result = amarIpFetcher.fetchBalance(account.username, account.password, portalUrl)) {
                 is BalanceSyncResult.Success -> {
                     _syncingBalanceIds.update { it - account.id }
-                    repository.setBalance(account.id, result.balance)
+                    val rate = result.detectedRate
+                    if (rate != null) {
+                        repository.setBalanceAndRate(account.id, result.balance, rate)
+                    } else {
+                        repository.setBalance(account.id, result.balance)
+                    }
                     val formatted = "${account.currencySymbol}${String.format("%.2f", result.balance)}"
-                    _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted") }
+                    val rateSuffix = if (rate != null) {
+                        if (account.currencySymbol == "৳" && rate < 1.0) " • ${(rate * 100).roundToInt()}p/min"
+                        else " • ${account.currencySymbol}${String.format("%.2f", rate)}/min"
+                    } else ""
+                    _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted$rateSuffix") }
                     if (!silent) {
-                        callManager.emitMessage("Balance updated: $formatted")
+                        callManager.emitMessage("Synced: $formatted$rateSuffix")
                     }
                 }
                 is BalanceSyncResult.Failure -> {
                     _syncingBalanceIds.update { it - account.id }
-                    _balanceNeedsVerifyIds.update { it + account.id }
+                    _balanceNeedsVerifyIds.update { it - account.id }
                     _balanceSyncNotes.update { it + (account.id to result.reason) }
                     if (!silent) callManager.emitMessage(result.reason)
                 }
                 is BalanceSyncResult.NeedsWebEngine -> {
-                    if (silent) {
-                        // Avoid booting heavy Chromium WebView during cold app startup; user can tap Sync/Verify anytime
-                        _syncingBalanceIds.update { it - account.id }
-                        _balanceNeedsVerifyIds.update { it + account.id }
-                        _balanceSyncNotes.update { it + (account.id to "Tap Sync to load live balance from $host") }
-                    } else {
-                        // Hand off to hidden Chromium WebView when user explicitly taps Sync
-                        _balanceSyncNotes.update { it + (account.id to result.reason) }
-                        _webFallbackAccount.value = account
-                    }
+                    // Always finish auto-sync silently via hidden Chromium WebView (no manual Verify button)
+                    _balanceSyncNotes.update { it + (account.id to "Auto-syncing balance, rate & CDR from $host…") }
+                    _webFallbackAccount.value = account
                 }
             }
         }
@@ -607,7 +610,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         val host = target.portalHost.ifBlank { "provider" }
         _syncingBalanceIds.update { it + target.id }
         _balanceNeedsVerifyIds.update { it - target.id }
-        _balanceSyncNotes.update { it + (target.id to "Loading balance & Recent CDR from $host…") }
+        _balanceSyncNotes.update { it + (target.id to "Auto-syncing balance, rate & CDR from $host…") }
         _webFallbackAccount.value = target
     }
 
@@ -615,7 +618,8 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         account: SipAccountEntity,
         balance: Double,
         rawText: String,
-        cdrRows: List<CdrRecord> = emptyList()
+        cdrRows: List<CdrRecord> = emptyList(),
+        detectedRate: Double? = null
     ) {
         _webFallbackAccount.value = null
         _syncingBalanceIds.update { it - account.id }
@@ -624,20 +628,29 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         if (cdrRows.isNotEmpty() && activeId == account.id) {
             _remoteCdrRows.value = cdrRows
         }
+        val finalRate = detectedRate ?: AmarIpBalanceFetcher.deriveRateFromCdr(cdrRows)
         val host = account.portalHost.ifBlank { "provider" }
         viewModelScope.launch {
-            repository.setBalance(account.id, balance)
+            if (finalRate != null) {
+                repository.setBalanceAndRate(account.id, balance, finalRate)
+            } else {
+                repository.setBalance(account.id, balance)
+            }
             val formatted = "${account.currencySymbol}${String.format("%.2f", balance)}"
+            val rateSuffix = if (finalRate != null) {
+                if (account.currencySymbol == "৳" && finalRate < 1.0) " • ${(finalRate * 100).roundToInt()}p/min"
+                else " • ${account.currencySymbol}${String.format("%.2f", finalRate)}/min"
+            } else ""
             val cdrSuffix = if (cdrRows.isNotEmpty()) " • ${cdrRows.size} CDR rows" else ""
-            _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted$cdrSuffix") }
-            callManager.emitMessage("Synced from $host: $formatted$cdrSuffix")
+            _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted$rateSuffix$cdrSuffix") }
+            callManager.emitMessage("Synced from $host: $formatted$rateSuffix$cdrSuffix")
         }
     }
 
     fun onWebSyncNeedsVerify(account: SipAccountEntity, reason: String) {
         _webFallbackAccount.value = null
         _syncingBalanceIds.update { it - account.id }
-        _balanceNeedsVerifyIds.update { it + account.id }
+        _balanceNeedsVerifyIds.update { it - account.id }
         _balanceSyncNotes.update { it + (account.id to reason) }
     }
 

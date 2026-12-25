@@ -8,11 +8,17 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.example.ui.components.CdrRecord
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToLong
 
 sealed class BalanceSyncResult {
-    data class Success(val balance: Double, val rawText: String) : BalanceSyncResult()
+    data class Success(
+        val balance: Double,
+        val rawText: String,
+        val detectedRate: Double? = null
+    ) : BalanceSyncResult()
     data class NeedsWebEngine(val reason: String) : BalanceSyncResult()
     data class Failure(val reason: String) : BalanceSyncResult()
 }
@@ -138,7 +144,8 @@ class AmarIpBalanceFetcher {
 
                 if (!looksLikeLoginPage(dashboardHtml)) {
                     extractBalance(dashboardHtml)?.let { (amount, raw) ->
-                        return@withContext BalanceSyncResult.Success(amount, raw)
+                        val rate = extractRate(dashboardHtml)
+                        return@withContext BalanceSyncResult.Success(amount, raw, rate)
                     }
                 }
 
@@ -167,7 +174,8 @@ class AmarIpBalanceFetcher {
                     }.getOrDefault("")
                     if (body.isNotBlank() && !looksLikeLoginPage(body)) {
                         extractBalance(body)?.let { (amount, raw) ->
-                            return@withContext BalanceSyncResult.Success(amount, raw)
+                            val rate = extractRate(body)
+                            return@withContext BalanceSyncResult.Success(amount, raw, rate)
                         }
                     }
                 }
@@ -211,6 +219,100 @@ class AmarIpBalanceFetcher {
                 }
             }
             return null
+        }
+
+        fun extractRateFromPlainText(text: String): Double? {
+            if (text.isBlank()) return null
+            val clean = text.replace("&nbsp;", " ").replace(Regex("\\s+"), " ")
+
+            // Match explicit poisha/paisa per minute (e.g. "35 poisha/min", "40 paisa per minute")
+            val poishaRegex = Regex(
+                "(?:rate|tariff|call\\s*rate|charge|cost)?\\s*[:\\-]?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*(?:poisha|paisa|poysha)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
+                RegexOption.IGNORE_CASE
+            )
+            poishaRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { p ->
+                val rate = if (p >= 1.0) p / 100.0 else p
+                if (rate in 0.01..50.0) return roundRate(rate)
+            }
+
+            // Match labeled rate/tariff per minute (e.g. "Call Rate: ৳0.35/min", "Rate: 0.40 BDT/min")
+            val labeledRegex = Regex(
+                "(?:call\\s*rate|current\\s*rate|tariff|pulse\\s*rate|price\\s*/?\\s*min|per\\s*min(?:ute)?\\s*rate|rate)\\s*[:\\-]?\\s*(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹|usd|eur|inr)?\\s*(\\d+(?:\\.\\d{1,4})?)\\s*(?:poisha|paisa|৳|bdt|tk\\.?|usd|eur|inr)?\\s*(?:(?:/|per)\\s*(?:min|minute|m))?",
+                RegexOption.IGNORE_CASE
+            )
+            labeledRegex.findAll(clean).forEach { m ->
+                val full = m.value.lowercase()
+                val rawNum = m.groupValues[1].toDoubleOrNull() ?: return@forEach
+                val isPoisha = full.contains("poisha") || full.contains("paisa") || full.contains("poysha")
+                val rate = if (isPoisha && rawNum >= 1.0) rawNum / 100.0 else rawNum
+                if (rate in 0.01..50.0) return roundRate(rate)
+            }
+
+            // Match currency-tagged per-minute expression (e.g. "৳0.35/min", "0.40 Tk per minute")
+            val unitRegex = Regex(
+                "(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹)\\s*(\\d+(?:\\.\\d{1,4})?)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
+                RegexOption.IGNORE_CASE
+            )
+            unitRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { rate ->
+                if (rate in 0.01..50.0) return roundRate(rate)
+            }
+            val unitPostRegex = Regex(
+                "(\\d+(?:\\.\\d{1,4})?)\\s*(?:৳|bdt|tk\\.?)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
+                RegexOption.IGNORE_CASE
+            )
+            unitPostRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { rate ->
+                if (rate in 0.01..50.0) return roundRate(rate)
+            }
+            return null
+        }
+
+        fun deriveRateFromCdr(cdrRows: List<CdrRecord>): Double? {
+            if (cdrRows.isEmpty()) return null
+            val preferredRates = mutableListOf<Double>()
+            val fallbackRates = mutableListOf<Double>()
+            for (row in cdrRows) {
+                val secs = parseDurationSeconds(row.duration)
+                val cost = parseNumericCost(row.cost)
+                if (secs <= 0 || cost <= 0.0) continue
+                val perMin = cost / (secs / 60.0)
+                if (perMin in 0.01..50.0) {
+                    if (secs >= 10) preferredRates.add(perMin) else fallbackRates.add(perMin)
+                }
+            }
+            val sample = if (preferredRates.isNotEmpty()) preferredRates else fallbackRates
+            if (sample.isEmpty()) return null
+            sample.sort()
+            val mid = sample.size / 2
+            val median = if (sample.size % 2 == 1) sample[mid] else (sample[mid - 1] + sample[mid]) / 2.0
+            return roundRate(median)
+        }
+
+        private fun parseDurationSeconds(raw: String): Int {
+            val s = raw.trim().lowercase()
+            if (s.isEmpty() || s == "—" || s == "-") return 0
+            // HH:MM:SS or MM:SS
+            if (s.contains(':')) {
+                val parts = s.split(':').mapNotNull { it.trim().toIntOrNull() }
+                return when (parts.size) {
+                    3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                    2 -> parts[0] * 60 + parts[1]
+                    else -> 0
+                }
+            }
+            // e.g. "2m 15s" or "45s"
+            val minMatch = Regex("(\\d+)\\s*m").find(s)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val secMatch = Regex("(\\d+)\\s*s").find(s)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            if (minMatch > 0 || secMatch > 0) return minMatch * 60 + secMatch
+            return s.filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
+
+        private fun parseNumericCost(raw: String): Double {
+            val match = Regex("(\\d+(?:,\\d{3})*(?:\\.\\d{1,6})?)").find(raw) ?: return 0.0
+            return match.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0
+        }
+
+        private fun roundRate(value: Double): Double {
+            return (value * 100.0).roundToLong() / 100.0
         }
     }
 
@@ -293,5 +395,21 @@ class AmarIpBalanceFetcher {
             .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("<[^>]+>"), " ")
         return extractBalanceFromPlainText(plain)
+    }
+
+    private fun extractRate(html: String): Double? {
+        if (html.isBlank()) return null
+        val jsonRate = Regex(
+            "\"(?:call_rate|rate_per_min(?:ute)?|price_per_min(?:ute)?|buy_rate|tariff|rate)\"\\s*:\\s*\"?(\\d+(?:\\.\\d{1,4})?)\"?",
+            RegexOption.IGNORE_CASE
+        ).find(html)
+        jsonRate?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { v ->
+            if (v in 0.01..50.0) return (v * 100.0).roundToLong() / 100.0
+        }
+        val plain = html
+            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<[^>]+>"), " ")
+        return extractRateFromPlainText(plain)
     }
 }

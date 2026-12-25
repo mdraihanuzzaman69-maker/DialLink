@@ -56,6 +56,9 @@ interface DialLinkDao {
     @Query("UPDATE sip_accounts SET balance = MAX(0.0, :newBalance) WHERE id = :accountId")
     suspend fun setBalance(accountId: Long, newBalance: Double)
 
+    @Query("UPDATE sip_accounts SET balance = MAX(0.0, :newBalance), ratePerMinute = :newRate WHERE id = :accountId")
+    suspend fun setBalanceAndRate(accountId: Long, newBalance: Double, newRate: Double)
+
     // Call Logs
     @Query("SELECT * FROM call_logs ORDER BY timestamp DESC LIMIT 500")
     fun observeCallLogs(): Flow<List<CallLogEntity>>

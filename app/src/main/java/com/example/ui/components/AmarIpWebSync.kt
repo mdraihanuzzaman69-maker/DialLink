@@ -224,7 +224,7 @@ fun HiddenAmarIpWebSync(
     portalUrl: String,
     username: String,
     password: String,
-    onBalanceFound: (Double, String, List<CdrRecord>) -> Unit,
+    onBalanceFound: (Double, String, List<CdrRecord>, Double?) -> Unit,
     onNeedsManualVerify: (String) -> Unit
 ) {
     val cleanUrl = remember(portalUrl) { normalizePortalUrl(portalUrl) }
@@ -241,7 +241,7 @@ fun HiddenAmarIpWebSync(
         val timeoutRunnable = Runnable {
             if (!finished) {
                 finished = true
-                onNeedsManualVerify("Tap Verify to sign in once on $host")
+                onNeedsManualVerify("Could not auto-sync $host right now — tap Sync to retry")
             }
         }
         handler.postDelayed(timeoutRunnable, 18_000L)
@@ -289,7 +289,7 @@ fun HiddenAmarIpWebSync(
                         when (state) {
                             "captcha" -> {
                                 finished = true
-                                onNeedsManualVerify("$host needs verification — tap Verify")
+                                onNeedsManualVerify("$host blocked auto-sync temporarily — tap Sync to retry")
                             }
                             "ready" -> {
                                 val found = AmarIpBalanceFetcher.extractBalanceFromPlainText(text)
@@ -300,13 +300,15 @@ fun HiddenAmarIpWebSync(
                                     } else {
                                         finished = true
                                         cm.flush()
-                                        onBalanceFound(found.first, found.second, cdrRows)
+                                        val detectedRate = AmarIpBalanceFetcher.extractRateFromPlainText(text)
+                                            ?: AmarIpBalanceFetcher.deriveRateFromCdr(cdrRows)
+                                        onBalanceFound(found.first, found.second, cdrRows, detectedRate)
                                     }
                                 } else if (attempt < 10) {
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1200L)
                                 } else {
                                     finished = true
-                                    onNeedsManualVerify("Logged in — tap Verify to view balance")
+                                    onNeedsManualVerify("Auto-sync will retry later — tap Sync anytime")
                                 }
                             }
                             "submitted", "waiting" -> {
@@ -314,7 +316,7 @@ fun HiddenAmarIpWebSync(
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1300L)
                                 } else {
                                     finished = true
-                                    onNeedsManualVerify("Tap Verify to complete $host login")
+                                    onNeedsManualVerify("Could not reach $host — check internet & tap Sync")
                                 }
                             }
                             else -> {
@@ -322,7 +324,7 @@ fun HiddenAmarIpWebSync(
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1200L)
                                 } else {
                                     finished = true
-                                    onNeedsManualVerify("Could not auto-sync — tap Verify")
+                                    onNeedsManualVerify("Could not auto-sync $host — tap Sync to retry")
                                 }
                             }
                         }

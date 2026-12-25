@@ -55,6 +55,10 @@ class DialLinkRepository(private val dao: DialLinkDao) {
         dao.setBalance(accountId, newBalance.coerceAtLeast(0.0))
     }
 
+    suspend fun setBalanceAndRate(accountId: Long, newBalance: Double, newRate: Double) {
+        dao.setBalanceAndRate(accountId, newBalance.coerceAtLeast(0.0), newRate.coerceIn(0.001, 100.0))
+    }
+
     suspend fun deductBalance(accountId: Long, amount: Double) {
         if (amount > 0.0) {
             dao.deductBalance(accountId, amount)

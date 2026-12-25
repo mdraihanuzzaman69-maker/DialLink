@@ -85,6 +85,7 @@ import com.example.ui.theme.HoldAmber
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MissedRed
 import com.example.ui.theme.PlusJakartaSansFamily
+import kotlin.math.roundToInt
 
 @Composable
 fun BalancesScreen(
@@ -268,17 +269,19 @@ fun BalancesScreen(
             }
         }
 
-        // Recent CDR table (DATE | CALLER | CALLEE | DURATION | COST | STATUS)
-        item(key = "recent_cdr_card", contentType = "cdr") {
-            val isAnySyncing = activeAcc != null && syncingBalanceIds.contains(activeAcc.id)
-            RecentCdrCard(
-                remoteCdrRows = remoteCdrRows,
-                localCallLogs = callLogs,
-                activeAccount = activeAcc,
-                isSyncing = isAnySyncing,
-                onSyncClick = if (activeAcc != null) onSyncCdr else null,
-                onRowClick = onCdrRowClick
-            )
+        // Recent CDR table only shown when a SIP account is configured
+        if (activeAcc != null) {
+            item(key = "recent_cdr_card", contentType = "cdr") {
+                val isAnySyncing = syncingBalanceIds.contains(activeAcc.id)
+                RecentCdrCard(
+                    remoteCdrRows = remoteCdrRows,
+                    localCallLogs = callLogs,
+                    activeAccount = activeAcc,
+                    isSyncing = isAnySyncing,
+                    onSyncClick = onSyncCdr,
+                    onRowClick = onCdrRowClick
+                )
+            }
         }
 
         // Clean Audio Codecs, Background Service & Calling Preferences Card
@@ -762,7 +765,7 @@ private fun SipAccountBalanceCard(
             val transportDisplay = if (account.transport.equals("AUTO", ignoreCase = true)) "Auto" else account.transport
             val codecDisplay = if (account.preferredCodec.equals("AUTO", ignoreCase = true)) "Auto" else account.preferredCodec
             val rateCaption = if (account.currencySymbol == "৳" && account.ratePerMinute < 1.0) {
-                "At ${(account.ratePerMinute * 100).toInt()} poisha/minute • $transportDisplay • $codecDisplay"
+                "At ${(account.ratePerMinute * 100).roundToInt()} poisha/minute • $transportDisplay • $codecDisplay"
             } else {
                 "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • $transportDisplay • $codecDisplay"
             }
@@ -793,20 +796,6 @@ private fun SipAccountBalanceCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (needsManualVerify && !isSyncingBalance) {
-                        TextButton(
-                            onClick = onVerifyAmarIp,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Text(
-                                text = "Verify",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
                 }
             }
 
@@ -1098,18 +1087,6 @@ private fun CallingPreferencesCard(
                 subtitle = if (hasConfirmedBackgroundPopup) "Incoming calls can appear over other apps & background" else "Tap to enable Dial Sip in Display over other apps",
                 isGranted = hasConfirmedBackgroundPopup,
                 onClick = onOpenBackgroundPopupSettings
-            )
-            PermissionStatusRow(
-                title = "Unrestricted battery",
-                subtitle = if (isBatteryUnrestricted) {
-                    "Battery optimization disabled for Dial Sip"
-                } else {
-                    "On Nothing/Android 14+: tap 'Allow background usage' text → Unrestricted"
-                },
-                isGranted = isBatteryUnrestricted || hasOpenedBatterySettings,
-                allowClickWhenGranted = !isBatteryUnrestricted,
-                grantedLabel = if (isBatteryUnrestricted) "Allowed" else "Review",
-                onClick = onOpenBatterySettings
             )
             PermissionStatusRow(
                 title = "Call notifications",
