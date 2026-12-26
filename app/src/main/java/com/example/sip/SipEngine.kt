@@ -145,6 +145,9 @@ class SipEngine {
     private val regCSeq = AtomicInteger(0)
     val needsReconnect = AtomicBoolean(false)
     @Volatile var lowBandwidthMode: Boolean = false
+    @Volatile private var cachedRemoteDomain: String = ""
+    @Volatile private var cachedRemoteAddress: InetAddress? = null
+    private val consecutiveKeepAliveFailures = AtomicInteger(0)
     private val tcpPendingBuffer = java.io.ByteArrayOutputStream()
 
     private val writeLock = Any()
@@ -279,7 +282,7 @@ class SipEngine {
                 return "TCP"
             }
             closeSocketsOnly()
-            val remote = InetAddress.getByName(cleanDomain)
+            val remote = resolveRemoteAddress(cleanDomain)
             val created = Socket()
             created.tcpNoDelay = true
             created.keepAlive = true
@@ -289,13 +292,15 @@ class SipEngine {
             tcpSocket = created
             tcpInput = BufferedInputStream(created.getInputStream(), 8192)
             localSipPort = created.localPort
-            localIpCache = created.localAddress?.hostAddress?.takeIf { it != "0.0.0.0" } ?: detectLocalIpv4()
+            localIpCache = created.localAddress?.hostAddress?.takeIf { it != "0.0.0.0" } ?: detectLocalIpv4(remote, port)
             needsReconnect.set(false)
+            consecutiveKeepAliveFailures.set(0)
             resetRegistrationIdentity()
             return "TCP"
         } else {
             val current = udpSocket
-            val detectedIp = detectLocalIpv4()
+            val remoteHint = runCatching { resolveRemoteAddress(cleanDomain) }.getOrNull()
+            val detectedIp = detectLocalIpv4(remoteHint, port)
             val networkIpChanged = detectedIp != "127.0.0.1" &&
                 localIpCache != "127.0.0.1" &&
                 localIpCache.isNotBlank() &&
@@ -322,8 +327,21 @@ class SipEngine {
             localSipPort = created.localPort
             localIpCache = detectedIp
             needsReconnect.set(false)
+            consecutiveKeepAliveFailures.set(0)
             return "UDP"
         }
+    }
+
+    private fun resolveRemoteAddress(domain: String): InetAddress {
+        val clean = domain.trim()
+        val cached = cachedRemoteAddress
+        if (cached != null && cachedRemoteDomain.equals(clean, ignoreCase = true)) {
+            return cached
+        }
+        val resolved = InetAddress.getByName(clean)
+        cachedRemoteDomain = clean
+        cachedRemoteAddress = resolved
+        return resolved
     }
 
     private fun resetRegistrationIdentity() {
@@ -333,7 +351,19 @@ class SipEngine {
         regCSeq.set(0)
     }
 
-    private fun detectLocalIpv4(): String {
+    private fun detectLocalIpv4(remoteHint: InetAddress? = null, remotePort: Int = 5060): String {
+        if (remoteHint != null) {
+            runCatching {
+                DatagramSocket().use { probe ->
+                    probe.connect(remoteHint, remotePort.coerceIn(1, 65535))
+                    val addr = probe.localAddress
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.hostAddress != "0.0.0.0") {
+                        return@runCatching addr.hostAddress
+                    }
+                    null
+                }
+            }.getOrNull()?.let { return it }
+        }
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
@@ -577,33 +607,53 @@ class SipEngine {
     }
 
     suspend fun sendNatKeepAlive(account: SipAccountEntity): Boolean = withContext(Dispatchers.IO) {
+        val tr = if (account.transport.equals("AUTO", ignoreCase = true) || account.transport.isBlank()) {
+            activeTransport
+        } else {
+            normalizeTransport(account.transport)
+        }
+        val hasOpenSocket = if (tr == "TCP") {
+            tcpSocket?.let { !it.isClosed && it.isConnected } == true && !needsReconnect.get()
+        } else {
+            udpSocket?.let { !it.isClosed } == true && !needsReconnect.get()
+        }
+        if (!hasOpenSocket) {
+            needsReconnect.set(true)
+            return@withContext false
+        }
         runCatching {
-            val tr = if (account.transport.equals("AUTO", ignoreCase = true) || account.transport.isBlank()) {
-                activeTransport
-            } else {
-                normalizeTransport(account.transport)
-            }
-            val hasOpenSocket = if (tr == "TCP") {
-                tcpSocket?.let { !it.isClosed && it.isConnected } == true && !needsReconnect.get()
-            } else {
-                udpSocket?.let { !it.isClosed } == true && !needsReconnect.get()
-            }
-            if (!hasOpenSocket) {
-                needsReconnect.set(true)
-                return@withContext false
-            }
-            val remote = InetAddress.getByName(account.domain.trim())
+            val remote = resolveRemoteAddress(account.domain)
             sendRaw("\r\n\r\n", remote, account.port, tr)
+            consecutiveKeepAliveFailures.set(0)
             true
         }.getOrElse {
-            needsReconnect.set(true)
-            false
+            val fails = consecutiveKeepAliveFailures.incrementAndGet()
+            if (fails >= 3) {
+                needsReconnect.set(true)
+                false
+            } else {
+                // Keep socket alive across a brief DNS/radio hiccup so ringing CANCEL isn't dropped
+                true
+            }
         }
     }
+
+    /** Keeps the NAT pinhole open directly to the active signaling proxy IP/port while ringing. */
+    suspend fun sendNatKeepAliveTo(remoteAddress: InetAddress, remotePort: Int, transport: String) =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (normalizeTransport(transport) == "UDP" && udpSocket?.isClosed == false) {
+                    sendRaw("\r\n\r\n", remoteAddress, remotePort, "UDP")
+                }
+            }
+        }
 
     /** Forces full re-registration + socket refresh (e.g. on Wi-Fi <-> Mobile Data handover). */
     fun markNeedsReconnect() {
         needsReconnect.set(true)
+        cachedRemoteDomain = ""
+        cachedRemoteAddress = null
+        consecutiveKeepAliveFailures.set(0)
         lastRegisteredAccountId = null
         resetRegistrationIdentity()
     }
@@ -1507,7 +1557,11 @@ class SipEngine {
         )
     }
 
-    suspend fun declineIncomingInvite(invite: IncomingSipInvite) = withContext(Dispatchers.IO) {
+    suspend fun declineIncomingInvite(
+        invite: IncomingSipInvite,
+        statusCode: Int = 486,
+        reasonPhrase: String = "Busy Here"
+    ) = withContext(Dispatchers.IO) {
         runCatching {
             val toWithTag = if (invite.toHeader.contains("tag=", ignoreCase = true)) {
                 invite.toHeader
@@ -1515,20 +1569,25 @@ class SipEngine {
                 "${invite.toHeader};tag=${invite.toTag}"
             }
             val resp = buildString {
-                append("SIP/2.0 603 Decline\r\n")
+                append("SIP/2.0 $statusCode $reasonPhrase\r\n")
                 append("Via: ${invite.viaHeader}\r\n")
                 append("From: ${invite.fromHeader}\r\n")
                 append("To: $toWithTag\r\n")
                 append("Call-ID: ${invite.callId}\r\n")
                 append("CSeq: ${invite.cseqHeader}\r\n")
-                append("User-Agent: DialSip/1.5\r\n")
+                if (statusCode == 486) {
+                    // RFC 3326 / Q.850 cause=17 tells PSTN & mobile carriers "User Busy"
+                    append("Reason: Q.850;cause=17;text=\"User busy\"\r\n")
+                }
+                append("User-Agent: DialSip/1.0.1\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             val attempts = if (invite.transport == "TCP") 1 else 3
             repeat(attempts) { attempt ->
                 sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
-                if (attempt + 1 < attempts) delay(if (attempt == 0) 150L else 250L)
+                if (attempt + 1 < attempts) delay(if (attempt == 0) 60L else 180L)
             }
+            trace("TX $statusCode $reasonPhrase (id=${shortId(invite.callId)})")
         }
     }
 
@@ -1679,6 +1738,7 @@ class SipEngine {
         486 -> "SIP 486: Line busy"
         488 -> "SIP 488: Codec mismatch — try switching PCMU / PCMA"
         503 -> "SIP 503: Provider service temporarily unavailable"
+        603 -> "SIP 603: Line busy"
         else -> "Call failed: $statusLine"
     }
 

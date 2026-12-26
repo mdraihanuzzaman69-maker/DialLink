@@ -64,6 +64,7 @@ class CallNotificationHelper(private val context: Context) {
         private const val RECORDING_NOTIFICATION_ID = 4106
         private const val MISSED_REMINDER_NOTIFICATION_ID = 4107
         private const val CALL_WAITING_NOTIFICATION_ID = 4108
+        private const val INCOMING_FULLSCREEN_NOTIFICATION_ID = 4109
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
         const val EXTRA_INCOMING_CALL = "diallink_incoming_call"
@@ -443,8 +444,62 @@ class CallNotificationHelper(private val context: Context) {
             if (incomingNotifyToken != postToken || isNotifyCallCancelled(normCallId)) return
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java)
-                nm?.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
-                    ?: NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+                val compat = NotificationManagerCompat.from(context)
+                if (headsUpWithRingtone) {
+                    nm?.cancel(INCOMING_FULLSCREEN_NOTIFICATION_ID)
+                    compat.cancel(INCOMING_FULLSCREEN_NOTIFICATION_ID)
+                    nm?.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+                        ?: compat.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+                } else {
+                    // Immediately retract any peeking heads-up banner before posting silent status
+                    // so NOTHING ever floats over IncomingCallScreen on the lockscreen.
+                    retractHeadsUpBannerLocked(nm, compat)
+                    nm?.notify(INCOMING_FULLSCREEN_NOTIFICATION_ID, notification)
+                        ?: compat.notify(INCOMING_FULLSCREEN_NOTIFICATION_ID, notification)
+                }
+            }
+        }
+    }
+
+    /**
+     * Immediately retracts any peeking heads-up notification banner and swaps to a quiet
+     * non-peeking status notification on CHANNEL_INCOMING_FULLSCREEN_ID.
+     */
+    fun replaceWithSilentFullScreenNotification(
+        callerName: String,
+        callerNumber: String,
+        accountLabel: String = "Dial Sip",
+        isLikelySpam: Boolean = false,
+        callId: String? = null
+    ) {
+        showIncomingCallNotification(
+            callerName = callerName,
+            callerNumber = callerNumber,
+            accountLabel = accountLabel,
+            headsUpWithRingtone = false,
+            isLikelySpam = isLikelySpam,
+            attachFullScreenIntent = false,
+            callId = callId
+        )
+    }
+
+    private fun retractHeadsUpBannerLocked(nm: NotificationManager?, compat: NotificationManagerCompat) {
+        runCatching {
+            val hadHeadsUp = nm?.activeNotifications?.any { it.id == INCOMING_CALL_NOTIFICATION_ID } == true
+            nm?.cancel(INCOMING_CALL_NOTIFICATION_ID)
+            compat.cancel(INCOMING_CALL_NOTIFICATION_ID)
+            if (hadHeadsUp && nm != null) {
+                val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("")
+                    .setSilent(true)
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(1L)
+                    .setPriority(NotificationCompat.PRIORITY_MIN)
+                    .build()
+                nm.notify(INCOMING_CALL_NOTIFICATION_ID, flush)
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
             }
         }
     }
@@ -476,16 +531,21 @@ class CallNotificationHelper(private val context: Context) {
         fun dismissNow() {
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java)
+                val compat = NotificationManagerCompat.from(context)
                 nm?.cancel(INCOMING_CALL_NOTIFICATION_ID)
-                NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIFICATION_ID)
+                nm?.cancel(INCOMING_FULLSCREEN_NOTIFICATION_ID)
+                compat.cancel(INCOMING_CALL_NOTIFICATION_ID)
+                compat.cancel(INCOMING_FULLSCREEN_NOTIFICATION_ID)
             }
         }
         fun forceFlushIfStillActive(checkActive: Boolean = true) {
             if (incomingNotifyToken != cancelToken) return
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return
-                val stillShowing = !checkActive || nm.activeNotifications.any { it.id == INCOMING_CALL_NOTIFICATION_ID }
-                if (stillShowing) {
+                val activeIds = nm.activeNotifications.map { it.id }.toSet()
+                val stillHeadsUp = !checkActive || INCOMING_CALL_NOTIFICATION_ID in activeIds
+                val stillFs = !checkActive || INCOMING_FULLSCREEN_NOTIFICATION_ID in activeIds
+                if (stillHeadsUp || stillFs) {
                     // Replace sticky CallStyle banner with a silent 1ms non-ongoing stub & cancel it.
                     val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
                         .setSmallIcon(R.mipmap.ic_launcher)
@@ -496,8 +556,14 @@ class CallNotificationHelper(private val context: Context) {
                         .setTimeoutAfter(1L)
                         .setPriority(NotificationCompat.PRIORITY_MIN)
                         .build()
-                    nm.notify(INCOMING_CALL_NOTIFICATION_ID, flush)
-                    nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
+                    if (stillHeadsUp) {
+                        nm.notify(INCOMING_CALL_NOTIFICATION_ID, flush)
+                        nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
+                    }
+                    if (stillFs) {
+                        nm.notify(INCOMING_FULLSCREEN_NOTIFICATION_ID, flush)
+                        nm.cancel(INCOMING_FULLSCREEN_NOTIFICATION_ID)
+                    }
                 }
             }
         }

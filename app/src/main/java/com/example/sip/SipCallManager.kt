@@ -413,12 +413,16 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
 
                 override fun onLost(network: Network) {
+                    val lostHandle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) network.networkHandle else network.hashCode().toLong()
                     refreshNetworkQuality()
-                    sipEngine.markNeedsReconnect()
                     if (!isNetworkAvailable) {
+                        sipEngine.markNeedsReconnect()
                         _serviceStatus.value = "Offline • Waiting for network…"
                         appendSipTrace("NET LOST (waiting to reconnect)")
-                    } else {
+                    } else if (lastNetworkHandle == -1L || lostHandle == lastNetworkHandle) {
+                        // Only rebind when the actual active network dropped — ignore background/secondary slices!
+                        sipEngine.markNeedsReconnect()
+                        lastNetworkHandle = -1L
                         scheduleNetworkReregister("Network changed", delayMs = 600L)
                     }
                 }
@@ -928,8 +932,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         handleCallWaitingInvite(acc, event.invite)
                                     } else if (normId != normalizeCallId(activeDialog?.callId)) {
                                         // Busy on 2 live calls already
-                                        appendSipTrace("BUSY 603 (phase=$currentPhase, id=${event.invite.callId.take(8)})")
-                                        sipEngine.declineIncomingInvite(event.invite)
+                                        appendSipTrace("BUSY 486 (phase=$currentPhase, id=${event.invite.callId.take(8)})")
+                                        sipEngine.declineIncomingInvite(event.invite, statusCode = 486, reasonPhrase = "Busy Here")
                                     }
                                 }
                                 is SipIncomingEvent.Bye -> {
@@ -1203,13 +1207,16 @@ class SipCallManager private constructor(private val appContext: Context) {
         } else {
             false
         }
-        // When locked & not foreground, ALWAYS post on IMPORTANCE_HIGH v8 with fullScreenIntent=true
-        // so Android 14-16 / Nothing OS reliably wakes the lockscreen (swapped to silent fullscreen_v3
-        // in onIncomingFullScreenShown() once IncomingCallScreen renders).
-        // When unlocked & in background without an active popup overlay, post on v8 (no fullScreenIntent)
-        // so the native CallStyle heads-up banner peeks cleanly.
+        // On the lockscreen, NEVER show a floating heads-up popup banner over IncomingCallScreen!
+        // - If we can launch IncomingCallScreen directly (foreground or overlay permission), post silently
+        //   on IMPORTANCE_LOW fullscreen_v3 (zero banner ever).
+        // - If locked WITHOUT overlay permission, post v8 with fullScreenIntent ONLY to wake the screen;
+        //   onIncomingFullScreenShown() immediately retracts it and swaps to silent fullscreen_v3.
+        // - When unlocked & in background without an active popup overlay, post on v8 (no fullScreenIntent)
+        //   so the native CallStyle heads-up banner peeks cleanly at the top.
+        val canDirectLaunchFullScreen = isAppInForeground || (lockedOrScreenOff && canOverlay)
         val useHeadsUpChannel = when {
-            isAppInForeground -> false
+            canDirectLaunchFullScreen -> false
             lockedOrScreenOff -> canShowNotification
             overlayShown -> false
             else -> canShowNotification
@@ -1275,26 +1282,29 @@ class SipCallManager private constructor(private val appContext: Context) {
             }
         }
 
-        // Keep mobile carrier NAT pinhole hot while ringing so server CANCEL/BYE arrives instantaneously
+        // Keep mobile carrier NAT pinhole hot while ringing to BOTH the registrar and the exact proxy
+        // IP/port that sent INVITE so server CANCEL/BYE arrives instantaneously even on slow 2G/4G CGNAT.
         incomingKeepAliveJob?.cancel()
         val inviteNormId = normalizeCallId(invite.callId)
         incomingKeepAliveJob = scope.launch {
-            delay(500L)
+            delay(400L)
             while (isActive && normalizeCallId(pendingIncomingInvite?.callId) == inviteNormId) {
-                if (pendingIncomingInvite != null) {
+                val currPending = pendingIncomingInvite
+                if (currPending != null) {
                     sipEngine.sendNatKeepAlive(account)
+                    sipEngine.sendNatKeepAliveTo(currPending.remoteAddress, currPending.remotePort, currPending.transport)
                 }
                 delay(2_000L)
             }
         }
 
-        // Safety watchdog: auto-dismiss ringing & mark missed after 25s if a UDP CANCEL packet was dropped by NAT
+        // Safety watchdog: auto-dismiss ringing, send 487, & mark missed after 20s if a UDP CANCEL was dropped by NAT
         incomingTimeoutJob?.cancel()
         incomingTimeoutJob = scope.launch {
-            delay(25_000L)
+            delay(20_000L)
             val currentPending = pendingIncomingInvite
             if (currentPending != null && normalizeCallId(currentPending.callId) == inviteNormId) {
-                handleRemoteCancel(currentPending, reason = "25s timeout")
+                handleRemoteCancel(currentPending, reason = "20s timeout")
             }
         }
 
@@ -1345,13 +1355,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (normalizeCallId(lastSwappedCallId) == normalizeCallId(pending.callId)) return
         lastSwappedCallId = pending.callId
         if (notificationHelper.canPostNotifications()) {
-            notificationHelper.showIncomingCallNotification(
+            notificationHelper.replaceWithSilentFullScreenNotification(
                 callerName = curr.displayName.ifBlank { curr.phoneNumber },
                 callerNumber = curr.phoneNumber,
                 accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
-                headsUpWithRingtone = false,
                 isLikelySpam = curr.isLikelySpam,
-                attachFullScreenIntent = false,
                 callId = pending.callId
             )
         }
@@ -2262,7 +2270,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                         tonePlayer.stopRingback()
                         if (!cancelRequested.get()) {
                             val msg = error.localizedMessage ?: "SIP server unreachable"
-                            val isBusy = msg.contains("486") || msg.contains("busy", ignoreCase = true)
+                            val isBusy = msg.contains("486") || msg.contains("603") || msg.contains("busy", ignoreCase = true)
                             if (isBusy && prefs.autoRedialOnBusy && !autoRedialAttempted) {
                                 autoRedialAttempted = true
                                 rtpSession.stop()
@@ -2277,7 +2285,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                             autoRedialAttempted = false
                             tonePlayer.playBusyTone(scope)
                             rtpSession.stop()
-                            finishCallWithError(msg)
+                            finishCallWithError(if (isBusy) "User is busy" else msg)
                         }
                     }
                 )
