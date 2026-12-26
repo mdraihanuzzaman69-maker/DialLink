@@ -5,10 +5,12 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -202,6 +204,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         enableEdgeToEdge()
+        requestHighRefreshRate()
         captureNotificationIntent(intent)
         setContent {
             val viewModel: DialLinkViewModel = viewModel()
@@ -287,6 +290,35 @@ class MainActivity : ComponentActivity() {
             }
         }
         captureNotificationIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        requestHighRefreshRate()
+    }
+
+    private fun requestHighRefreshRate() {
+        runCatching {
+            val dm = getSystemService(DisplayManager::class.java) ?: return
+            val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return
+            val currentMode = display.mode
+            val sameResModes = display.supportedModes.filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight
+            }
+            val pool = sameResModes.ifEmpty { display.supportedModes.toList() }
+            val bestMode = pool.firstOrNull { it.refreshRate in 119f..121f }
+                ?: pool.maxByOrNull { it.refreshRate }
+                ?: return
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != bestMode.modeId ||
+                attrs.preferredRefreshRate != bestMode.refreshRate
+            ) {
+                attrs.preferredDisplayModeId = bestMode.modeId
+                attrs.preferredRefreshRate = bestMode.refreshRate
+                window.attributes = attrs
+            }
+        }
     }
 
     private fun isDeviceLocked(): Boolean {

@@ -70,11 +70,16 @@ enum class AudioRoute(val label: String) {
     private val isRunning = AtomicBoolean(false)
     private val isRecording = AtomicBoolean(false)
     private val receivedFirstAudio = AtomicBoolean(false)
+    @Volatile private var currentRemoteAddress: InetAddress? = null
+    @Volatile private var currentRemotePort: Int = 0
+    @Volatile private var remoteHostToResolve: String = ""
 
     private var recordingFile: File? = null
     private var recordingStream: RandomAccessFile? = null
     private var recordedBytes: Long = 0L
     private val recordingLock = Any()
+
+    fun isSessionRunning(): Boolean = isRunning.get()
 
     fun allocateLocalPort(): Int {
         val current = rtpSocket
@@ -201,68 +206,11 @@ enum class AudioRoute(val label: String) {
             }
         }
 
-        val remoteAddr = runCatching { InetAddress.getByName(remoteHost) }.getOrNull() ?: return
+        remoteHostToResolve = remoteHost
+        currentRemotePort = remotePort
+        currentRemoteAddress = null
 
-        // TX loop: hardware-clock-paced by AudioRecord.read() so zero extra sleep/queue latency builds up
-        txJob = scope.launch(Dispatchers.IO) {
-            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
-            val pcmBuf = ShortArray(samplesPerFrame)
-            val packetBuf = ByteArray(12 + samplesPerFrame)
-            val ssrc = Random.nextInt()
-            var seq = Random.nextInt(0, 65535)
-            var ts = Random.nextInt()
-            var prevIn = 0f
-            var prevOut = 0f
-            var fallbackDeadlineNs = System.nanoTime()
-
-            while (isActive && isRunning.get()) {
-                val rec = audioRecord
-                val readCount = if (rec != null) {
-                    // Always drain hardware mic buffer even when muted so delay never accumulates on unmute
-                    val n = rec.read(pcmBuf, 0, samplesPerFrame)
-                    if (isMuted.get() || isOnHold.get()) {
-                        pcmBuf.fill(0)
-                    }
-                    n
-                } else {
-                    pcmBuf.fill(0)
-                    fallbackDeadlineNs += 20_000_000L
-                    val sleepMs = (fallbackDeadlineNs - System.nanoTime()) / 1_000_000L
-                    if (sleepMs > 0) runCatching { Thread.sleep(sleepMs) }
-                    samplesPerFrame
-                }
-                if (readCount > 0) {
-                    packetBuf[0] = 0x80.toByte()
-                    packetBuf[1] = codec.payloadType.toByte()
-                    packetBuf[2] = ((seq shr 8) and 0xFF).toByte()
-                    packetBuf[3] = (seq and 0xFF).toByte()
-                    packetBuf[4] = ((ts shr 24) and 0xFF).toByte()
-                    packetBuf[5] = ((ts shr 16) and 0xFF).toByte()
-                    packetBuf[6] = ((ts shr 8) and 0xFF).toByte()
-                    packetBuf[7] = (ts and 0xFF).toByte()
-                    packetBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
-                    packetBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
-                    packetBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
-                    packetBuf[11] = (ssrc and 0xFF).toByte()
-
-                    for (i in 0 until samplesPerFrame) {
-                        val raw = if (i < readCount) pcmBuf[i].toFloat() else 0f
-                        val hp = 0.93f * (prevOut + raw - prevIn)
-                        prevIn = raw
-                        prevOut = hp
-                        val sample = hp.toInt().coerceIn(-32768, 32767).toShort()
-                        packetBuf[12 + i] = G711Codec.encode(sample, codec)
-                    }
-                    runCatching {
-                        socket.send(DatagramPacket(packetBuf, packetBuf.size, remoteAddr, remotePort))
-                    }
-                    seq = (seq + 1) and 0xFFFF
-                    ts += samplesPerFrame
-                }
-            }
-        }
-
-        // RX loop: receives UDP RTP immediately without blocking on AudioTrack, feeds adaptive jitter buffer
+        // RX loop starts FIRST so incoming audio & symmetric RTP latching happen on millisecond 0
         rxJob = scope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val rxBuf = ByteArray(1500)
@@ -277,6 +225,15 @@ enum class AudioRoute(val label: String) {
 
                 val version = (rxBuf[0].toInt() ushr 6) and 0x03
                 if (version != 2) continue
+
+                // Symmetric RTP latch: always route mic TX back to the live remote RTP IP:port
+                val srcAddr = packet.address
+                if (srcAddr != null && !srcAddr.isLoopbackAddress && packet.port in 1..65535) {
+                    if (currentRemoteAddress != srcAddr || currentRemotePort != packet.port) {
+                        currentRemoteAddress = srcAddr
+                        currentRemotePort = packet.port
+                    }
+                }
 
                 val csrcCount = rxBuf[0].toInt() and 0x0F
                 val hasExtension = (rxBuf[0].toInt() and 0x10) != 0
@@ -327,6 +284,100 @@ enum class AudioRoute(val label: String) {
                 }
 
                 jitterBuffer.push(seq, rtpTs, ssrc, pcmDecoded, safeLen)
+            }
+        }
+
+        // TX loop: resolves DNS on IO thread (never Main thread!), sends NAT punch packets, then hardware-clock-paced mic TX
+        txJob = scope.launch(Dispatchers.IO) {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            val resolvedInitial = runCatching { InetAddress.getByName(remoteHostToResolve) }.getOrNull()
+            if (currentRemoteAddress == null && resolvedInitial != null) {
+                currentRemoteAddress = resolvedInitial
+            }
+            val pcmBuf = ShortArray(samplesPerFrame)
+            val packetBuf = ByteArray(12 + samplesPerFrame)
+            val ssrc = Random.nextInt()
+            var seq = Random.nextInt(0, 65535)
+            var ts = Random.nextInt()
+            var prevIn = 0f
+            var prevOut = 0f
+            var fallbackDeadlineNs = System.nanoTime()
+
+            // Immediate 3-packet silent NAT pinhole punch so bidirectional RTP starts right away
+            val punchAddr = currentRemoteAddress
+            val punchPort = currentRemotePort
+            if (punchAddr != null && punchPort in 1..65535) {
+                val silenceByte = G711Codec.encode(0, codec)
+                repeat(3) {
+                    packetBuf[0] = 0x80.toByte()
+                    packetBuf[1] = codec.payloadType.toByte()
+                    packetBuf[2] = ((seq shr 8) and 0xFF).toByte()
+                    packetBuf[3] = (seq and 0xFF).toByte()
+                    packetBuf[4] = ((ts shr 24) and 0xFF).toByte()
+                    packetBuf[5] = ((ts shr 16) and 0xFF).toByte()
+                    packetBuf[6] = ((ts shr 8) and 0xFF).toByte()
+                    packetBuf[7] = (ts and 0xFF).toByte()
+                    packetBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
+                    packetBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
+                    packetBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
+                    packetBuf[11] = (ssrc and 0xFF).toByte()
+                    for (i in 0 until samplesPerFrame) packetBuf[12 + i] = silenceByte
+                    runCatching {
+                        socket.send(DatagramPacket(packetBuf, packetBuf.size, punchAddr, punchPort))
+                    }
+                    seq = (seq + 1) and 0xFFFF
+                    ts += samplesPerFrame
+                }
+            }
+
+            while (isActive && isRunning.get()) {
+                val rec = audioRecord
+                val readCount = if (rec != null) {
+                    // Always drain hardware mic buffer even when muted so delay never accumulates on unmute
+                    val n = rec.read(pcmBuf, 0, samplesPerFrame)
+                    if (isMuted.get() || isOnHold.get()) {
+                        pcmBuf.fill(0)
+                    }
+                    n
+                } else {
+                    pcmBuf.fill(0)
+                    fallbackDeadlineNs += 20_000_000L
+                    val sleepMs = (fallbackDeadlineNs - System.nanoTime()) / 1_000_000L
+                    if (sleepMs > 0) runCatching { Thread.sleep(sleepMs) }
+                    samplesPerFrame
+                }
+                if (readCount > 0) {
+                    val destAddr = currentRemoteAddress
+                    val destPort = currentRemotePort
+                    if (destAddr != null && destPort in 1..65535) {
+                        packetBuf[0] = 0x80.toByte()
+                        packetBuf[1] = codec.payloadType.toByte()
+                        packetBuf[2] = ((seq shr 8) and 0xFF).toByte()
+                        packetBuf[3] = (seq and 0xFF).toByte()
+                        packetBuf[4] = ((ts shr 24) and 0xFF).toByte()
+                        packetBuf[5] = ((ts shr 16) and 0xFF).toByte()
+                        packetBuf[6] = ((ts shr 8) and 0xFF).toByte()
+                        packetBuf[7] = (ts and 0xFF).toByte()
+                        packetBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
+                        packetBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
+                        packetBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
+                        packetBuf[11] = (ssrc and 0xFF).toByte()
+
+                        for (i in 0 until samplesPerFrame) {
+                            val raw = if (i < readCount) pcmBuf[i].toFloat() else 0f
+                            val hp = 0.93f * (prevOut + raw - prevIn)
+                            prevIn = raw
+                            prevOut = hp
+                            val sample = hp.toInt().coerceIn(-32768, 32767).toShort()
+                            packetBuf[12 + i] = G711Codec.encode(sample, codec)
+                        }
+                        runCatching {
+                            socket.send(DatagramPacket(packetBuf, packetBuf.size, destAddr, destPort))
+                        }
+                    }
+                    seq = (seq + 1) and 0xFFFF
+                    ts += samplesPerFrame
+                }
             }
         }
 
@@ -533,6 +584,9 @@ enum class AudioRoute(val label: String) {
     fun stop() {
         isRunning.set(false)
         receivedFirstAudio.set(false)
+        currentRemoteAddress = null
+        currentRemotePort = 0
+        remoteHostToResolve = ""
         speakerPreferred = false
         bluetoothPreferred = false
         stopRecording()

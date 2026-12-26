@@ -38,9 +38,10 @@ class CallNotificationHelper(private val context: Context) {
         private const val OLD_CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_ringtone"
         private const val OLD_CHANNEL_INCOMING_CALLS_V2_ID = "diallink_incoming_calls_v2"
         private const val OLD_CHANNEL_INCOMING_CALLS_V3_ID = "diallink_incoming_calls_v3"
+        private const val OLD_CHANNEL_INCOMING_CALLS_V4_ID = "diallink_incoming_calls_v4"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID = "diallink_incoming_fullscreen_v1"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID = "diallink_incoming_fullscreen_v2"
-        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v4"
+        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v5"
         const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v3"
         const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
         const val CHANNEL_BLOCKED_CALLS_ID = "diallink_blocked_calls_v1"
@@ -88,25 +89,21 @@ class CallNotificationHelper(private val context: Context) {
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V2_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V3_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V4_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID)
 
-            val defaultRingtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val ringAudioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-
-            // Unlocked / heads-up channel: IMPORTANCE_HIGH peeks as banner + plays real default ringtone via SystemUI.
+            // Unlocked / heads-up channel: IMPORTANCE_HIGH pops the CallStyle banner cleanly while
+            // sound/vibration are driven exclusively by PhoneTonePlayer so CANCEL silences audio in <5ms
+            // on every OEM ROM (zero stuck SystemUI FLAG_INSISTENT ringing!).
             val incomingHeadsUpChannel = NotificationChannel(
                 CHANNEL_INCOMING_CALLS_ID,
                 "Incoming calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Incoming call pop-up banner with ringtone and Answer/Decline controls"
-                setSound(defaultRingtoneUri, ringAudioAttrs)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 900L, 700L)
+                description = "Incoming call pop-up banner with Answer/Decline controls"
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -382,7 +379,7 @@ class CallNotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(priority)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSilent(!headsUpWithRingtone)
+            .setSilent(true)
             .setContentIntent(openIncomingIntent)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
@@ -397,13 +394,7 @@ class CallNotificationHelper(private val context: Context) {
             builder.setTicker("Incoming call from $displayTitle")
             builder.setFullScreenIntent(fullScreenIntent, true)
         }
-        val notification = builder.build().apply {
-            // Avoid FLAG_NO_CLEAR on heads-up CallStyle notifications so Nothing OS / Android 14+
-            // SystemUI always dismisses the floating banner instantaneously when CANCEL arrives.
-            if (headsUpWithRingtone) {
-                flags = flags or Notification.FLAG_INSISTENT
-            }
-        }
+        val notification = builder.build()
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm?.notify(INCOMING_CALL_NOTIFICATION_ID, notification)

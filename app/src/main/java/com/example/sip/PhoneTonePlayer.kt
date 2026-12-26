@@ -215,7 +215,11 @@ class PhoneTonePlayer(private val context: Context? = null) {
                 isLooping = true
                 setVolume(1f, 1f)
                 setOnPreparedListener { ready ->
-                    if (!isIncomingRinging || sessionId != ringSessionId) {
+                    val shouldPlay = synchronized(ringLock) {
+                        isIncomingRinging && sessionId == ringSessionId
+                    }
+                    if (!shouldPlay) {
+                        runCatching { ready.stop() }
                         runCatching { ready.release() }
                         return@setOnPreparedListener
                     }
@@ -233,7 +237,19 @@ class PhoneTonePlayer(private val context: Context? = null) {
             advanceToNext()
             return
         }
-        incomingMediaPlayer = mp
+        val accepted = synchronized(ringLock) {
+            if (!isIncomingRinging || sessionId != ringSessionId) {
+                false
+            } else {
+                incomingMediaPlayer = mp
+                true
+            }
+        }
+        if (!accepted) {
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+            return
+        }
 
         val watchdog = Runnable {
             if (!isIncomingRinging || sessionId != ringSessionId || advanced) return@Runnable
@@ -267,7 +283,6 @@ class PhoneTonePlayer(private val context: Context? = null) {
                     isLooping = true
                     volume = 1f
                 }
-                play()
             }
         }.getOrNull()
 
@@ -275,7 +290,23 @@ class PhoneTonePlayer(private val context: Context? = null) {
             tryStartSystemRingtone(ctx, uris, index + 1, ringAttrs, sessionId)
             return
         }
-        incomingRingtone = ringtone
+        val accepted = synchronized(ringLock) {
+            if (!isIncomingRinging || sessionId != ringSessionId) {
+                false
+            } else {
+                incomingRingtone = ringtone
+                true
+            }
+        }
+        if (!accepted) {
+            runCatching { ringtone.stop() }
+            return
+        }
+        runCatching { ringtone.play() }.onFailure {
+            releaseRingtoneOnly()
+            tryStartSystemRingtone(ctx, uris, index + 1, ringAttrs, sessionId)
+            return
+        }
 
         val watchdog = Runnable {
             if (!isIncomingRinging || sessionId != ringSessionId) return@Runnable
