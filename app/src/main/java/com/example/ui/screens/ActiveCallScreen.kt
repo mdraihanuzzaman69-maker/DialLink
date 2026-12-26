@@ -223,6 +223,40 @@ fun ActiveCallScreen(
                 )
             }
 
+            if (callState.phase == CallPhase.CONNECTED && callState.callQualityLabel.isNotBlank()) {
+                val dotColor = when {
+                    callState.isCallQualityWeak -> GoogleEndCallRed
+                    callState.isLowDataActive -> HoldAmber
+                    else -> accentMint
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = dotColor.copy(alpha = 0.14f),
+                    modifier = Modifier.testTag("call_quality_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = callState.callQualityLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = dotColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             // Google Phone-style live Call Waiting banner
             AnimatedVisibility(
                 visible = callState.hasCallWaiting,

@@ -24,6 +24,7 @@ class SipForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.example.sip.ACTION_START"
         const val ACTION_STOP = "com.example.sip.ACTION_STOP"
+        const val ACTION_KEEPALIVE_TICK = "com.example.sip.ACTION_KEEPALIVE_TICK"
         const val ACTION_DECLINE_CALL = "com.example.sip.ACTION_DECLINE_CALL"
         const val ACTION_HANGUP_CALL = "com.example.sip.ACTION_HANGUP_CALL"
     }
@@ -56,14 +57,41 @@ class SipForegroundService : Service() {
         when (intent?.action) {
             ACTION_DECLINE_CALL -> callManager.declineIncomingCall()
             ACTION_HANGUP_CALL -> callManager.endActiveCall()
+            ACTION_KEEPALIVE_TICK -> {
+                pulseWakeLock()
+                callManager.performBackgroundHeartbeat()
+                SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
+            }
             ACTION_STOP -> {
+                SipKeepAliveReceiver.cancelHeartbeat(applicationContext)
                 callManager.stopServiceLoops()
                 stopSelf()
                 return START_NOT_STICKY
             }
-            else -> callManager.ensureActiveAccountListening()
+            else -> {
+                SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
+                callManager.ensureActiveAccountListening()
+            }
         }
         return START_STICKY
+    }
+
+    private fun pulseWakeLock() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialSip:HeartbeatPulse")?.apply {
+                setReferenceCounted(false)
+                acquire(12_000L)
+            }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (SipKeepAliveReceiver.hasSipAccount(applicationContext)) {
+            SipKeepAliveReceiver.scheduleServiceRestart(applicationContext, 1_200L)
+            SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext, 45_000L)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun ensureForeground() {

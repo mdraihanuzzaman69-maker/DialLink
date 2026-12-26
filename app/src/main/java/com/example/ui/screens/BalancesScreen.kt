@@ -127,6 +127,8 @@ fun BalancesScreen(
     onCodecChange: (String) -> Unit,
     onDtmfToggle: (Boolean) -> Unit,
     onAutoRecordToggle: (Boolean) -> Unit,
+    onLowData2gToggle: (Boolean) -> Unit = {},
+    onReconnectSip: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
     onCallerIdToggle: (Boolean) -> Unit = {},
     onSpamProtectionToggle: (Boolean) -> Unit = {},
@@ -309,6 +311,8 @@ fun BalancesScreen(
                 onCodecChange = onCodecChange,
                 onDtmfToggle = onDtmfToggle,
                 onAutoRecordToggle = onAutoRecordToggle,
+                onLowData2gToggle = onLowData2gToggle,
+                onReconnectSip = onReconnectSip,
                 onThemeModeChange = onThemeModeChange
             )
         }
@@ -913,6 +917,8 @@ private fun CallingPreferencesCard(
     onCodecChange: (String) -> Unit,
     onDtmfToggle: (Boolean) -> Unit,
     onAutoRecordToggle: (Boolean) -> Unit,
+    onLowData2gToggle: (Boolean) -> Unit = {},
+    onReconnectSip: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit
 ) {
     val codecs = listOf("AUTO" to "Auto", "PCMU" to "G.711u", "PCMA" to "G.711a")
@@ -991,7 +997,39 @@ private fun CallingPreferencesCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onLowData2gToggle(!preferences.lowData2gMode) }
+                    .padding(vertical = 4.dp)
+                    .testTag("low_data_2g_mode_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Low Data / 2G Voice Mode", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        if (preferences.lowData2gMode) {
+                            "Always On • 40ms framing, silence saving & deeper buffer"
+                        } else {
+                            "Auto • Turns on automatically on weak or 2G networks"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.lowData2gMode,
+                    onCheckedChange = onLowData2gToggle,
+                    colors = SwitchDefaults.colors(checkedTrackColor = EmeraldPrimary),
+                    modifier = Modifier.testTag("low_data_2g_mode_switch")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Appearance Theme
             Text(
@@ -1108,10 +1146,34 @@ private fun CallingPreferencesCard(
                 isGranted = hasNotificationPermission,
                 onClick = onRequestNotificationPermission
             )
+            PermissionStatusRow(
+                title = "Unrestricted battery (Keep alive)",
+                subtitle = if (isBatteryUnrestricted) {
+                    "App stays online in background & Doze mode"
+                } else if (hasOpenedBatterySettings) {
+                    "Select 'Unrestricted' so incoming calls never drop"
+                } else {
+                    "Tap to prevent Android from sleeping Dial Sip"
+                },
+                isGranted = isBatteryUnrestricted,
+                grantedLabel = "Active",
+                allowClickWhenGranted = true,
+                onClick = onOpenBatterySettings
+            )
+            val isListenerOnline = serviceStatus.startsWith("Online")
+            val isListenerOffline = serviceStatus.startsWith("Offline") || serviceStatus.startsWith("Auth failed")
+            val listenerDotColor = when {
+                isListenerOnline -> EmeraldPrimary
+                isListenerOffline -> MissedRed
+                else -> HoldAmber
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onReconnectSip)
+                    .padding(vertical = 6.dp)
+                    .testTag("sip_listener_reconnect_row"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1125,14 +1187,31 @@ private fun CallingPreferencesCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(
-                            if (serviceStatus.startsWith("Online")) EmeraldPrimary else HoldAmber,
-                            CircleShape
-                        )
-                )
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!isListenerOnline) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = listenerDotColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Reconnect",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = listenerDotColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .background(listenerDotColor, CircleShape)
+                    )
+                }
             }
 
             if (sipTraceLog.isNotEmpty()) {

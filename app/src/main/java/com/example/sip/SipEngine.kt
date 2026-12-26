@@ -144,6 +144,7 @@ class SipEngine {
     @Volatile private var regAccountId: Long = -1L
     private val regCSeq = AtomicInteger(0)
     val needsReconnect = AtomicBoolean(false)
+    @Volatile var lowBandwidthMode: Boolean = false
     private val tcpPendingBuffer = java.io.ByteArrayOutputStream()
 
     private val writeLock = Any()
@@ -236,8 +237,13 @@ class SipEngine {
     ): RawSipPacket? {
         val queue = responseQueues.getOrPut(normalizeCallId(callId)) { ConcurrentLinkedQueue() }
         val start = System.currentTimeMillis()
-        val deadline = start + totalTimeoutMs
-        val retryDelays = if (transport == "UDP") longArrayOf(500L, 1200L, 2400L) else longArrayOf()
+        val effectiveTimeoutMs = if (lowBandwidthMode) totalTimeoutMs.coerceAtLeast(8500L) else totalTimeoutMs
+        val deadline = start + effectiveTimeoutMs
+        val retryDelays = when {
+            transport != "UDP" -> longArrayOf()
+            lowBandwidthMode -> longArrayOf(1000L, 2500L, 5000L)
+            else -> longArrayOf(500L, 1200L, 2400L)
+        }
         var nextRetryIdx = 0
         while (System.currentTimeMillis() < deadline) {
             queue.poll()?.let { return it }
@@ -277,8 +283,9 @@ class SipEngine {
             val created = Socket()
             created.tcpNoDelay = true
             created.keepAlive = true
-            created.soTimeout = 350
-            created.connect(InetSocketAddress(remote, port), 5000)
+            created.soTimeout = if (lowBandwidthMode) 450 else 350
+            val connectTimeoutMs = if (lowBandwidthMode) 10_000 else 5000
+            created.connect(InetSocketAddress(remote, port), connectTimeoutMs)
             tcpSocket = created
             tcpInput = BufferedInputStream(created.getInputStream(), 8192)
             localSipPort = created.localPort
@@ -863,15 +870,33 @@ class SipEngine {
                     error("Call cancelled")
                 }
                 sendRaw(inviteReq, remote, account.port, tr)
-                trace("TX INVITE $cleanDest (id=${shortId(callId)}, $tr)")
+                trace("TX INVITE $cleanDest (id=${shortId(callId)}, $tr${if (lowBandwidthMode) ", 2G" else ""})")
                 onProgress("Connecting…", false, null)
 
-                val deadline = System.currentTimeMillis() + 45_000L
+                val inviteTimeoutMs = if (lowBandwidthMode) 65_000L else 45_000L
+                val deadline = System.currentTimeMillis() + inviteTimeoutMs
+                val inviteRetryDelays = when {
+                    tr != "UDP" -> longArrayOf()
+                    lowBandwidthMode -> longArrayOf(900L, 2400L, 5000L)
+                    else -> longArrayOf(500L, 1500L, 3500L)
+                }
+                var activeInvitePacket = inviteReq
+                var activeInviteSentAt = System.currentTimeMillis()
+                var activeInviteRetryIdx = 0
+                var gotResponseForCurrentInvite = false
                 var authRetried = false
                 while (System.currentTimeMillis() < deadline) {
                     if (shouldCancel() || dialog.terminated.get()) {
                         sendCancel(dialog)
                         error("Call cancelled")
+                    }
+                    if (!gotResponseForCurrentInvite && activeInviteRetryIdx < inviteRetryDelays.size) {
+                        val elapsedSinceTx = System.currentTimeMillis() - activeInviteSentAt
+                        if (elapsedSinceTx >= inviteRetryDelays[activeInviteRetryIdx]) {
+                            activeInviteRetryIdx++
+                            runCatching { sendRaw(activeInvitePacket, remote, account.port, tr) }
+                            trace("TX INVITE retry #$activeInviteRetryIdx (id=${shortId(callId)})")
+                        }
                     }
                     val raw = awaitResponse(callId, 180L)?.message ?: continue
                     updateLocalHintFromVia(raw)
@@ -879,6 +904,7 @@ class SipEngine {
                     val code = parseStatusCode(raw)
                     val respCSeq = parseHeader(raw, "CSeq").orEmpty()
                     if (respCSeq.contains("CANCEL", ignoreCase = true)) continue
+                    gotResponseForCurrentInvite = true
 
                     when {
                         code == 100 -> onProgress("Calling…", false, null)
@@ -935,6 +961,10 @@ class SipEngine {
                                 error("Call cancelled")
                             }
                             sendRaw(authInvite, remote, account.port, tr)
+                            activeInvitePacket = authInvite
+                            activeInviteSentAt = System.currentTimeMillis()
+                            activeInviteRetryIdx = 0
+                            gotResponseForCurrentInvite = false
                             trace("TX INVITE auth cseq=$cseq (id=${shortId(callId)})")
                             onProgress("Calling…", false, null)
                         }
@@ -1579,7 +1609,7 @@ class SipEngine {
             append("a=rtpmap:8 PCMA/8000\r\n")
             append("a=rtpmap:101 telephone-event/8000\r\n")
             append("a=fmtp:101 0-16\r\n")
-            append("a=ptime:20\r\n")
+            append("a=ptime:${if (lowBandwidthMode) 40 else 20}\r\n")
             append("a=sendrecv\r\n")
         }
     }

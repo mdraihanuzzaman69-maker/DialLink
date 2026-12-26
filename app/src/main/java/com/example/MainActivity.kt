@@ -1567,6 +1567,8 @@ private fun BalancesTabContent(
         onCodecChange = viewModel::setDefaultCodec,
         onDtmfToggle = viewModel::setDtmfTonesEnabled,
         onAutoRecordToggle = viewModel::setAutoRecordCalls,
+        onLowData2gToggle = viewModel::setLowData2gMode,
+        onReconnectSip = viewModel::forceReconnectSip,
         onThemeModeChange = viewModel::setThemeMode,
         onCallerIdToggle = viewModel::setCallerIdEnabled,
         onSpamProtectionToggle = viewModel::setSpamProtectionEnabled,

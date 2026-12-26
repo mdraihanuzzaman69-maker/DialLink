@@ -104,7 +104,10 @@ data class ActiveCallState(
     val waitingCallerNumber: String = "",
     val waitingAccountLabel: String = "",
     val waitingIsLikelySpam: Boolean = false,
-    val hasCallWaiting: Boolean = false
+    val hasCallWaiting: Boolean = false,
+    val callQualityLabel: String = "",
+    val isLowDataActive: Boolean = false,
+    val isCallQualityWeak: Boolean = false
 ) {
     val isVisible: Boolean
         get() = phase != CallPhase.IDLE && (phase != CallPhase.INCOMING || showFullScreenIncoming)
@@ -968,6 +971,21 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun setAutoRecordCalls(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoRecordCalls(enabled) }
+    }
+
+    fun setLowData2gMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setLowData2gMode(enabled)
+            callManager.applyLowDataPreference(enabled)
+            callManager.emitMessage(
+                if (enabled) "2G Data Saver Mode enabled (40ms voice framing)"
+                else "Auto network quality mode enabled"
+            )
+        }
+    }
+
+    fun forceReconnectSip() {
+        callManager.forceReconnectNow()
     }
 
     fun setThemeMode(mode: ThemeMode) {

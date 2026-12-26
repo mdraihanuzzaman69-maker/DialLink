@@ -1,0 +1,123 @@
+package com.example.sip
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+
+/**
+ * Keeps Dial Sip registered and reachable even when the app is swiped away, killed by OEM memory
+ * savers, sleeping in Android Doze mode, or after a device reboot / app update.
+ * Uses only normal install-time permissions and policy-compliant inexact idle alarms.
+ */
+class SipKeepAliveReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION_KEEPALIVE_TICK = "com.example.sip.ACTION_KEEPALIVE_TICK"
+        const val ACTION_RESTART_SERVICE = "com.example.sip.ACTION_RESTART_SERVICE"
+
+        private const val PREFS_NAME = "diallink_bg_prefs"
+        private const val KEY_HAS_SIP_ACCOUNT = "has_sip_account"
+        private const val REQ_KEEPALIVE_ALARM = 4201
+        private const val REQ_RESTART_ALARM = 4202
+        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 3 * 60_000L // 3 minutes (Doze-safe)
+
+        fun setHasSipAccount(context: Context, hasAccount: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_HAS_SIP_ACCOUNT, hasAccount)
+                .apply()
+        }
+
+        fun hasSipAccount(context: Context): Boolean {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_HAS_SIP_ACCOUNT, false)
+        }
+
+        fun scheduleNextHeartbeat(context: Context, delayMs: Long = DEFAULT_HEARTBEAT_INTERVAL_MS) {
+            if (!hasSipAccount(context)) {
+                cancelHeartbeat(context)
+                return
+            }
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = keepAlivePendingIntent(context)
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(30_000L)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }
+            }
+        }
+
+        fun cancelHeartbeat(context: Context) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            runCatching { am.cancel(keepAlivePendingIntent(context)) }
+        }
+
+        fun scheduleServiceRestart(context: Context, delayMs: Long = 1_200L) {
+            if (!hasSipAccount(context)) return
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, SipKeepAliveReceiver::class.java).apply {
+                action = ACTION_RESTART_SERVICE
+            }
+            val pi = PendingIntent.getBroadcast(
+                context,
+                REQ_RESTART_ALARM,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(500L)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }
+            }
+        }
+
+        private fun keepAlivePendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, SipKeepAliveReceiver::class.java).apply {
+                action = ACTION_KEEPALIVE_TICK
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                REQ_KEEPALIVE_ALARM,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        val allowed = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == ACTION_KEEPALIVE_TICK ||
+            action == ACTION_RESTART_SERVICE
+        if (!allowed) return
+        if (!hasSipAccount(context)) {
+            cancelHeartbeat(context)
+            return
+        }
+
+        val serviceAction = when (action) {
+            ACTION_KEEPALIVE_TICK -> SipForegroundService.ACTION_KEEPALIVE_TICK
+            else -> SipForegroundService.ACTION_START
+        }
+        val serviceIntent = Intent(context, SipForegroundService::class.java).apply {
+            this.action = serviceAction
+        }
+        runCatching {
+            ContextCompat.startForegroundService(context, serviceIntent)
+        }.onFailure {
+            // If OS throttled immediate start (e.g. background restriction), try again via idle alarm
+            scheduleNextHeartbeat(context, 60_000L)
+        }
+    }
+}

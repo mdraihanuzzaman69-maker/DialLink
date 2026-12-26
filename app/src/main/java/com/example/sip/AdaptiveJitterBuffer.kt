@@ -2,6 +2,13 @@ package com.example.sip
 
 import kotlin.math.abs
 
+data class JitterQualitySnapshot(
+    val jitterMs: Int,
+    val lossPercent: Int,
+    val bufferedFrames: Int,
+    val hasPackets: Boolean
+)
+
 /**
  * Low-latency adaptive jitter buffer tuned for real-time VoIP on both strong Wi-Fi and weak mobile networks.
  * Starts playing after just 1 frame (20ms), grows smoothly up to 100ms only when real jitter persists,
@@ -9,13 +16,14 @@ import kotlin.math.abs
  */
 class AdaptiveJitterBuffer(
     private val samplesPerFrame: Int = 160,
-    private val minTargetFrames: Int = 1,  // 20ms ultra-low latency on good connections
-    private val maxTargetFrames: Int = 5,  // 100ms cap even on weak networks
-    private val maxQueueFrames: Int = 8    // Hard cap (160ms) prevents accumulating voice delay
+    private var minTargetFrames: Int = 1,  // 20ms ultra-low latency on good connections
+    private var maxTargetFrames: Int = 5,  // 100ms cap on good connections
+    private var maxQueueFrames: Int = 8    // Hard cap (160ms) prevents accumulating voice delay
 ) {
     private val lock = Any()
-    private val buffer = HashMap<Int, ShortArray>(16)
+    private val buffer = HashMap<Int, ShortArray>(24)
 
+    private var weakNetworkMode = false
     private var initialized = false
     private var expectedSeq = 0
     private var lastSsrc = 0
@@ -28,11 +36,31 @@ class AdaptiveJitterBuffer(
     private var hasTransit = false
     private var jitterMs = 0.0
 
-    // Packet Loss Concealment state
-    private val lastGoodFrame = ShortArray(samplesPerFrame)
-    private val plcScratch = ShortArray(samplesPerFrame)
+    // Packet Loss Concealment state (supports 20ms / 40ms / 60ms packets)
+    private val lastGoodFrame = ShortArray(samplesPerFrame * 4)
+    private val plcScratch = ShortArray(samplesPerFrame * 4)
+    private var lastGoodFrameLen = samplesPerFrame
     private var consecutiveLost = 0
     private var consecutiveOverflowTicks = 0
+    private var windowGoodPackets = 0
+    private var windowLostPackets = 0
+
+    fun setWeakNetworkMode(enabled: Boolean) {
+        synchronized(lock) {
+            weakNetworkMode = enabled
+            if (enabled) {
+                minTargetFrames = 2
+                maxTargetFrames = 8
+                maxQueueFrames = 12
+                if (targetFrames < 2) targetFrames = 2
+            } else {
+                minTargetFrames = 1
+                maxTargetFrames = 5
+                maxQueueFrames = 8
+                if (targetFrames > 5) targetFrames = 5
+            }
+        }
+    }
 
     fun reset() {
         synchronized(lock) {
@@ -41,14 +69,36 @@ class AdaptiveJitterBuffer(
             expectedSeq = 0
             lastSsrc = 0
             isBuffering = true
-            targetFrames = 1
+            targetFrames = minTargetFrames
             packetsSeen = 0
             lastTransitMs = 0.0
             hasTransit = false
             jitterMs = 0.0
             lastGoodFrame.fill(0)
+            lastGoodFrameLen = samplesPerFrame
             consecutiveLost = 0
             consecutiveOverflowTicks = 0
+            windowGoodPackets = 0
+            windowLostPackets = 0
+        }
+    }
+
+    fun qualitySnapshot(): JitterQualitySnapshot {
+        synchronized(lock) {
+            val total = windowGoodPackets + windowLostPackets
+            val lossPct = if (total > 0) ((windowLostPackets * 100f) / total).toInt().coerceIn(0, 100) else 0
+            val snap = JitterQualitySnapshot(
+                jitterMs = jitterMs.toInt().coerceAtLeast(0),
+                lossPercent = lossPct,
+                bufferedFrames = buffer.size,
+                hasPackets = packetsSeen > 0
+            )
+            // Keep rolling window responsive (~2-4 seconds per sample)
+            if (total >= 20) {
+                windowGoodPackets = 0
+                windowLostPackets = 0
+            }
+            return snap
         }
     }
 
@@ -159,17 +209,17 @@ class AdaptiveJitterBuffer(
             val frame = buffer.remove(expectedSeq)
             if (frame != null) {
                 expectedSeq = (expectedSeq + 1) and 0xFFFF
-                val tailLen = frame.size.coerceAtMost(samplesPerFrame)
-                System.arraycopy(frame, frame.size - tailLen, lastGoodFrame, 0, tailLen)
-                if (tailLen < samplesPerFrame) {
-                    lastGoodFrame.fill(0, tailLen, samplesPerFrame)
-                }
+                val tailLen = frame.size.coerceIn(1, lastGoodFrame.size)
+                System.arraycopy(frame, 0, lastGoodFrame, 0, tailLen)
+                lastGoodFrameLen = tailLen
                 consecutiveLost = 0
+                windowGoodPackets++
                 return frame
             }
 
             // Missing frame
             consecutiveLost++
+            windowLostPackets++
             if (buffer.isEmpty()) {
                 // Only re-enter pre-buffer after a long real outage (240ms+)
                 if (consecutiveLost >= 12) {
@@ -186,26 +236,27 @@ class AdaptiveJitterBuffer(
     }
 
     private fun generatePlcFrame(): ShortArray {
+        val len = lastGoodFrameLen.coerceIn(samplesPerFrame, plcScratch.size)
         val gain = when (consecutiveLost) {
             1 -> 0.65f
-            2 -> 0.35f
-            3 -> 0.12f
+            2 -> 0.38f
+            3 -> 0.16f
             else -> 0.0f
         }
-        if (gain <= 0f) {
-            plcScratch.fill(0)
-        } else {
-            for (i in 0 until samplesPerFrame) {
-                val fade = if (i > samplesPerFrame - 16) {
-                    gain * ((samplesPerFrame - i) / 16f)
+        val out = ShortArray(len)
+        if (gain > 0f) {
+            for (i in 0 until len) {
+                val fade = if (i > len - 16) {
+                    gain * ((len - i) / 16f)
                 } else {
                     gain
                 }
-                plcScratch[i] = (lastGoodFrame[i] * fade).toInt().coerceIn(-32768, 32767).toShort()
+                val s = (lastGoodFrame[i] * fade).toInt().coerceIn(-32768, 32767).toShort()
+                out[i] = s
+                lastGoodFrame[i] = s
             }
-            System.arraycopy(plcScratch, 0, lastGoodFrame, 0, samplesPerFrame)
         }
-        return plcScratch
+        return out
     }
 
     private fun seqDiff(a: Int, b: Int): Int {

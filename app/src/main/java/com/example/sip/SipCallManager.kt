@@ -163,9 +163,21 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     private var networkReconnectJob: Job? = null
     private var lastNetworkHandle: Long = -1L
+    @Volatile private var isNetworkAvailable: Boolean = true
+    @Volatile private var isLowBandwidthMode: Boolean = false
+    @Volatile private var forceLowData2gMode: Boolean = false
+    @Volatile private var networkTierLabel: String = ""
+    @Volatile private var lastHeartbeatRegisterMs: Long = 0L
 
     init {
+        refreshNetworkQuality()
         registerNetworkCallback()
+        scope.launch {
+            runCatching {
+                val initial = prefsRepo.preferences.first().lowData2gMode
+                applyLowDataPreference(initial)
+            }
+        }
         sipEngine.onSipTrace = { line -> appendSipTrace(line) }
         sipEngine.onInstantCallTermination = { rxCallId, method, fromHeader, toHeader ->
             val pending = pendingIncomingInvite
@@ -217,6 +229,134 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun refreshNetworkQuality() {
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val activeNet = cm.activeNetwork
+            val caps = activeNet?.let { cm.getNetworkCapabilities(it) }
+            if (activeNet == null || caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                isNetworkAvailable = false
+                networkTierLabel = "Offline"
+                return
+            }
+            isNetworkAvailable = true
+            val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            val downKbps = caps.linkDownstreamBandwidthKbps
+            val upKbps = caps.linkUpstreamBandwidthKbps
+            var cellularGenLabel = ""
+            var cellularIs2gOrSlow = false
+
+            if (!isWifi && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                val hasPhonePerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                    appContext,
+                    android.Manifest.permission.READ_PHONE_STATE
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (hasPhonePerm) {
+                    val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+                    @Suppress("DEPRECATION")
+                    val netType = runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) tm?.dataNetworkType else tm?.networkType
+                    }.getOrNull() ?: android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN
+                    when (netType) {
+                        android.telephony.TelephonyManager.NETWORK_TYPE_GPRS,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_EDGE,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_CDMA,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_1xRTT,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_IDEN,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_GSM -> {
+                            cellularGenLabel = "2G"
+                            cellularIs2gOrSlow = true
+                        }
+                        android.telephony.TelephonyManager.NETWORK_TYPE_UMTS,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_0,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_A,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_HSDPA,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_HSUPA,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_HSPA,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_B,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_EHRPD,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_HSPAP,
+                        android.telephony.TelephonyManager.NETWORK_TYPE_TD_SCDMA -> {
+                            cellularGenLabel = "3G"
+                            cellularIs2gOrSlow = downKbps in 1..700 || upKbps in 1..250
+                        }
+                        android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> cellularGenLabel = "4G"
+                        android.telephony.TelephonyManager.NETWORK_TYPE_NR -> cellularGenLabel = "5G"
+                    }
+                }
+            }
+
+            val bandwidthIsSlow = (downKbps in 1..600) || (upKbps in 1..220)
+            val autoLowBw = cellularIs2gOrSlow || (!isWifi && bandwidthIsSlow)
+            val nextLowBw = forceLowData2gMode || autoLowBw
+            val nextLabel = when {
+                isWifi && bandwidthIsSlow -> "Wi-Fi • Low"
+                isWifi -> "Wi-Fi"
+                cellularGenLabel.isNotBlank() -> cellularGenLabel
+                autoLowBw -> "2G"
+                else -> "Mobile"
+            }
+            val changed = nextLowBw != isLowBandwidthMode
+            isLowBandwidthMode = nextLowBw
+            networkTierLabel = nextLabel
+            sipEngine.lowBandwidthMode = nextLowBw
+            rtpSession.setWeakNetworkMode(nextLowBw)
+            if (changed) {
+                appendSipTrace(
+                    "NET MODE -> $nextLabel (lowBw=$nextLowBw, forced=$forceLowData2gMode, ${downKbps}k/${upKbps}k)"
+                )
+            }
+        }
+    }
+
+    fun applyLowDataPreference(force2g: Boolean) {
+        forceLowData2gMode = force2g
+        refreshNetworkQuality()
+        val acc = registeredAccount
+        if (acc != null && _serviceStatus.value.startsWith("Online")) {
+            val modeTag = if (acc.transport.equals("AUTO", ignoreCase = true)) "Auto: ${acc.transport}" else acc.transport
+            _serviceStatus.value = formatOnlineStatus(acc.label, modeTag)
+        }
+    }
+
+    fun forceReconnectNow() {
+        scope.launch {
+            refreshNetworkQuality()
+            if (!isNetworkAvailable) {
+                _serviceStatus.value = "Offline • Waiting for network…"
+                _snackbarMessage.tryEmit("No internet connection — will reconnect automatically when online")
+                return@launch
+            }
+            val phase = _activeCall.value.phase
+            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
+                withContext(Dispatchers.IO) { rtpSession.kickNatPunch() }
+                _snackbarMessage.tryEmit("Call audio path refreshed")
+                return@launch
+            }
+            appendSipTrace("MANUAL RECONNECT ($networkTierLabel)")
+            sipEngine.markNeedsReconnect()
+            val accounts = repository.accounts.first()
+            val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+            if (active == null) {
+                _snackbarMessage.tryEmit("Add a SIP account first")
+                return@launch
+            }
+            registerAccount(active, silent = false)
+        }
+    }
+
+    private fun formatOnlineStatus(accountLabel: String, modeTag: String): String {
+        val netSuffix = when {
+            forceLowData2gMode -> " • 2G Saver"
+            isLowBandwidthMode && networkTierLabel.isNotBlank() -> " • $networkTierLabel"
+            networkTierLabel.isNotBlank() && networkTierLabel != "Offline" -> " • $networkTierLabel"
+            else -> ""
+        }
+        return "Online • $accountLabel ($modeTag$netSuffix)"
+    }
+
     private fun registerNetworkCallback() {
         runCatching {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -225,33 +365,104 @@ class SipCallManager private constructor(private val appContext: Context) {
                 .build()
             cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    val wasOffline = !isNetworkAvailable
+                    refreshNetworkQuality()
+                    // Seamless mid-call handover: immediately punch NAT on new Wi-Fi/Mobile route
+                    if (rtpSession.isSessionRunning()) {
+                        scope.launch(Dispatchers.IO) {
+                            rtpSession.kickNatPunch(activeDialog?.remoteSdp?.codec ?: SipCodec.PCMA)
+                        }
+                        appendSipTrace("CALL HANDOVER -> NAT punch ($networkTierLabel)")
+                    }
                     val handle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) network.networkHandle else network.hashCode().toLong()
-                    if (lastNetworkHandle != -1L && lastNetworkHandle != handle) {
-                        scheduleNetworkReregister("Network switched")
+                    if (wasOffline || (lastNetworkHandle != -1L && lastNetworkHandle != handle)) {
+                        scheduleNetworkReregister(
+                            reason = if (wasOffline) "Back online" else "Network switched",
+                            delayMs = if (wasOffline) 250L else 600L
+                        )
                     } else if (lastNetworkHandle == -1L) {
                         lastNetworkHandle = handle
                     }
                     lastNetworkHandle = handle
                 }
 
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    refreshNetworkQuality()
+                }
+
                 override fun onLost(network: Network) {
+                    refreshNetworkQuality()
                     sipEngine.markNeedsReconnect()
-                    scheduleNetworkReregister("Network changed")
+                    if (!isNetworkAvailable) {
+                        _serviceStatus.value = "Offline • Waiting for network…"
+                        appendSipTrace("NET LOST (waiting to reconnect)")
+                    } else {
+                        scheduleNetworkReregister("Network changed", delayMs = 600L)
+                    }
                 }
             })
         }
     }
 
-    private fun scheduleNetworkReregister(reason: String) {
+    private fun scheduleNetworkReregister(reason: String, delayMs: Long = 600L) {
         networkReconnectJob?.cancel()
         networkReconnectJob = scope.launch {
-            delay(700L)
+            delay(delayMs)
+            refreshNetworkQuality()
+            if (!isNetworkAvailable) {
+                _serviceStatus.value = "Offline • Waiting for network…"
+                return@launch
+            }
             val phase = _activeCall.value.phase
             val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
             if (!hasLiveCall && (phase == CallPhase.IDLE || phase == CallPhase.ENDING || phase == CallPhase.FAILED)) {
-                appendSipTrace("NET REBIND ($reason)")
+                appendSipTrace("NET REBIND ($reason • $networkTierLabel)")
                 sipEngine.markNeedsReconnect()
                 ensureActiveAccountListening(forceReregister = true)
+            }
+        }
+    }
+
+    /**
+     * Called by SipForegroundService on Doze-safe AlarmManager ticks so SIP registration & NAT
+     * bindings never go stale even when Android sleeps with the screen off for hours.
+     */
+    fun performBackgroundHeartbeat() {
+        scope.launch {
+            refreshNetworkQuality()
+            val accounts = repository.accounts.first()
+            val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+            if (active == null) {
+                SipKeepAliveReceiver.setHasSipAccount(appContext, false)
+                SipKeepAliveReceiver.cancelHeartbeat(appContext)
+                return@launch
+            }
+            SipKeepAliveReceiver.setHasSipAccount(appContext, true)
+            if (!isNetworkAvailable) {
+                _serviceStatus.value = "Offline • Waiting for network…"
+                return@launch
+            }
+            val phase = _activeCall.value.phase
+            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
+                return@launch
+            }
+            val reg = registeredAccount ?: active
+            val now = System.currentTimeMillis()
+            val refreshAgeMs = if (isLowBandwidthMode) 120_000L else 60_000L
+            val needsFullReg = sipEngine.needsReconnect.get() ||
+                !_serviceStatus.value.startsWith("Online") ||
+                (now - lastHeartbeatRegisterMs) > refreshAgeMs ||
+                !sipEngine.isRecentlyRegistered(reg.id, maxAgeMs = refreshAgeMs)
+            if (needsFullReg) {
+                appendSipTrace("HEARTBEAT re-REGISTER ($networkTierLabel)")
+                registerAccount(active, silent = true)
+            } else {
+                val ok = sipEngine.sendNatKeepAlive(reg)
+                if (!ok) {
+                    appendSipTrace("HEARTBEAT FAIL -> re-REGISTER")
+                    registerAccount(active, silent = true)
+                }
             }
         }
     }
@@ -365,13 +576,16 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     fun startForegroundServiceIfNeeded(hasAccounts: Boolean) {
+        SipKeepAliveReceiver.setHasSipAccount(appContext, hasAccounts)
         if (!hasAccounts) {
+            SipKeepAliveReceiver.cancelHeartbeat(appContext)
             stopServiceLoops()
             runCatching {
                 appContext.stopService(Intent(appContext, SipForegroundService::class.java))
             }
             return
         }
+        SipKeepAliveReceiver.scheduleNextHeartbeat(appContext)
         runCatching {
             val intent = Intent(appContext, SipForegroundService::class.java).apply {
                 action = SipForegroundService.ACTION_START
@@ -443,14 +657,16 @@ class SipCallManager private constructor(private val appContext: Context) {
         )
         _serviceStatus.value = "Connecting to ${account.label}…"
 
+        refreshNetworkQuality()
+        val regExpires = if (isLowBandwidthMode) 180 else 120
         val candidates = sipEngine.resolveTransportCandidates(account.transport, resolvedTransports[account.id])
         var workingAcc = account.copy(transport = candidates.first())
-        var result = sipEngine.register(workingAcc)
+        var result = sipEngine.register(workingAcc, expires = regExpires)
 
         if (!result.success && !result.authFailed && candidates.size > 1) {
             val fallbackTransport = candidates[1]
             val fallbackAcc = account.copy(transport = fallbackTransport)
-            val fallbackResult = sipEngine.register(fallbackAcc)
+            val fallbackResult = sipEngine.register(fallbackAcc, expires = regExpires)
             if (fallbackResult.success || fallbackResult.authFailed) {
                 workingAcc = fallbackAcc
                 result = fallbackResult
@@ -459,6 +675,7 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         val usedTransport = result.resolvedTransport.ifBlank { workingAcc.transport }
         if (result.success) {
+            lastHeartbeatRegisterMs = System.currentTimeMillis()
             resolvedTransports[account.id] = usedTransport
             // Only rewrite DB transport when user had pinned UDP/TCP and it only worked on the other transport
             if (!isAutoTransport && !account.transport.equals(usedTransport, ignoreCase = true)) {
@@ -488,9 +705,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         registeredAccount = account.copy(transport = usedTransport)
         if (result.success) {
             val modeTag = if (isAutoTransport) "Auto: $usedTransport" else usedTransport
-            _serviceStatus.value = "Online • ${account.label} ($modeTag)"
+            _serviceStatus.value = formatOnlineStatus(account.label, modeTag)
         } else {
-            _serviceStatus.value = if (result.authFailed) {
+            _serviceStatus.value = if (!isNetworkAvailable) {
+                "Offline • Waiting for network…"
+            } else if (result.authFailed) {
                 "Auth failed • $displayMessage"
             } else {
                 "Reconnecting… • $displayMessage"
@@ -554,9 +773,20 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (keepAliveJob?.isActive != true) {
             keepAliveJob = scope.launch {
                 var ticks = 0
+                var reconnectBackoffSec = 3L
                 while (isActive) {
-                    delay(10_000L)
+                    val waitMs = if (!isNetworkAvailable) {
+                        5_000L
+                    } else if (!_serviceStatus.value.startsWith("Online") && !_serviceStatus.value.startsWith("Auth failed")) {
+                        (reconnectBackoffSec * 1000L).coerceAtMost(30_000L)
+                    } else if (isLowBandwidthMode) {
+                        15_000L
+                    } else {
+                        10_000L
+                    }
+                    delay(waitMs)
                     ticks++
+                    refreshNetworkQuality()
                     val acc = registeredAccount ?: continue
                     val currentPhase = _activeCall.value.phase
                     val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
@@ -565,31 +795,45 @@ class SipCallManager private constructor(private val appContext: Context) {
                         currentPhase == CallPhase.FAILED ||
                         !hasLiveCall
                     ) {
+                        if (!isNetworkAvailable) {
+                            _serviceStatus.value = "Offline • Waiting for network…"
+                            reconnectBackoffSec = 3L
+                            continue
+                        }
                         val isOnline = _serviceStatus.value.startsWith("Online") && !sipEngine.needsReconnect.get()
                         if (!isOnline) {
-                            // Auto-reconnect immediately whenever offline or socket dropped
                             val isAuthFail = _serviceStatus.value.startsWith("Auth failed")
-                            if (!isAuthFail || ticks % 12 == 0) {
-                                registerAccount(acc, silent = true)
-                            }
-                        } else if (ticks % 4 == 0) {
-                            // Refresh REGISTER every ~40s (expires=120) so NAT binding & server contact stay instant
-                            val r = sipEngine.register(acc, expires = 120)
-                            if (!r.success) {
-                                val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc
-                                registerAccount(dbAcc, silent = true)
-                            } else {
-                                resolvedTransports[acc.id] = r.resolvedTransport.ifBlank { acc.transport }
-                                val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id }
-                                val isAuto = dbAcc?.transport.equals("AUTO", ignoreCase = true)
-                                val modeTag = if (isAuto) "Auto: ${acc.transport}" else acc.transport
-                                _serviceStatus.value = "Online • ${acc.label} ($modeTag)"
+                            if (!isAuthFail || ticks % 8 == 0) {
+                                val retryRes = registerAccount(acc, silent = true)
+                                reconnectBackoffSec = if (retryRes.success) {
+                                    3L
+                                } else {
+                                    (reconnectBackoffSec * 2L).coerceAtMost(30L)
+                                }
                             }
                         } else {
-                            val ok = sipEngine.sendNatKeepAlive(acc)
-                            if (!ok) {
-                                appendSipTrace("KEEPALIVE FAIL -> re-REGISTER")
-                                registerAccount(acc, silent = true)
+                            reconnectBackoffSec = 3L
+                            val refreshTicks = if (isLowBandwidthMode) 4 else 4 // ~60s on 2G, ~40s on Wi-Fi/4G
+                            if (ticks % refreshTicks == 0) {
+                                val regExpires = if (isLowBandwidthMode) 180 else 120
+                                val r = sipEngine.register(acc, expires = regExpires)
+                                if (!r.success) {
+                                    val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc
+                                    registerAccount(dbAcc, silent = true)
+                                } else {
+                                    lastHeartbeatRegisterMs = System.currentTimeMillis()
+                                    resolvedTransports[acc.id] = r.resolvedTransport.ifBlank { acc.transport }
+                                    val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id }
+                                    val isAuto = dbAcc?.transport.equals("AUTO", ignoreCase = true)
+                                    val modeTag = if (isAuto) "Auto: ${acc.transport}" else acc.transport
+                                    _serviceStatus.value = formatOnlineStatus(acc.label, modeTag)
+                                }
+                            } else {
+                                val ok = sipEngine.sendNatKeepAlive(acc)
+                                if (!ok) {
+                                    appendSipTrace("KEEPALIVE FAIL -> re-REGISTER")
+                                    registerAccount(acc, silent = true)
+                                }
                             }
                         }
                     }
@@ -1619,6 +1863,8 @@ class SipCallManager private constructor(private val appContext: Context) {
             tonePlayer.playConnectedChime()
 
             invite.remoteSdp?.let { remoteSdp ->
+                refreshNetworkQuality()
+                rtpSession.setWeakNetworkMode(isLowBandwidthMode)
                 withContext(Dispatchers.IO) {
                     rtpSession.start(
                         scope = scope,
@@ -1725,6 +1971,9 @@ class SipCallManager private constructor(private val appContext: Context) {
             activeAcc.preferredCodec
         }
         val codec = SipCodec.fromCode(codecHint)
+        refreshNetworkQuality()
+        sipEngine.lowBandwidthMode = isLowBandwidthMode
+        rtpSession.setWeakNetworkMode(isLowBandwidthMode)
         val effectiveTransport = resolvedTransports[activeAcc.id]
             ?: if (activeAcc.transport.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
         val callAccount = activeAcc.copy(transport = effectiveTransport)
@@ -2027,9 +2276,33 @@ class SipCallManager private constructor(private val appContext: Context) {
     private fun startDurationTimer() {
         callTimerJob?.cancel()
         callTimerJob = scope.launch {
+            var tick = 0
             while (isActive && _activeCall.value.phase == CallPhase.CONNECTED) {
                 delay(1000L)
-                _activeCall.update { it.copy(durationSeconds = it.durationSeconds + 1) }
+                tick++
+                val current = _activeCall.value
+                val isSip = current.transportLabel != "SIM"
+                if (isSip && tick % 2 == 0) {
+                    val snap = rtpSession.qualitySnapshot()
+                    val netTag = if (networkTierLabel.isNotBlank() && networkTierLabel != "Offline") " • $networkTierLabel" else ""
+                    val (label, weak) = when {
+                        !isNetworkAvailable -> "Reconnecting…" to true
+                        snap.hasPackets && snap.lossPercent >= 15 -> "Weak • ${snap.lossPercent}% loss$netTag" to true
+                        snap.hasPackets && (snap.lossPercent >= 5 || snap.jitterMs >= 65) -> "Fair • ${snap.jitterMs}ms$netTag" to false
+                        isLowBandwidthMode -> "2G Saver • Clear$netTag" to false
+                        else -> "HD Clear$netTag" to false
+                    }
+                    _activeCall.update {
+                        it.copy(
+                            durationSeconds = it.durationSeconds + 1,
+                            callQualityLabel = label,
+                            isLowDataActive = isLowBandwidthMode,
+                            isCallQualityWeak = weak
+                        )
+                    }
+                } else {
+                    _activeCall.update { it.copy(durationSeconds = it.durationSeconds + 1) }
+                }
             }
         }
     }
