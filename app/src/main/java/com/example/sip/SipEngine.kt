@@ -1262,7 +1262,9 @@ class SipEngine {
             Regex("^INVITE\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
                 if (isCallCancelled(callId)) {
                     // Caller already hung up — reply 487 immediately and NEVER ring the phone
-                    val savedTag = activeIncomingToTags[normCallId] ?: UUID.randomUUID().toString().take(8)
+                    val savedTag = activeIncomingToTags[normCallId]
+                        ?: recentIncomingInvites[normCallId]?.first?.toTag
+                        ?: UUID.randomUUID().toString().take(8)
                     val invTo = if (toHeader.contains("tag=", ignoreCase = true)) toHeader else "$toHeader;tag=$savedTag"
                     sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, invTo, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
                     trace("RX INVITE cancelled -> TX 487 (id=${shortId(callId)})")

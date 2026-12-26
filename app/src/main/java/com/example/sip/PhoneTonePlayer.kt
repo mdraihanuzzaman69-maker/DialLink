@@ -365,7 +365,18 @@ class PhoneTonePlayer(private val context: Context? = null) {
             }.getOrNull()
 
             if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
-                fallbackRingTrack = track
+                val accepted = synchronized(ringLock) {
+                    if (!isIncomingRinging || sessionId != ringSessionId) {
+                        false
+                    } else {
+                        fallbackRingTrack = track
+                        true
+                    }
+                }
+                if (!accepted) {
+                    runCatching { track.release() }
+                    return@launch
+                }
                 try {
                     runCatching { track.play() }
                     while (isActive && isIncomingRinging && sessionId == ringSessionId) {
