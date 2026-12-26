@@ -274,6 +274,8 @@ fun ContactAvatar(
     }
 }
 
+private val FilterChipShape = RoundedCornerShape(10.dp)
+
 @Composable
 fun DialLinkFilterChip(
     label: String,
@@ -284,7 +286,7 @@ fun DialLinkFilterChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = FilterChipShape,
         color = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
@@ -302,7 +304,7 @@ fun DialLinkFilterChip(
                     Modifier.border(
                         width = 1.dp,
                         color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = FilterChipShape
                     )
                 } else Modifier
             )

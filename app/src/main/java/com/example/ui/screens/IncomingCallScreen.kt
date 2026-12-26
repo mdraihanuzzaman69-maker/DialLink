@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,17 +38,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Report
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,15 +50,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -79,7 +71,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.ContactAvatar
@@ -90,22 +81,14 @@ import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.viewmodel.ActiveCallState
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private val IncomingBgTop = Color(0xFF282A29)
 private val IncomingBgMid = Color(0xFF222423)
 private val IncomingBgBottom = Color(0xFF1C1E1D)
-private val IncomingPillSurface = Color(0xFF353837)
-private val IncomingMessageBg = Color(0xFF383B3A)
+private val IncomingTrackBase = Color(0xFF3E403E)
 private val IncomingMint = Color(0xFF4ADE80)
 private val IncomingMintBright = Color(0xFF6EE7B7)
 private val IncomingCoral = Color(0xFFF87171)
-
-private val DefaultQuickReplies = listOf(
-    "Can't talk now. What's up?",
-    "I'll call you right back.",
-    "In a meeting, text me please."
-)
 
 private fun formatIncomingNumber(raw: String): String {
     val cleaned = raw.trim()
@@ -135,25 +118,19 @@ private fun inferCountryLabel(raw: String): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IncomingCallScreen(
     callState: ActiveCallState,
-    quickResponses: List<String> = emptyList(),
+    @Suppress("UNUSED_PARAMETER") quickResponses: List<String> = emptyList(),
     callingCard: com.example.data.local.CallingCard? = null,
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
-    onSendQuickResponse: (String) -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onSendQuickResponse: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var showQuickReplySheet by remember { mutableStateOf(false) }
 
     BackHandler {
-        if (showQuickReplySheet) {
-            showQuickReplySheet = false
-        } else {
-            (context as? Activity)?.moveTaskToBack(true)
-        }
+        (context as? Activity)?.moveTaskToBack(true)
     }
 
     val rawNumber = callState.phoneNumber.trim()
@@ -170,7 +147,6 @@ fun IncomingCallScreen(
         }
     }
     val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
-    val replyOptions = quickResponses.ifEmpty { DefaultQuickReplies }
 
     val infiniteTransition = rememberInfiniteTransition(label = "google_incoming_anim")
     val ring1 by infiniteTransition.animateFloat(
@@ -185,23 +161,30 @@ fun IncomingCallScreen(
         animationSpec = infiniteRepeatable(tween(2400, delayMillis = 800, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "ring2"
     )
-    val knobPulse by infiniteTransition.animateFloat(
+    // Symmetrical radiating capsule pulse matching the reference video (00:07 -> 00:16)
+    val wave1 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "knob_pulse"
+        animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "pill_wave_1"
     )
-    val phoneWiggle by infiniteTransition.animateFloat(
-        initialValue = -7f,
-        targetValue = 7f,
-        animationSpec = infiniteRepeatable(tween(210, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "phone_wiggle"
-    )
-    val chevronWave by infiniteTransition.animateFloat(
+    val wave2 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
-        label = "chevron_wave"
+        animationSpec = infiniteRepeatable(tween(1900, delayMillis = 950, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "pill_wave_2"
+    )
+    val knobBreathe by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "knob_breathe"
+    )
+    val shimmerSweep by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+        label = "shimmer_sweep"
     )
 
     val bgBrush = remember(callingCard) {
@@ -239,7 +222,7 @@ fun IncomingCallScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(48.dp))
+            Spacer(modifier = Modifier.height(52.dp))
 
             // Clean Google Phone header: "Call via <provider> from"
             Text(
@@ -335,7 +318,7 @@ fun IncomingCallScreen(
                 }
             }
 
-            // Spacious middle canvas with ultra-clean breathing ring animation
+            // Spacious middle canvas with clean breathing rings for saved callers
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -362,138 +345,38 @@ fun IncomingCallScreen(
                         name = callState.displayName,
                         size = 104.dp
                     )
-                } else {
-                    // Airy minimalist pulse echoing the clean Google Phone screen in the user's screenshots
-                    Canvas(modifier = Modifier.size(200.dp)) {
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        listOf(ring1, ring2).forEach { p ->
-                            val r = 24.dp.toPx() + p * 74.dp.toPx()
-                            val a = (1f - p) * 0.14f
-                            drawCircle(
-                                color = IncomingMint.copy(alpha = a),
-                                radius = r,
-                                center = c,
-                                style = Stroke(width = 1.5.dp.toPx())
-                            )
-                        }
-                    }
                 }
             }
 
-            // Floating "Message" pill right above the slider (exact Google Phone placement)
-            Surface(
-                onClick = { showQuickReplySheet = true },
-                shape = CircleShape,
-                color = IncomingMessageBg,
-                modifier = Modifier
-                    .padding(bottom = 26.dp)
-                    .testTag("incoming_message_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ChatBubbleOutline,
-                        contentDescription = "Reply with quick message",
-                        tint = Color.White,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = "Message",
-                        fontFamily = PlusJakartaSansFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White
-                    )
-                }
-            }
-
-            // Smooth, glitch-free horizontal Decline / Answer pill slider
+            // Clean Google Phone-style animated pill slider (Message button removed per request)
             IncomingSwipePillControl(
-                knobPulse = knobPulse,
-                phoneWiggle = phoneWiggle,
-                chevronWave = chevronWave,
+                wave1 = wave1,
+                wave2 = wave2,
+                knobBreathe = knobBreathe,
+                shimmerSweep = shimmerSweep,
                 onDecline = onDecline,
                 onAnswer = onAnswer
             )
 
-            Spacer(modifier = Modifier.height(52.dp))
-        }
-    }
-
-    if (showQuickReplySheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showQuickReplySheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF262928),
-            contentColor = Color.White,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
-            ) {
-                Text(
-                    text = "Decline with quick message",
-                    fontFamily = PlusJakartaSansFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp,
-                    color = Color.White,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
-                replyOptions.forEachIndexed { idx, msg ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                showQuickReplySheet = false
-                                onSendQuickResponse(msg)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 14.dp)
-                            .testTag("quick_reply_option_$idx"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ChatBubbleOutline,
-                            contentDescription = null,
-                            tint = IncomingMint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = msg,
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 15.sp,
-                            color = Color.White
-                        )
-                    }
-                    if (idx < replyOptions.lastIndex) {
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(64.dp))
         }
     }
 }
 
 @Composable
 private fun IncomingSwipePillControl(
-    knobPulse: Float,
-    phoneWiggle: Float,
-    chevronWave: Float,
+    wave1: Float,
+    wave2: Float,
+    knobBreathe: Float,
+    shimmerSweep: Float,
     onDecline: () -> Unit,
     onAnswer: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val maxDragPx = with(density) { 102.dp.toPx() }
-    val thresholdPx = maxDragPx * 0.64f
+    val maxDragPx = with(density) { 106.dp.toPx() }
+    val thresholdPx = maxDragPx * 0.62f
     val dragOffset = remember { Animatable(0f) }
     var crossedThreshold by remember { mutableStateOf(false) }
 
@@ -501,13 +384,10 @@ private fun IncomingSwipePillControl(
     val absProgress = abs(progress)
     val isDragging = abs(dragOffset.value) > 4f
 
-    // Subtle idle horizontal sway so users immediately feel the thumb glides left/right
-    val idleSwayPx = if (isDragging) 0f else with(density) { ((knobPulse - 0.5f) * 7f).dp.toPx() }
-
     val trackColor = when {
-        progress < 0f -> lerp(Color(0xFF434443), Color(0xFF632828), (-progress).coerceIn(0f, 1f))
-        progress > 0f -> lerp(Color(0xFF434443), Color(0xFF1D5435), progress.coerceIn(0f, 1f))
-        else -> Color(0xFF434443)
+        progress < 0f -> lerp(IncomingTrackBase, Color(0xFF632828), (-progress).coerceIn(0f, 1f))
+        progress > 0f -> lerp(IncomingTrackBase, Color(0xFF1D5435), progress.coerceIn(0f, 1f))
+        else -> IncomingTrackBase
     }
     val knobColor by animateColorAsState(
         targetValue = when {
@@ -527,115 +407,138 @@ private fun IncomingSwipePillControl(
     val declineTextColor = lerp(Color.White, IncomingCoral, (-progress * 1.6f).coerceIn(0f, 1f))
     val answerTextColor = lerp(Color.White, IncomingMintBright, (progress * 1.6f).coerceIn(0f, 1f))
 
-    val leftWave1 = if (isDragging) 0f else (0.14f + 0.42f * abs(chevronWave - 0.3f).let { (1f - it * 2f).coerceIn(0f, 1f) })
-    val rightWave1 = if (isDragging) 0f else (0.14f + 0.42f * abs(((chevronWave + 0.5f) % 1f) - 0.3f).let { (1f - it * 2f).coerceIn(0f, 1f) })
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 316.dp)
+            .widthIn(max = 318.dp)
             .height(78.dp)
             .clip(CircleShape)
             .background(trackColor),
         contentAlignment = Alignment.Center
     ) {
-        // Soft concentric breathing glow clipped cleanly inside the pill capsule
+        // Dual symmetrical radiating capsule wave + soft luminous sheen inside the dark pill track
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f + dragOffset.value + idleSwayPx * 0.45f, size.height / 2f)
-            val baseR = 32.dp.toPx()
-            val expand = if (isDragging) 12.dp.toPx() else (knobPulse * 14.dp.toPx())
-            val haloColor = when {
-                progress < -0.2f -> IncomingCoral.copy(alpha = 0.24f + absProgress * 0.24f)
-                progress > 0.2f -> IncomingMint.copy(alpha = 0.24f + absProgress * 0.24f)
-                else -> Color.White.copy(alpha = 0.08f + (1f - knobPulse) * 0.06f)
+            val h = size.height
+            val cx = size.width / 2f + dragOffset.value
+            val cy = h / 2f
+
+            if (!isDragging) {
+                val baseHalfW = 39.dp.toPx()
+                val maxExpandX = (size.width / 2f) - baseHalfW + 8.dp.toPx()
+                val baseH = 58.dp.toPx()
+                val maxExpandH = h - baseH
+
+                listOf(wave1, wave2).forEach { w ->
+                    val halfW = baseHalfW + w * maxExpandX
+                    val curH = baseH + w * maxExpandH
+                    val alpha = ((1f - w) * (1f - w)) * 0.24f
+                    val topLeft = Offset(cx - halfW, cy - curH / 2f)
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = alpha),
+                        topLeft = topLeft,
+                        size = Size(halfW * 2f, curH),
+                        cornerRadius = CornerRadius(curH / 2f, curH / 2f)
+                    )
+                }
+
+                // Soft outward horizontal brightness pulse toward Decline & Answer (matching video 00:16)
+                val sweepR = (size.width * 0.16f) + (shimmerSweep * size.width * 0.42f)
+                val sweepAlpha = (1f - shimmerSweep) * 0.16f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = sweepAlpha), Color.Transparent),
+                        center = Offset(cx - sweepR * 0.72f, cy),
+                        radius = 64.dp.toPx()
+                    ),
+                    radius = 64.dp.toPx(),
+                    center = Offset(cx - sweepR * 0.72f, cy)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = sweepAlpha), Color.Transparent),
+                        center = Offset(cx + sweepR * 0.72f, cy),
+                        radius = 64.dp.toPx()
+                    ),
+                    radius = 64.dp.toPx(),
+                    center = Offset(cx + sweepR * 0.72f, cy)
+                )
+            } else {
+                val dragGlowColor = if (progress < 0f) {
+                    IncomingCoral.copy(alpha = 0.22f + absProgress * 0.28f)
+                } else {
+                    IncomingMint.copy(alpha = 0.22f + absProgress * 0.28f)
+                }
+                drawCircle(
+                    color = dragGlowColor,
+                    radius = 48.dp.toPx(),
+                    center = Offset(cx, cy)
+                )
             }
-            drawCircle(
-                color = haloColor,
-                radius = baseR + expand,
-                center = center
-            )
         }
 
+        // Clean Decline & Answer labels with zero extra chevrons (matching video)
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Decline tap zone + animated chevron hint
             Box(
                 modifier = Modifier
                     .height(64.dp)
-                    .widthIn(min = 104.dp)
+                    .widthIn(min = 102.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onDecline)
                     .testTag("incoming_decline_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.alpha((1f - (progress.coerceAtLeast(0f) * 1.5f)).coerceIn(0.18f, 1f))
-                ) {
-                    Text(
-                        text = "Decline",
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.5.sp,
-                        color = declineTextColor
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.ChevronLeft,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = leftWave1),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Text(
+                    text = "Decline",
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.5.sp,
+                    color = declineTextColor,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - (progress.coerceAtLeast(0f) * 1.5f)).coerceIn(0.18f, 1f)
+                    }
+                )
             }
 
-            // Answer tap zone + animated chevron hint
             Box(
                 modifier = Modifier
                     .height(64.dp)
-                    .widthIn(min = 104.dp)
+                    .widthIn(min = 102.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onAnswer)
                     .testTag("incoming_answer_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.alpha((1f - ((-progress).coerceAtLeast(0f) * 1.5f)).coerceIn(0.18f, 1f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = rightWave1),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Answer",
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.5.sp,
-                        color = answerTextColor
-                    )
-                }
+                Text(
+                    text = "Answer",
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.5.sp,
+                    color = answerTextColor,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - ((-progress).coerceAtLeast(0f) * 1.5f)).coerceIn(0.18f, 1f)
+                    }
+                )
             }
         }
 
-        // Authentic Phone by Google plump white horizontal pill/squircle thumb with spring physics
-        val thumbScale = if (isDragging) 1.07f else (1f + knobPulse * 0.045f)
-        val thumbWidth = if (isDragging) 80.dp else 76.dp
-        val thumbHeight = 58.dp
+        // Plump white horizontal pill thumb driven purely on GPU graphicsLayer for 144Hz smoothness
+        val idleScale = 1f + knobBreathe * 0.045f
+        val thumbScale = if (isDragging) 1.07f else idleScale
         Box(
             modifier = Modifier
-                .offset { IntOffset((dragOffset.value + idleSwayPx).roundToInt(), 0) }
-                .scale(thumbScale)
-                .width(thumbWidth)
-                .height(thumbHeight)
+                .graphicsLayer {
+                    translationX = dragOffset.value
+                    scaleX = thumbScale
+                    scaleY = thumbScale
+                }
+                .width(78.dp)
+                .height(58.dp)
                 .shadow(elevation = if (isDragging) 8.dp else 4.dp, shape = CircleShape)
                 .clip(CircleShape)
                 .background(knobColor)
@@ -678,7 +581,9 @@ private fun IncomingSwipePillControl(
                 tint = knobIconColor,
                 modifier = Modifier
                     .size(27.dp)
-                    .rotate(if (isDragging) progress * 14f else phoneWiggle)
+                    .graphicsLayer {
+                        rotationZ = if (isDragging) progress * 14f else (knobBreathe - 0.5f) * 6f
+                    }
             )
         }
     }

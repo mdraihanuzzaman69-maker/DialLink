@@ -2251,7 +2251,17 @@ class SipCallManager private constructor(private val appContext: Context) {
         val current = _activeCall.value
         activeDialog = null
         notificationHelper.cancelActiveCallNotification()
-        _activeCall.update { it.copy(phase = CallPhase.FAILED, statusText = message) }
+        val shortStatus = when {
+            message.contains("486") || message.contains("busy", ignoreCase = true) -> "Line busy"
+            message.contains("480") || message.contains("unavailable", ignoreCase = true) -> "Unavailable"
+            message.contains("404") || message.contains("not found", ignoreCase = true) -> "Number not found"
+            message.contains("403") || message.contains("forbidden", ignoreCase = true) -> "Call rejected"
+            message.contains("408") || message.contains("timeout", ignoreCase = true) -> "No response"
+            message.contains("487") || message.contains("cancel", ignoreCase = true) -> "Call cancelled"
+            else -> "Call ended"
+        }
+        _snackbarMessage.tryEmit(message)
+        showEndingState(shortStatus, delayMs = 1150L)
         notificationHelper.showCallFailedNotification(
             current.displayName.ifBlank { current.phoneNumber },
             message

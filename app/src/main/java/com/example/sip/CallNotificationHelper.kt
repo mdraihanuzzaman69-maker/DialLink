@@ -39,9 +39,10 @@ class CallNotificationHelper(private val context: Context) {
         private const val OLD_CHANNEL_INCOMING_CALLS_V2_ID = "diallink_incoming_calls_v2"
         private const val OLD_CHANNEL_INCOMING_CALLS_V3_ID = "diallink_incoming_calls_v3"
         private const val OLD_CHANNEL_INCOMING_CALLS_V4_ID = "diallink_incoming_calls_v4"
+        private const val OLD_CHANNEL_INCOMING_CALLS_V5_ID = "diallink_incoming_calls_v5"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID = "diallink_incoming_fullscreen_v1"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID = "diallink_incoming_fullscreen_v2"
-        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v5"
+        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v6"
         const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v3"
         const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
         const val CHANNEL_BLOCKED_CALLS_ID = "diallink_blocked_calls_v1"
@@ -90,6 +91,7 @@ class CallNotificationHelper(private val context: Context) {
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V2_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V3_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V4_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V5_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID)
 
@@ -379,7 +381,6 @@ class CallNotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(priority)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSilent(true)
             .setContentIntent(openIncomingIntent)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
@@ -391,8 +392,14 @@ class CallNotificationHelper(private val context: Context) {
                     .setDeclineButtonColorHint(Color.parseColor("#EF4444"))
             )
         if (headsUpWithRingtone) {
+            // Do NOT call setSilent(true) on heads-up calls — Android 11-15+ suppresses the
+            // floating heads-up banner completely when setSilent(true) is set on the builder.
+            // The channel itself already has null sound & disabled vibration so PhoneTonePlayer
+            // owns ringtone playback exclusively and silences in <5ms on CANCEL.
             builder.setTicker("Incoming call from $displayTitle")
             builder.setFullScreenIntent(fullScreenIntent, true)
+        } else {
+            builder.setSilent(true)
         }
         val notification = builder.build()
         runCatching {

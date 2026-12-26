@@ -19,6 +19,7 @@ import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.data.remote.AppUpdateInfo
 import com.example.data.remote.BalanceSyncResult
 import com.example.sip.SipCallManager
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.example.ui.components.CdrRecord
 import com.example.ui.components.avatarColorFor
@@ -75,6 +76,7 @@ enum class CallPhase {
     FAILED
 }
 
+@Immutable
 data class ActiveCallState(
     val phase: CallPhase = CallPhase.IDLE,
     val displayName: String = "",
@@ -124,6 +126,7 @@ data class CallAnalytics(
     val dailyCounts: List<Pair<String, Int>> = emptyList()
 )
 
+@Immutable
 data class CallLogRowUi(
     val log: CallLogEntity,
     val displayTitle: String,
@@ -139,16 +142,20 @@ data class CallLogRowUi(
     val groupedCount: Int = 1
 )
 
+@Immutable
 sealed interface RecentsListItem {
     val stableKey: String
+    @Immutable
     data class Header(val label: String) : RecentsListItem {
         override val stableKey: String = "hdr_$label"
     }
+    @Immutable
     data class Row(val model: CallLogRowUi) : RecentsListItem {
         override val stableKey: String = "log_${model.log.id}"
     }
 }
 
+@Immutable
 data class ContactRowUi(
     val entity: ContactEntity,
     val displayName: String,
@@ -156,16 +163,20 @@ data class ContactRowUi(
     val avatarColor: Color
 )
 
+@Immutable
 sealed interface ContactsListItem {
     val stableKey: String
+    @Immutable
     data class Header(val letter: String) : ContactsListItem {
         override val stableKey: String = "sec_$letter"
     }
+    @Immutable
     data class Row(val model: ContactRowUi) : ContactsListItem {
         override val stableKey: String = "c_${model.entity.id}"
     }
 }
 
+@Immutable
 data class ContactsListState(
     val items: List<ContactsListItem> = emptyList(),
     val sectionIndexMap: Map<String, Int> = emptyMap()
@@ -305,24 +316,26 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
         val todayStart = currentDayStartMs()
         val yesterdayStart = todayStart - 86_400_000L
+        val headers = Array(logs.size) { i -> formatDateGroupLabel(logs[i].timestamp, todayStart, yesterdayStart) }
+        val keys = Array(logs.size) { i ->
+            logs[i].phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { logs[i].phoneNumber }
+        }
         val out = ArrayList<RecentsListItem>(logs.size + 8)
         var lastHeader: String? = null
         var idx = 0
         while (idx < logs.size) {
             val log = logs[idx]
-            val header = formatDateGroupLabel(log.timestamp, todayStart, yesterdayStart)
+            val header = headers[idx]
             if (header != lastHeader) {
                 out.add(RecentsListItem.Header(header))
                 lastHeader = header
             }
             // Group consecutive calls with same number & direction within the same date header (Google Phone style)
             var groupCount = 1
-            val logKey = log.phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { log.phoneNumber }
+            val logKey = keys[idx]
             while (idx + groupCount < logs.size) {
-                val next = logs[idx + groupCount]
-                val nextHeader = formatDateGroupLabel(next.timestamp, todayStart, yesterdayStart)
-                val nextKey = next.phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { next.phoneNumber }
-                if (nextHeader == header && nextKey == logKey && next.direction == log.direction) {
+                val nextIdx = idx + groupCount
+                if (headers[nextIdx] == header && keys[nextIdx] == logKey && logs[nextIdx].direction == log.direction) {
                     groupCount++
                 } else {
                     break

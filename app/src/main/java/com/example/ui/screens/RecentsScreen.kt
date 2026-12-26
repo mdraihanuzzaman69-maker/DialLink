@@ -422,6 +422,8 @@ fun RecentsScreen(
     }
 }
 
+private val CallLogCardShape = RoundedCornerShape(20.dp)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CallLogCardRow(
@@ -447,152 +449,138 @@ private fun CallLogCardRow(
     }
     val titleWithCount = if (row.groupedCount > 1) "${row.displayTitle} (${row.groupedCount})" else row.displayTitle
     val showQuickActions = !row.isSavedContact && !row.isBlocked
+    val cardBg = MaterialTheme.colorScheme.surfaceContainer
+    val pillBg = MaterialTheme.colorScheme.surfaceContainerHigh
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.5.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .background(cardBg, CallLogCardShape)
             .combinedClickable(
                 onClick = { onLogClick(log) },
                 onLongClick = { onDeleteLog(log.id) }
             )
+            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = if (showQuickActions) 10.dp else 12.dp)
             .testTag("call_log_row_${log.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = if (showQuickActions) 10.dp else 12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ContactAvatar(
-                    name = row.displayTitle,
-                    size = 44.dp,
-                    precomputedInitial = row.avatarInitial,
-                    precomputedColor = row.avatarColor
+            ContactAvatar(
+                name = row.displayTitle,
+                size = 44.dp,
+                precomputedInitial = row.avatarInitial,
+                precomputedColor = row.avatarColor
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = titleWithCount,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (isMissed || row.isSpam) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 15.5.sp
+                    ),
+                    color = if (isMissed || row.isSpam) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (row.isSpam) Icons.Filled.Report else directionIcon,
+                        contentDescription = row.directionText,
+                        tint = directionTint,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = titleWithCount,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = if (isMissed || row.isSpam) FontWeight.SemiBold else FontWeight.Medium,
-                            fontSize = 15.5.sp
-                        ),
-                        color = if (isMissed || row.isSpam) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        text = row.metaLine,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (row.isSpam) Icons.Filled.Report else directionIcon,
-                            contentDescription = row.directionText,
-                            tint = directionTint,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = row.metaLine,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = row.carrierLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = EmeraldPrimary,
+                    maxLines = 1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(role = Role.Button) { onCallClick(log.phoneNumber, log.displayName) }
+                    .testTag("call_log_dial_${log.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Call,
+                    contentDescription = "Call ${row.displayTitle}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+
+        // Inline Google Phone pills for unsaved numbers (lightweight Box/Row for 144Hz scroll)
+        if (showQuickActions) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 58.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .background(pillBg, CircleShape)
+                        .clickable(role = Role.Button) { onAddContactClick(log.phoneNumber, "") }
+                        .padding(horizontal = 12.dp)
+                        .testTag("recents_add_contact_${log.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PersonAdd,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = row.carrierLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = EmeraldPrimary,
+                        text = "Add contact",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) { onCallClick(log.phoneNumber, log.displayName) }
-                        .testTag("call_log_dial_${log.id}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Call,
-                        contentDescription = "Call ${row.displayTitle}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-
-            // Inline Google Phone pills for unsaved numbers: Add contact / Block or report
-            if (showQuickActions) {
-                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 58.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .height(36.dp)
+                        .background(pillBg, CircleShape)
+                        .clickable(role = Role.Button) { onBlockOrReportClick(log.phoneNumber) }
+                        .padding(horizontal = 12.dp)
+                        .testTag("recents_block_report_${log.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(
-                        onClick = { onAddContactClick(log.phoneNumber, "") },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("recents_add_contact_${log.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PersonAdd,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Add contact",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = { onBlockOrReportClick(log.phoneNumber) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("recents_block_report_${log.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Block,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Block or report",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Block,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Block or report",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
         }

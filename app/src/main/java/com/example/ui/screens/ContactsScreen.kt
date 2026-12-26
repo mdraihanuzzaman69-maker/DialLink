@@ -429,10 +429,8 @@ private fun ContactListRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(16.dp))
             .clickable { onContactClick(contact) }
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 20.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)
             .testTag("contact_row_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -466,7 +464,6 @@ private fun ContactListRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(CircleShape)
                 .clickable(role = Role.Button) { onToggleFavorite(contact) }
                 .testTag("contact_star_${contact.id}"),
             contentAlignment = Alignment.Center
@@ -481,7 +478,6 @@ private fun ContactListRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(CircleShape)
                 .clickable(role = Role.Button) { onCallClick(contact.phoneNumber, contact.name) }
                 .testTag("contact_call_${contact.id}"),
             contentAlignment = Alignment.Center

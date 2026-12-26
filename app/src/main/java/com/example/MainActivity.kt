@@ -297,6 +297,13 @@ class MainActivity : ComponentActivity() {
         requestHighRefreshRate()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            requestHighRefreshRate()
+        }
+    }
+
     private fun requestHighRefreshRate() {
         runCatching {
             val dm = getSystemService(DisplayManager::class.java) ?: return
@@ -307,7 +314,7 @@ class MainActivity : ComponentActivity() {
                     it.physicalHeight == currentMode.physicalHeight
             }
             val pool = sameResModes.ifEmpty { display.supportedModes.toList() }
-            val bestMode = pool.firstOrNull { it.refreshRate in 119f..121f }
+            val bestMode = pool.firstOrNull { it.refreshRate in 143f..145f }
                 ?: pool.maxByOrNull { it.refreshRate }
                 ?: return
             val attrs = window.attributes
@@ -317,6 +324,10 @@ class MainActivity : ComponentActivity() {
                 attrs.preferredDisplayModeId = bestMode.modeId
                 attrs.preferredRefreshRate = bestMode.refreshRate
                 window.attributes = attrs
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                window.decorView.requestedFrameRate =
+                    android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
             }
         }
     }
