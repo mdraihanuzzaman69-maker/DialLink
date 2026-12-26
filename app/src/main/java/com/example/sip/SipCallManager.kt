@@ -83,6 +83,9 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var waitingIncomingInvite: IncomingSipInvite? = null
     private val recentlyDeclinedIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val recentlyCancelledIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val recordedMissedCallIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var processingIncomingCallId: String? = null
     private var currentCallIsIncoming: Boolean = false
     private val cancelRequested = AtomicBoolean(false)
 
@@ -93,13 +96,24 @@ class SipCallManager private constructor(private val appContext: Context) {
         val norm = normalizeCallId(callId)
         if (norm.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (map.size > 32) {
-            map.entries.removeIf { now - it.value > 60_000L }
+        if (map.size > 64) {
+            map.entries.removeIf { now - it.value > 180_000L }
         }
         map[norm] = now
     }
 
-    private fun isRecentId(map: java.util.concurrent.ConcurrentHashMap<String, Long>, callId: String?, ttlMs: Long = 60_000L): Boolean {
+    /** Returns true the FIRST time this Call-ID is logged as missed, false for duplicates. */
+    private fun markMissedLoggedOnce(callId: String?): Boolean {
+        val norm = normalizeCallId(callId)
+        if (norm.isEmpty()) return true
+        val now = System.currentTimeMillis()
+        if (recordedMissedCallIds.size > 64) {
+            recordedMissedCallIds.entries.removeIf { now - it.value > 180_000L }
+        }
+        return recordedMissedCallIds.putIfAbsent(norm, now) == null
+    }
+
+    private fun isRecentId(map: java.util.concurrent.ConcurrentHashMap<String, Long>, callId: String?, ttlMs: Long = 180_000L): Boolean {
         val norm = normalizeCallId(callId)
         if (norm.isEmpty()) return false
         val at = map[norm] ?: return false
@@ -163,13 +177,15 @@ class SipCallManager private constructor(private val appContext: Context) {
             val matchesWaiting = waiting != null && matchesPendingInvite(
                 waiting, rxCallId, fromHeader, toHeader, isCancel = method == "CANCEL"
             )
+            val matchesProcessing = !processingIncomingCallId.isNullOrBlank() && processingIncomingCallId == normRx
             val matchesAnswering = !answeringCallId.isNullOrBlank() && answeringCallId == normRx
             val matchesActive = activeDialog?.let { normalizeCallId(it.callId) == normRx } == true
-            if (method == "CANCEL" && rxCallId.isNotBlank()) {
-                // Always record CANCEL immediately so a late/retransmitted INVITE can NEVER ring
+            if (rxCallId.isNotBlank()) {
+                // Always record BOTH CANCEL and BYE immediately so no late/retransmitted INVITE can ever ring
                 markRecentId(recentlyCancelledIds, rxCallId)
+                sipEngine.markCallCancelled(rxCallId)
             }
-            if (matchesPending || matchesAnswering || matchesActive) {
+            if (matchesPending || matchesProcessing || matchesAnswering || matchesActive) {
                 // Silence ALL ringing/vibration/flash/notification on millisecond 0 directly on arrival!
                 tonePlayer.stopAllCallTones()
                 callerAnnouncer.stop()
@@ -178,7 +194,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 if (matchesActive) {
                     notificationHelper.cancelActiveCallNotification()
                 }
-                if (matchesPending || matchesAnswering) {
+                if (matchesPending || matchesProcessing || matchesAnswering) {
                     markRecentId(recentlyCancelledIds, rxCallId)
                     answeringCallId = null
                 }
@@ -600,15 +616,22 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         currentPhase == CallPhase.FAILED ||
                                         !hasLiveCall
                                     if (isRecentlyDeclined || isRecentlyCancelled) {
-                                        // Server retransmitted INVITE after user declined or caller cancelled — ignore/reject quietly
+                                        // Server retransmitted INVITE after user declined or caller cancelled — reply cleanly so it stops!
                                         appendSipTrace(
                                             if (isRecentlyDeclined) "IGNORE DECLINED (id=${event.invite.callId.take(8)})"
-                                            else "IGNORE CANCELLED (id=${event.invite.callId.take(8)})"
+                                            else "IGNORE CANCELLED -> 487 (id=${event.invite.callId.take(8)})"
                                         )
-                                        if (isRecentlyDeclined) sipEngine.declineIncomingInvite(event.invite)
+                                        if (isRecentlyDeclined) {
+                                            sipEngine.declineIncomingInvite(event.invite)
+                                        } else {
+                                            sipEngine.send487ForInvite(event.invite)
+                                        }
                                     } else if (normId == normalizeCallId(pendingIncomingInvite?.callId) && pendingIncomingInvite != null) {
                                         // Retransmitted INVITE for the currently ringing call — acknowledge with 100/180 again
                                         sipEngine.sendIncomingRinging(event.invite)
+                                    } else if (normId == processingIncomingCallId) {
+                                        // Duplicate INVITE arrived while first INVITE is already being processed
+                                        appendSipTrace("DEDUP INVITE (id=${event.invite.callId.take(8)})")
                                     } else if (normId == normalizeCallId(waitingIncomingInvite?.callId) && waitingIncomingInvite != null) {
                                         // Retransmitted INVITE for the currently waiting call
                                         sipEngine.sendIncomingRinging(event.invite)
@@ -729,6 +752,18 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     private suspend fun handleIncomingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {
+        val normInviteId = normalizeCallId(invite.callId)
+        processingIncomingCallId = normInviteId
+        try {
+            handleIncomingInviteInternal(account, invite)
+        } finally {
+            if (processingIncomingCallId == normInviteId) {
+                processingIncomingCallId = null
+            }
+        }
+    }
+
+    private suspend fun handleIncomingInviteInternal(account: SipAccountEntity, invite: IncomingSipInvite) {
         val prefs = prefsRepo.preferences.first()
         val contact = repository.findContactByNumber(invite.callerNumber)
         val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
@@ -1157,6 +1192,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         invite: IncomingSipInvite,
         displayName: String
     ) {
+        if (!markMissedLoggedOnce(invite.callId)) return
         missedStreakCount = (missedStreakCount + 1).coerceAtLeast(1)
         notificationHelper.showMissedCallNotification(displayName, invite.callerNumber, missedCount = missedStreakCount)
         repository.insertCallLog(
@@ -1219,7 +1255,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         pendingIncomingInvite = null
         val current = _activeCall.value
         val displayName = current.displayName.ifBlank { pending.callerNumber }
-        showEndingState("Call Cancelled", delayMs = 1100L)
+        showEndingState("Call Cancelled", delayMs = 950L)
+        if (!markMissedLoggedOnce(pending.callId)) return
         missedStreakCount = (missedStreakCount + 1).coerceAtLeast(1)
         val count = missedStreakCount
         notificationHelper.showMissedCallNotification(displayName, pending.callerNumber, missedCount = count)
@@ -1482,7 +1519,10 @@ class SipCallManager private constructor(private val appContext: Context) {
             return
         }
         val invite = pendingIncomingInvite ?: return
-        if (sipEngine.isCallCancelled(invite.callId) || isRecentId(recentlyCancelledIds, invite.callId)) {
+        if (sipEngine.isCallCancelled(invite.callId) ||
+            isRecentId(recentlyCancelledIds, invite.callId) ||
+            isRecentId(recentlyDeclinedIds, invite.callId)
+        ) {
             scope.launch { handleRemoteCancel(invite, reason = "CANCEL (pre-answer)") }
             return
         }
