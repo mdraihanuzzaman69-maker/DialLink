@@ -71,6 +71,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     val notificationHelper = CallNotificationHelper(appContext)
     val callerAnnouncer = CallerAnnouncer(appContext)
     val flashHelper = FlashAlertHelper(appContext)
+    val popupOverlay = IncomingCallPopupOverlay(appContext)
 
     private var activeDialog: SipCallDialog? = null
     @Volatile
@@ -204,16 +205,19 @@ class SipCallManager private constructor(private val appContext: Context) {
                 sipEngine.markCallCancelled(rxCallId)
                 tonePlayer.cancelRingForCall(rxCallId)
                 notificationHelper.cancelIncomingCallForId(rxCallId)
+                popupOverlay.cancelForCall(rxCallId)
             }
             if (matchesPending || matchesProcessing || matchesAnswering || matchesActive) {
-                // Silence ALL ringing/vibration/flash/notification on millisecond 0 directly on arrival!
+                // Silence ALL ringing/vibration/flash/notification/overlay on millisecond 0 directly on arrival!
                 if (pending != null && matchesPending) {
                     tonePlayer.cancelRingForCall(pending.callId)
                     notificationHelper.cancelIncomingCallForId(pending.callId)
+                    popupOverlay.cancelForCall(pending.callId)
                 }
                 tonePlayer.stopAllCallTones()
                 callerAnnouncer.stop()
                 flashHelper.stopFlashing()
+                popupOverlay.dismiss()
                 notificationHelper.cancelIncomingCallNotification()
                 if (matchesActive) {
                     notificationHelper.cancelActiveCallNotification()
@@ -1031,6 +1035,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         incomingListenJob = null
         updateCheckJob?.cancel()
         updateCheckJob = null
+        popupOverlay.dismiss()
     }
 
     private suspend fun handleIncomingInvite(account: SipAccountEntity, invite: IncomingSipInvite) {
@@ -1114,15 +1119,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         val lockedOrScreenOff = isDeviceLockedOrScreenOff()
         val canShowNotification = notificationHelper.canPostNotifications()
         val canOverlay = BackgroundPermissionHelper.canDrawOverlays(appContext)
-        val showFullScreen = lockedOrScreenOff || !canShowNotification
-        // Unlocked: post IMPORTANCE_HIGH v7 CallStyle banner WITHOUT fullScreenIntent so it pops up cleanly
-        // at the top and never pulls MainActivity open behind the user's back or on Decline.
-        // Locked/full-screen: post silent IMPORTANCE_LOW fullscreen_v3 (zero floating banner) + PhoneTonePlayer.
-        // Locked WITHOUT overlay & not foreground: post v7 with fullScreenIntent so Android wakes the screen,
-        // then onIncomingFullScreenShown() swaps to silent fullscreen_v3 once UI is visible.
-        val launchDirectFullScreen = showFullScreen && (!lockedOrScreenOff || canOverlay || isAppInForeground)
-        val useHeadsUpChannel = !launchDirectFullScreen && canShowNotification
-        lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
+        val showFullScreen = lockedOrScreenOff || isAppInForeground || !canShowNotification
+        val tryCustomPopupOverlay = !lockedOrScreenOff && !isAppInForeground && canOverlay
+        val attachFullScreen = lockedOrScreenOff && !isAppInForeground
         incomingStartedInBackground = !isAppInForeground
 
         val btConnected = rtpSession.isBluetoothConnected()
@@ -1145,13 +1144,78 @@ class SipCallManager private constructor(private val appContext: Context) {
         )
 
         if (showFullScreen) {
+            popupOverlay.dismiss()
             wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
         }
         if (!isInviteStillActive(invite.callId)) {
             tonePlayer.cancelRingForCall(invite.callId)
             notificationHelper.cancelIncomingCallForId(invite.callId)
+            popupOverlay.cancelForCall(invite.callId)
             return
         }
+        val overlayShown = if (tryCustomPopupOverlay) {
+            popupOverlay.show(
+                callId = invite.callId,
+                callerName = resolvedName,
+                callerNumber = invite.callerNumber,
+                accountLabel = account.label.ifBlank { "Dial Sip" },
+                isLikelySpam = isLikelySpam,
+                onAnswer = {
+                    val stillActive = pendingIncomingInvite?.let {
+                        normalizeCallId(it.callId) == normalizeCallId(invite.callId)
+                    } == true && isInviteStillActive(invite.callId)
+                    if (!stillActive) {
+                        popupOverlay.cancelForCall(invite.callId)
+                        return@show
+                    }
+                    val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                        appContext,
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    answerIncomingCall(hasMicPermission = hasMic)
+                    runCatching {
+                        val intent = Intent(appContext, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                            putExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL, true)
+                        }
+                        appContext.startActivity(intent)
+                    }
+                },
+                onDecline = {
+                    declineIncomingCall()
+                },
+                onExpand = {
+                    showIncomingCallFullScreen()
+                    runCatching {
+                        val intent = Intent(appContext, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                            putExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, true)
+                            putExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL, true)
+                        }
+                        appContext.startActivity(intent)
+                    }
+                }
+            )
+        } else {
+            false
+        }
+        // When locked & not foreground, ALWAYS post on IMPORTANCE_HIGH v8 with fullScreenIntent=true
+        // so Android 14-16 / Nothing OS reliably wakes the lockscreen (swapped to silent fullscreen_v3
+        // in onIncomingFullScreenShown() once IncomingCallScreen renders).
+        // When unlocked & in background without an active popup overlay, post on v8 (no fullScreenIntent)
+        // so the native CallStyle heads-up banner peeks cleanly.
+        val useHeadsUpChannel = when {
+            isAppInForeground -> false
+            lockedOrScreenOff -> canShowNotification
+            overlayShown -> false
+            else -> canShowNotification
+        }
+        lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
+
         if (canShowNotification) {
             notificationHelper.showIncomingCallNotification(
                 callerName = resolvedName,
@@ -1159,7 +1223,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 accountLabel = account.label.ifBlank { "Dial Sip" },
                 headsUpWithRingtone = useHeadsUpChannel,
                 isLikelySpam = isLikelySpam,
-                attachFullScreenIntent = lockedOrScreenOff,
+                attachFullScreenIntent = attachFullScreen,
                 callId = invite.callId
             )
         }
@@ -1170,6 +1234,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         } else {
             tonePlayer.cancelRingForCall(invite.callId)
             notificationHelper.cancelIncomingCallForId(invite.callId)
+            popupOverlay.cancelForCall(invite.callId)
             return
         }
 
@@ -1265,6 +1330,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun showIncomingCallFullScreen() {
         val curr = _activeCall.value
         if (curr.phase != CallPhase.INCOMING || pendingIncomingInvite == null) return
+        popupOverlay.dismiss()
         if (!curr.showFullScreenIncoming) {
             _activeCall.update { it.copy(showFullScreenIncoming = true) }
         }
@@ -1275,6 +1341,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         val pending = pendingIncomingInvite ?: return
         val curr = _activeCall.value
         if (curr.phase != CallPhase.INCOMING || !isInviteStillActive(pending.callId)) return
+        popupOverlay.dismiss()
         if (normalizeCallId(lastSwappedCallId) == normalizeCallId(pending.callId)) return
         lastSwappedCallId = pending.callId
         if (notificationHelper.canPostNotifications()) {
@@ -1523,6 +1590,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         tonePlayer.stopAllCallTones()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
+        popupOverlay.cancelForCall(pending.callId)
+        popupOverlay.dismiss()
         notificationHelper.cancelIncomingCallForId(pending.callId)
         notificationHelper.cancelIncomingCallNotification()
         notificationHelper.cancelActiveCallNotification()
@@ -1807,6 +1876,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun answerIncomingCall(hasMicPermission: Boolean) {
         val telecomCall = activeTelecomCall
         if (telecomCall != null && _activeCall.value.transportLabel == "SIM") {
+            popupOverlay.dismiss()
             runCatching { telecomCall.answer(android.telecom.VideoProfile.STATE_AUDIO_ONLY) }
             return
         }
@@ -1832,6 +1902,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         tonePlayer.stopIncomingRingtone()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
+        popupOverlay.dismiss()
         notificationHelper.cancelIncomingCallNotification()
 
         scope.launch {
@@ -1946,6 +2017,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             tonePlayer.stopAllCallTones()
             callerAnnouncer.stop()
             flashHelper.stopFlashing()
+            popupOverlay.dismiss()
             notificationHelper.cancelIncomingCallNotification()
             activeTelecomCall = null
             endingAutoCloseJob?.cancel()
@@ -1973,11 +2045,13 @@ class SipCallManager private constructor(private val appContext: Context) {
             sipEngine.markCallCancelled(invite.callId)
             sipEngine.clearIncomingInvite(invite.callId)
             tonePlayer.cancelRingForCall(invite.callId)
+            popupOverlay.cancelForCall(invite.callId)
             notificationHelper.cancelIncomingCallForId(invite.callId)
         }
         tonePlayer.stopAllCallTones()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
+        popupOverlay.dismiss()
         notificationHelper.cancelIncomingCallNotification()
         val current = _activeCall.value
         endingAutoCloseJob?.cancel()
@@ -2247,6 +2321,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         tonePlayer.stopAllCallTones()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
+        popupOverlay.dismiss()
         notificationHelper.cancelActiveCallNotification()
 
         val dialogSnapshot = activeDialog
