@@ -126,11 +126,11 @@ fun DialpadScreen(
                 .fillMaxWidth()
         )
 
-        // Authentic Phone by Google bottom rounded keypad sheet
+        // Authentic Phone by Google M3 Expressive raised bottom keypad sheet
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 1.dp,
             shadowElevation = 0.dp
         ) {
@@ -260,62 +260,64 @@ private fun DialpadMatchesSection(
     Column(modifier = modifier.padding(horizontal = 12.dp)) {
         if (matchingContacts.isNotEmpty()) {
             Text(
-                text = if (dialedNumberEmpty) {
-                    stringResource(R.string.section_most_called)
-                } else {
-                    stringResource(R.string.section_matching_contacts)
-                },
-                style = MaterialTheme.typography.labelLarge,
+                text = if (dialedNumberEmpty) "Suggested" else stringResource(R.string.section_matching_contacts),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 6.dp)
+                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
             )
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(matchingContacts, key = { it.id }, contentType = { "match" }) { contact ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onContactCall(contact) }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        onClick = { onContactCall(contact) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        ContactAvatar(name = contact.name, size = 42.dp)
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = contact.name,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Normal,
-                                    fontSize = 16.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = contact.phoneNumber,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 12.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) { onContactCall(contact) },
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Call,
-                                contentDescription = "Call ${contact.name}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            ContactAvatar(name = contact.name, size = 42.dp)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = contact.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 15.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Mobile ${contact.phoneNumber}",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { onContactCall(contact) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Call,
+                                    contentDescription = "Call ${contact.name}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -518,7 +520,7 @@ private fun DialpadKeysGrid(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val keyBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val keyBg = MaterialTheme.colorScheme.surfaceContainerLowest
     val keyText = MaterialTheme.colorScheme.onSurface
     val subText = MaterialTheme.colorScheme.onSurfaceVariant
 

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,7 +68,8 @@ fun ContactDetailSheet(
     onToggleFavorite: () -> Unit,
     onToggleBlock: () -> Unit,
     onUpdate: (String, String, Boolean) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onEditCallingCard: () -> Unit = {}
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -182,6 +184,14 @@ fun ContactDetailSheet(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(if (contact.isFavorite) "Unstar" else "Favorite")
+                }
+                TextButton(
+                    onClick = onEditCallingCard,
+                    modifier = Modifier.testTag("contact_detail_calling_card")
+                ) {
+                    Icon(Icons.Filled.Style, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Card")
                 }
                 TextButton(
                     onClick = { showEditDialog = true },

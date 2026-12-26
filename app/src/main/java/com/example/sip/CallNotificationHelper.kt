@@ -63,6 +63,7 @@ class CallNotificationHelper(private val context: Context) {
 
         const val EXTRA_CALL_ACTION = "diallink_call_action"
         const val EXTRA_INCOMING_CALL = "diallink_incoming_call"
+        const val EXTRA_LAUNCHED_FOR_CALL = "diallink_launched_for_call"
         const val EXTRA_CALL_BACK_NUMBER = "diallink_call_back_number"
         const val EXTRA_CALL_BACK_NAME = "diallink_call_back_name"
         const val ACTION_ANSWER_CALL = "answer"
@@ -253,6 +254,7 @@ class CallNotificationHelper(private val context: Context) {
             }
             if (isIncomingCall) {
                 putExtra(EXTRA_INCOMING_CALL, true)
+                putExtra(EXTRA_LAUNCHED_FOR_CALL, true)
             }
         }
         return PendingIntent.getActivity(

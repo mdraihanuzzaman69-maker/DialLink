@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.diallink.sipvqx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 40
-    versionName = "3.19"
+    versionCode = 42
+    versionName = "3.21"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

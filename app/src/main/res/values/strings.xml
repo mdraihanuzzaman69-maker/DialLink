@@ -2,13 +2,13 @@
     <string name="app_name">Dial Sip</string>
 
     <!-- Navigation -->
-    <string name="nav_recents">Recents</string>
+    <string name="nav_recents">Home</string>
     <string name="nav_contacts">Contacts</string>
-    <string name="nav_dialpad">Dialpad</string>
-    <string name="nav_balances">Profile</string>
+    <string name="nav_dialpad">Keypad</string>
+    <string name="nav_balances">Settings</string>
 
     <!-- Recents -->
-    <string name="search_history_hint">Search calls &amp; contacts</string>
+    <string name="search_history_hint">Search contacts</string>
     <string name="filter_all">All</string>
     <string name="filter_missed">Missed</string>
     <string name="filter_sip">SIP</string>
@@ -80,4 +80,13 @@
     <string name="cd_theme_toggle">Switch theme accent</string>
     <string name="cd_balance_pill">Open profile and SIP accounts</string>
     <string name="cd_toggle_favorite">Toggle favorite</string>
+
+    <!-- Help & Feedback -->
+    <string name="help_feedback_title">Help &amp; feedback</string>
+    <string name="help_feedback_subtitle">Connect with us directly on Telegram for support, updates, and feedback.</string>
+    <string name="help_telegram_title">Help (Telegram Inbox)</string>
+    <string name="help_telegram_subtitle">t.me/mdraihan_1490</string>
+    <string name="feedback_telegram_title">Feedback (Telegram Group)</string>
+    <string name="feedback_telegram_subtitle">t.me/dailsipapp</string>
+    <string name="error_no_browser_or_telegram">Telegram or browser not available</string>
 </resources>

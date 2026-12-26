@@ -52,9 +52,12 @@ enum class MainTab {
 enum class HistoryFilter(val label: String) {
     ALL("All"),
     MISSED("Missed"),
-    BLOCKED("Blocked"),
+    CONTACTS("Contacts"),
+    NON_SPAM("Non-spam"),
+    SPAM("Spam"),
     SIP("SIP"),
-    SIM("SIM")
+    SIM("SIM"),
+    BLOCKED("Blocked")
 }
 
 enum class ContactsFilter(val label: String) {
@@ -124,8 +127,13 @@ data class CallLogRowUi(
     val direction: CallDirection,
     val directionText: String,
     val metaLine: String,
+    val carrierLabel: String,
     val avatarInitial: String,
-    val avatarColor: Color
+    val avatarColor: Color,
+    val isSavedContact: Boolean = true,
+    val isSpam: Boolean = false,
+    val isBlocked: Boolean = false,
+    val groupedCount: Int = 1
 )
 
 sealed interface RecentsListItem {
@@ -241,14 +249,28 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     val filteredCallLogs: StateFlow<List<CallLogEntity>> = combine(
         callLogs,
         historyFilter,
-        historySearch
-    ) { logs, filter, query ->
+        historySearch,
+        contacts,
+        preferences.map { it.spamNumbers to it.blockedNumbers }.distinctUntilChanged()
+    ) { logs, filter, query, contactList, spamAndBlocked ->
+        val (spamSet, blockedSet) = spamAndBlocked
+        val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
         val trimmed = query.trim().lowercase()
         logs.filter { log ->
+            val normTail = log.phoneNumber.filter { it.isDigit() }.takeLast(10)
+            val isSaved = (normTail.isNotEmpty() && savedKeys.contains(normTail)) ||
+                (log.displayName.isNotBlank() && log.displayName != log.phoneNumber)
+            val isSpam = com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, spamSet) ||
+                com.example.data.local.PreferencesRepository.isHeuristicSpam(log.phoneNumber)
+            val isBlocked = log.directionEnum == CallDirection.BLOCKED ||
+                com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, blockedSet)
             val matchesFilter = when (filter) {
                 HistoryFilter.ALL -> true
                 HistoryFilter.MISSED -> log.directionEnum == CallDirection.MISSED
-                HistoryFilter.BLOCKED -> log.directionEnum == CallDirection.BLOCKED
+                HistoryFilter.CONTACTS -> isSaved
+                HistoryFilter.NON_SPAM -> !isSpam && !isBlocked
+                HistoryFilter.SPAM -> isSpam
+                HistoryFilter.BLOCKED -> isBlocked
                 HistoryFilter.SIP -> log.callTypeEnum == CallTransportType.SIP
                 HistoryFilter.SIM -> log.callTypeEnum == CallTransportType.SIM
             }
@@ -270,31 +292,65 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val recentsListItems: StateFlow<List<RecentsListItem>> = filteredCallLogs.map { logs ->
-        if (logs.isEmpty()) return@map emptyList()
+    val recentsListItems: StateFlow<List<RecentsListItem>> = combine(
+        filteredCallLogs,
+        contacts,
+        preferences.map { it.spamNumbers to it.blockedNumbers }.distinctUntilChanged()
+    ) { logs, contactList, spamAndBlocked ->
+        if (logs.isEmpty()) return@combine emptyList()
+        val (spamSet, blockedSet) = spamAndBlocked
+        val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
         val todayStart = currentDayStartMs()
         val yesterdayStart = todayStart - 86_400_000L
         val out = ArrayList<RecentsListItem>(logs.size + 8)
         var lastHeader: String? = null
-        for (log in logs) {
+        var idx = 0
+        while (idx < logs.size) {
+            val log = logs[idx]
             val header = formatDateGroupLabel(log.timestamp, todayStart, yesterdayStart)
             if (header != lastHeader) {
                 out.add(RecentsListItem.Header(header))
                 lastHeader = header
             }
+            // Group consecutive calls with same number & direction within the same date header (Google Phone style)
+            var groupCount = 1
+            val logKey = log.phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { log.phoneNumber }
+            while (idx + groupCount < logs.size) {
+                val next = logs[idx + groupCount]
+                val nextHeader = formatDateGroupLabel(next.timestamp, todayStart, yesterdayStart)
+                val nextKey = next.phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { next.phoneNumber }
+                if (nextHeader == header && nextKey == logKey && next.direction == log.direction) {
+                    groupCount++
+                } else {
+                    break
+                }
+            }
+            idx += groupCount
+
             val dir = log.directionEnum
             val dirText = when (dir) {
                 CallDirection.INCOMING -> "Received"
                 CallDirection.OUTGOING -> "Outgoing"
-                CallDirection.MISSED -> "Missed call"
+                CallDirection.MISSED -> "Missed"
                 CallDirection.BLOCKED -> "Blocked"
             }
             val title = log.displayName.ifBlank { log.phoneNumber }
+            val normTail = log.phoneNumber.filter { it.isDigit() }.takeLast(10)
+            val isSaved = (normTail.isNotEmpty() && savedKeys.contains(normTail)) ||
+                (log.displayName.isNotBlank() && log.displayName != log.phoneNumber)
+            val isSpam = com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, spamSet) ||
+                com.example.data.local.PreferencesRepository.isHeuristicSpam(log.phoneNumber)
+            val isBlocked = dir == CallDirection.BLOCKED ||
+                com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, blockedSet)
             val durationPart = if (log.durationSeconds > 0 && dir != CallDirection.MISSED && dir != CallDirection.BLOCKED) {
                 " • ${formatShortDuration(log.durationSeconds)}"
             } else {
                 ""
             }
+            val carrier = log.accountLabel.ifBlank {
+                if (log.callTypeEnum == CallTransportType.SIM) "SIM" else "Dial Sip"
+            }
+            val locationPrefix = if (isSpam) "Suspected spam" else if (!isSaved) "Mobile" else dirText
             out.add(
                 RecentsListItem.Row(
                     CallLogRowUi(
@@ -302,9 +358,14 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                         displayTitle = title,
                         direction = dir,
                         directionText = dirText,
-                        metaLine = "$dirText • ${log.callType} • ${formatTimeOnly(log.timestamp)}$durationPart",
+                        metaLine = "$locationPrefix • ${formatTimeOnly(log.timestamp)}$durationPart",
+                        carrierLabel = carrier,
                         avatarInitial = avatarInitialFor(title),
-                        avatarColor = avatarColorFor(title)
+                        avatarColor = avatarColorFor(title),
+                        isSavedContact = isSaved,
+                        isSpam = isSpam,
+                        isBlocked = isBlocked,
+                        groupedCount = groupCount
                     )
                 )
             )
@@ -1035,6 +1096,20 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun setMissedCallReminderMinutes(minutes: Int) {
         viewModelScope.launch { prefsRepo.setMissedCallReminderMinutes(minutes) }
+    }
+
+    fun saveCallingCard(card: com.example.data.local.CallingCard) {
+        viewModelScope.launch {
+            prefsRepo.saveCallingCard(card)
+            callManager.emitMessage("Calling card saved")
+        }
+    }
+
+    fun deleteCallingCard(key: String) {
+        viewModelScope.launch {
+            prefsRepo.deleteCallingCard(key)
+            callManager.emitMessage("Calling card removed")
+        }
     }
 
     fun emitMessage(message: String) {

@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 40,
-  "latestVersionName": "3.19",
-  "minSupportedVersionCode": 40,
+  "latestVersionCode": 42,
+  "latestVersionName": "3.21",
+  "minSupportedVersionCode": 42,
   "forceUpdate": true,
-  "message": "Dial Sip v3.19: Fixed GitHub Actions APK build by converting the Phone by Google logo, monochrome icon & header emblem into crisp pure XML vector drawables (removing the binary JPEG reference that broke CI sync), plus improved CI error reporting.",
+  "message": "Dial Sip v3.21: Updated bottom navigation order to Home, Keypad, Contacts, and Settings.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

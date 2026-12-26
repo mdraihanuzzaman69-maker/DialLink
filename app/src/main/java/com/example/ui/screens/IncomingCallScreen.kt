@@ -140,6 +140,7 @@ private fun inferCountryLabel(raw: String): String {
 fun IncomingCallScreen(
     callState: ActiveCallState,
     quickResponses: List<String> = emptyList(),
+    callingCard: com.example.data.local.CallingCard? = null,
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
     onSendQuickResponse: (String) -> Unit = {}
@@ -203,8 +204,26 @@ fun IncomingCallScreen(
         label = "chevron_wave"
     )
 
-    val bgBrush = remember {
-        Brush.verticalGradient(colors = listOf(IncomingBgTop, IncomingBgMid, IncomingBgBottom))
+    val bgBrush = remember(callingCard) {
+        if (callingCard != null) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    callingCard.theme.topColor,
+                    callingCard.theme.bottomColor,
+                    Color(0xFF141516)
+                )
+            )
+        } else {
+            Brush.verticalGradient(colors = listOf(IncomingBgTop, IncomingBgMid, IncomingBgBottom))
+        }
+    }
+    val headlineFont = when (callingCard?.fontStyle) {
+        2 -> JetBrainsMonoFamily
+        else -> PlusJakartaSansFamily
+    }
+    val headlineWeight = when (callingCard?.fontStyle) {
+        1 -> FontWeight.Bold
+        else -> FontWeight.Medium
     }
 
     Box(
@@ -245,9 +264,9 @@ fun IncomingCallScreen(
 
             // Big crisp caller number or saved name
             Text(
-                text = headlineText,
-                fontFamily = PlusJakartaSansFamily,
-                fontWeight = FontWeight.Medium,
+                text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
+                fontFamily = headlineFont,
+                fontWeight = headlineWeight,
                 fontSize = 35.sp,
                 lineHeight = 42.sp,
                 letterSpacing = (-0.4).sp,
@@ -256,6 +275,22 @@ fun IncomingCallScreen(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (callingCard != null && callingCard.subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = callingCard.subtitle,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = callingCard.theme.accentColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+            }
 
             if (subtitleText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -457,8 +492,8 @@ private fun IncomingSwipePillControl(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val maxDragPx = with(density) { 104.dp.toPx() }
-    val thresholdPx = maxDragPx * 0.68f
+    val maxDragPx = with(density) { 102.dp.toPx() }
+    val thresholdPx = maxDragPx * 0.64f
     val dragOffset = remember { Animatable(0f) }
     var crossedThreshold by remember { mutableStateOf(false) }
 
@@ -466,69 +501,72 @@ private fun IncomingSwipePillControl(
     val absProgress = abs(progress)
     val isDragging = abs(dragOffset.value) > 4f
 
+    // Subtle idle horizontal sway so users immediately feel the thumb glides left/right
+    val idleSwayPx = if (isDragging) 0f else with(density) { ((knobPulse - 0.5f) * 7f).dp.toPx() }
+
     val trackColor = when {
-        progress < 0f -> lerp(IncomingPillSurface, Color(0xFF4F2A2A), (-progress).coerceIn(0f, 1f))
-        progress > 0f -> lerp(IncomingPillSurface, Color(0xFF204532), progress.coerceIn(0f, 1f))
-        else -> IncomingPillSurface
+        progress < 0f -> lerp(Color(0xFF434443), Color(0xFF632828), (-progress).coerceIn(0f, 1f))
+        progress > 0f -> lerp(Color(0xFF434443), Color(0xFF1D5435), progress.coerceIn(0f, 1f))
+        else -> Color(0xFF434443)
     }
     val knobColor by animateColorAsState(
         targetValue = when {
-            progress < -0.5f -> MissedRed
-            progress > 0.5f -> EmeraldPrimary
+            progress < -0.52f -> MissedRed
+            progress > 0.52f -> EmeraldPrimary
             else -> Color.White
         },
         label = "knob_color"
     )
     val knobIconColor by animateColorAsState(
         targetValue = when {
-            progress < -0.5f || progress > 0.5f -> Color.White
-            else -> EmeraldPrimary
+            progress < -0.52f || progress > 0.52f -> Color.White
+            else -> Color(0xFF34A853)
         },
         label = "knob_icon_color"
     )
     val declineTextColor = lerp(Color.White, IncomingCoral, (-progress * 1.6f).coerceIn(0f, 1f))
     val answerTextColor = lerp(Color.White, IncomingMintBright, (progress * 1.6f).coerceIn(0f, 1f))
 
-    val leftChevronAlpha = if (isDragging) 0f else (0.18f + 0.34f * abs(chevronWave - 0.5f) * 2f)
-    val rightChevronAlpha = if (isDragging) 0f else (0.18f + 0.34f * abs(((chevronWave + 0.5f) % 1f) - 0.5f) * 2f)
+    val leftWave1 = if (isDragging) 0f else (0.14f + 0.42f * abs(chevronWave - 0.3f).let { (1f - it * 2f).coerceIn(0f, 1f) })
+    val rightWave1 = if (isDragging) 0f else (0.14f + 0.42f * abs(((chevronWave + 0.5f) % 1f) - 0.3f).let { (1f - it * 2f).coerceIn(0f, 1f) })
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 324.dp)
-            .height(74.dp)
+            .widthIn(max = 316.dp)
+            .height(78.dp)
             .clip(CircleShape)
             .background(trackColor),
         contentAlignment = Alignment.Center
     ) {
-        // Subtle animated concentric breathing ring strictly clipped inside the pill (zero dark oval glitch!)
+        // Soft concentric breathing glow clipped cleanly inside the pill capsule
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val knobCenter = Offset(size.width / 2f + dragOffset.value, size.height / 2f)
-            val baseR = 29.dp.toPx()
-            val haloR = baseR + (if (isDragging) 7.dp.toPx() else (3.dp.toPx() + knobPulse * 7.dp.toPx()))
+            val center = Offset(size.width / 2f + dragOffset.value + idleSwayPx * 0.45f, size.height / 2f)
+            val baseR = 32.dp.toPx()
+            val expand = if (isDragging) 12.dp.toPx() else (knobPulse * 14.dp.toPx())
             val haloColor = when {
-                progress < -0.25f -> IncomingCoral.copy(alpha = 0.22f + absProgress * 0.22f)
-                progress > 0.25f -> IncomingMint.copy(alpha = 0.22f + absProgress * 0.22f)
-                else -> Color.White.copy(alpha = 0.08f + knobPulse * 0.07f)
+                progress < -0.2f -> IncomingCoral.copy(alpha = 0.24f + absProgress * 0.24f)
+                progress > 0.2f -> IncomingMint.copy(alpha = 0.24f + absProgress * 0.24f)
+                else -> Color.White.copy(alpha = 0.08f + (1f - knobPulse) * 0.06f)
             }
             drawCircle(
                 color = haloColor,
-                radius = haloR,
-                center = knobCenter
+                radius = baseR + expand,
+                center = center
             )
         }
 
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Decline tap zone + subtle chevron hint
+            // Decline tap zone + animated chevron hint
             Box(
                 modifier = Modifier
-                    .height(62.dp)
+                    .height(64.dp)
                     .widthIn(min = 104.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onDecline)
@@ -538,28 +576,28 @@ private fun IncomingSwipePillControl(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.alpha((1f - (progress.coerceAtLeast(0f) * 1.5f)).coerceIn(0.15f, 1f))
+                    modifier = Modifier.alpha((1f - (progress.coerceAtLeast(0f) * 1.5f)).coerceIn(0.18f, 1f))
                 ) {
                     Text(
                         text = "Decline",
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         color = declineTextColor
                     )
                     Icon(
                         imageVector = Icons.Filled.ChevronLeft,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = leftChevronAlpha),
+                        tint = Color.White.copy(alpha = leftWave1),
                         modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            // Answer tap zone + subtle chevron hint
+            // Answer tap zone + animated chevron hint
             Box(
                 modifier = Modifier
-                    .height(62.dp)
+                    .height(64.dp)
                     .widthIn(min = 104.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onAnswer)
@@ -569,32 +607,36 @@ private fun IncomingSwipePillControl(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.alpha((1f - ((-progress).coerceAtLeast(0f) * 1.5f)).coerceIn(0.15f, 1f))
+                    modifier = Modifier.alpha((1f - ((-progress).coerceAtLeast(0f) * 1.5f)).coerceIn(0.18f, 1f))
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ChevronRight,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = rightChevronAlpha),
+                        tint = Color.White.copy(alpha = rightWave1),
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Answer",
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         color = answerTextColor
                     )
                 }
             }
         }
 
-        // Smooth center draggable white knob with subtle breathing scale & ring wiggle
+        // Authentic Phone by Google plump white horizontal pill/squircle thumb with spring physics
+        val thumbScale = if (isDragging) 1.07f else (1f + knobPulse * 0.045f)
+        val thumbWidth = if (isDragging) 80.dp else 76.dp
+        val thumbHeight = 58.dp
         Box(
             modifier = Modifier
-                .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
-                .scale(if (isDragging) 1.05f else (1f + knobPulse * 0.045f))
-                .size(58.dp)
-                .shadow(elevation = if (isDragging) 6.dp else 3.dp, shape = CircleShape)
+                .offset { IntOffset((dragOffset.value + idleSwayPx).roundToInt(), 0) }
+                .scale(thumbScale)
+                .width(thumbWidth)
+                .height(thumbHeight)
+                .shadow(elevation = if (isDragging) 8.dp else 4.dp, shape = CircleShape)
                 .clip(CircleShape)
                 .background(knobColor)
                 .draggable(
@@ -635,8 +677,8 @@ private fun IncomingSwipePillControl(
                 contentDescription = "Swipe left to decline or right to answer",
                 tint = knobIconColor,
                 modifier = Modifier
-                    .size(26.dp)
-                    .rotate(if (isDragging) 0f else phoneWiggle)
+                    .size(27.dp)
+                    .rotate(if (isDragging) progress * 14f else phoneWiggle)
             )
         }
     }

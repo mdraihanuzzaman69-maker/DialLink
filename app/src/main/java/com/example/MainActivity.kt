@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -18,54 +19,77 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dialpad
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +97,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -96,20 +122,24 @@ import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AddEditSipAccountSheet
 import com.example.ui.screens.BalancesScreen
 import com.example.ui.screens.CallDetailSheet
+import com.example.ui.screens.CallingCardSheet
 import com.example.ui.screens.CallStatsSheet
 import com.example.ui.screens.ContactDetailSheet
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.DialpadScreen
 import com.example.ui.screens.IncomingCallScreen
+import com.example.ui.screens.NewContactSheet
 import com.example.ui.screens.RecentsScreen
+import com.example.data.local.CallingCard
+import com.example.data.local.CallingCardCodec
 import com.example.ui.theme.DialLinkTheme
-import com.example.ui.theme.EmeraldPrimary
 import com.example.viewmodel.CallPhase
 import com.example.viewmodel.DialLinkViewModel
 import com.example.viewmodel.MainTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 private enum class SpecialPermStep {
     FULL_SCREEN,
@@ -128,16 +158,9 @@ private val NavDestinations = listOf(
     NavDestination(
         tab = MainTab.RECENTS,
         labelRes = R.string.nav_recents,
-        selectedIcon = Icons.Filled.History,
-        unselectedIcon = Icons.Outlined.History,
+        selectedIcon = Icons.Filled.Home,
+        unselectedIcon = Icons.Outlined.Home,
         testTag = "nav_recents"
-    ),
-    NavDestination(
-        tab = MainTab.CONTACTS,
-        labelRes = R.string.nav_contacts,
-        selectedIcon = Icons.Filled.Contacts,
-        unselectedIcon = Icons.Outlined.Contacts,
-        testTag = "nav_contacts"
     ),
     NavDestination(
         tab = MainTab.DIALPAD,
@@ -147,11 +170,18 @@ private val NavDestinations = listOf(
         testTag = "nav_dialpad"
     ),
     NavDestination(
+        tab = MainTab.CONTACTS,
+        labelRes = R.string.nav_contacts,
+        selectedIcon = Icons.Filled.Contacts,
+        unselectedIcon = Icons.Outlined.Contacts,
+        testTag = "nav_contacts"
+    ),
+    NavDestination(
         tab = MainTab.BALANCES,
         labelRes = R.string.nav_balances,
-        selectedIcon = Icons.Filled.Person,
-        unselectedIcon = Icons.Outlined.Person,
-        testTag = "nav_profile"
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_settings"
     )
 )
 
@@ -159,6 +189,7 @@ class MainActivity : ComponentActivity() {
     private var pendingNotificationAction = mutableStateOf<String?>(null)
     private var pendingCallBackTarget = mutableStateOf<Pair<String, String?>?>(null)
     private var launchedForIncomingCall = mutableStateOf(false)
+    private var returnToBackgroundAfterCall = mutableStateOf(false)
     private var pendingDialNumber = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -178,6 +209,7 @@ class MainActivity : ComponentActivity() {
             val notifAction by pendingNotificationAction
             val dialPrefill by pendingDialNumber
             val isIncomingLaunch by launchedForIncomingCall
+            val shouldReturnBg by returnToBackgroundAfterCall
 
             LaunchedEffect(dialPrefill) {
                 val num = dialPrefill ?: return@LaunchedEffect
@@ -219,7 +251,25 @@ class MainActivity : ComponentActivity() {
                 DialLinkApp(
                     viewModel = viewModel,
                     launchedForIncoming = isIncomingLaunch,
-                    onConsumeIncomingLaunch = { launchedForIncomingCall.value = false }
+                    returnToBackgroundAfterCall = shouldReturnBg,
+                    onConsumeIncomingLaunch = {
+                        launchedForIncomingCall.value = false
+                    },
+                    onReturnToBackgroundAfterCall = {
+                        returnToBackgroundAfterCall.value = false
+                        launchedForIncomingCall.value = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            setShowWhenLocked(false)
+                            setTurnScreenOn(false)
+                        }
+                        @Suppress("DEPRECATION")
+                        window.clearFlags(
+                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        )
+                        moveTaskToBack(true)
+                    }
                 )
             }
         }
@@ -228,15 +278,39 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false)) {
+        val isIncoming = intent.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false)
+        if (isIncoming) {
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF222423.toInt()))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
         }
         captureNotificationIntent(intent)
     }
 
+    private fun isDeviceLocked(): Boolean {
+        val km = getSystemService(KeyguardManager::class.java) ?: return false
+        return km.isKeyguardLocked
+    }
+
     private fun captureNotificationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true) {
-            launchedForIncomingCall.value = true
+        val isIncoming = intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true
+        val isCallWake = intent?.getBooleanExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL, false) == true
+        val isLauncherOpen = intent?.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER) && !isIncoming && !isCallWake
+
+        if (isLauncherOpen) {
+            // User explicitly tapped the app icon — keep app open normally
+            returnToBackgroundAfterCall.value = false
+            launchedForIncomingCall.value = false
+        } else if (isIncoming || isCallWake) {
+            if (isIncoming) {
+                launchedForIncomingCall.value = true
+            }
+            if (isCallWake || isDeviceLocked()) {
+                returnToBackgroundAfterCall.value = true
+            }
         }
         val dataUri = intent?.data
         if ((intent?.action == Intent.ACTION_DIAL || intent?.action == Intent.ACTION_VIEW) &&
@@ -261,9 +335,13 @@ class MainActivity : ComponentActivity() {
 private fun DialLinkApp(
     viewModel: DialLinkViewModel,
     launchedForIncoming: Boolean = false,
-    onConsumeIncomingLaunch: () -> Unit = {}
+    returnToBackgroundAfterCall: Boolean = false,
+    onConsumeIncomingLaunch: () -> Unit = {},
+    onReturnToBackgroundAfterCall: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -288,8 +366,12 @@ private fun DialLinkApp(
     var showAddEditAccountSheet by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<SipAccountEntity?>(null) }
     var showAnalyticsSheet by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showHelpFeedbackDialog by remember { mutableStateOf(false) }
     var selectedCallDetail by remember { mutableStateOf<CallLogEntity?>(null) }
     var selectedContactId by remember { mutableStateOf<Long?>(null) }
+    var newContactPrefill by remember { mutableStateOf<Pair<String, String>?>(null) } // phone to name
+    var callingCardTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // key, title, defaultName
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var pendingSimCallTarget by remember { mutableStateOf<Triple<String, String?, com.example.telecom.SimSlotInfo?>?>(null) }
@@ -318,6 +400,19 @@ private fun DialLinkApp(
             context.startActivity(intent)
         }.onFailure {
             viewModel.emitMessage("No maps app available")
+        }
+    }
+
+    fun openExternalUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(clean)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.emitMessage(context.getString(R.string.error_no_browser_or_telegram))
         }
     }
 
@@ -438,9 +533,18 @@ private fun DialLinkApp(
         }
     }
 
+    var sawActiveCall by remember { mutableStateOf(false) }
     LaunchedEffect(callPhase) {
-        if (callPhase == CallPhase.IDLE && launchedForIncoming) {
-            onConsumeIncomingLaunch()
+        if (callPhase != CallPhase.IDLE) {
+            sawActiveCall = true
+        }
+        if (callPhase == CallPhase.IDLE) {
+            if (returnToBackgroundAfterCall && (sawActiveCall || launchedForIncoming)) {
+                sawActiveCall = false
+                onReturnToBackgroundAfterCall()
+            } else if (launchedForIncoming) {
+                onConsumeIncomingLaunch()
+            }
         }
         val activity = context as? Activity ?: return@LaunchedEffect
         activity.volumeControlStream = when (callPhase) {
@@ -652,15 +756,120 @@ private fun DialLinkApp(
     val showIncomingInstant = (callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)) ||
         (callPhase == CallPhase.ENDING && launchedForIncoming)
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !isCallVisible && !showIncomingInstant,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(
+                    text = "Dial Sip",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Settings & SIP Account") },
+                    selected = selectedTab == MainTab.BALANCES,
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        viewModel.selectTab(MainTab.BALANCES)
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("My Calling Card") },
+                    selected = false,
+                    icon = { Icon(Icons.Filled.Style, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        callingCardTarget = Triple(
+                            CallingCardCodec.MY_CARD_KEY,
+                            "My Calling Card",
+                            activeAccount?.label?.ifBlank { "My Card" } ?: "My Card"
+                        )
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(if (isDefaultDialer) "Default phone app (Active)" else "Set as default phone app") },
+                    selected = false,
+                    icon = { Icon(Icons.Filled.PhoneInTalk, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        BackgroundPermissionHelper.createDefaultDialerIntent(context)?.let { intent ->
+                            runCatching { defaultDialerLauncher.launch(intent) }
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Call analytics") },
+                    selected = false,
+                    icon = { Icon(Icons.Filled.BarChart, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        showAnalyticsSheet = true
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(if (preferences.themeMode == ThemeMode.DARK) "Light theme" else "Dark theme") },
+                    selected = false,
+                    icon = {
+                        Icon(
+                            if (preferences.themeMode == ThemeMode.DARK) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        viewModel.toggleQuickTheme()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Clear call history") },
+                    selected = false,
+                    icon = { Icon(Icons.Filled.DeleteSweep, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        showClearHistoryDialog = true
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.help_feedback_title)) },
+                    selected = false,
+                    icon = { Icon(Icons.Outlined.HelpOutline, contentDescription = null) },
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        showHelpFeedbackDialog = true
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .testTag("drawer_help_feedback_item")
+                )
+            }
+        }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
 
-        if (!showIncomingInstant) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+            if (!showIncomingInstant) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!useRail && !isCallVisible) {
                         NavigationBar(
@@ -789,7 +998,13 @@ private fun DialLinkApp(
                                     themeMode = preferences.themeMode,
                                     onCallClick = ::initiateSipCall,
                                     onLogClick = { selectedCallDetail = it },
-                                    onOpenAnalytics = { showAnalyticsSheet = true }
+                                    onOpenAnalytics = { showAnalyticsSheet = true },
+                                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                                    onAddContactClick = { phone, name -> newContactPrefill = phone to name },
+                                    onBlockOrReportClick = { phone ->
+                                        viewModel.markSpam(phone, true)
+                                        viewModel.blockNumber(phone)
+                                    }
                                 )
 
                                 MainTab.CONTACTS -> ContactsTabContent(
@@ -799,6 +1014,15 @@ private fun DialLinkApp(
                                     onContactClick = { contact -> selectedContactId = contact.id },
                                     onRequestContactsPermission = {
                                         contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    },
+                                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                                    onOpenNewContact = { newContactPrefill = "" to "" },
+                                    onOpenMyCallingCard = {
+                                        callingCardTarget = Triple(
+                                            CallingCardCodec.MY_CARD_KEY,
+                                            "My Calling Card",
+                                            activeAccount?.label?.ifBlank { "My Card" } ?: "My Card"
+                                        )
                                     }
                                 )
 
@@ -896,6 +1120,73 @@ private fun DialLinkApp(
             }
         }
     }
+    }
+
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            title = { Text("Clear call history?") },
+            text = { Text("This will remove all saved call records from Dial Sip.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryDialog = false
+                        viewModel.clearAllCallLogs()
+                    }
+                ) {
+                    Text(stringResource(R.string.action_clear_all), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showHelpFeedbackDialog) {
+        HelpFeedbackDialog(
+            onDismiss = { showHelpFeedbackDialog = false },
+            onOpenHelpInbox = {
+                showHelpFeedbackDialog = false
+                openExternalUrl("https://t.me/mdraihan_1490")
+            },
+            onOpenFeedbackGroup = {
+                showHelpFeedbackDialog = false
+                openExternalUrl("https://t.me/dailsipapp")
+            }
+        )
+    }
+
+    newContactPrefill?.let { (prefillPhone, prefillName) ->
+        NewContactSheet(
+            prefillPhone = prefillPhone,
+            prefillName = prefillName,
+            onDismiss = { newContactPrefill = null },
+            onSave = { name, phone, isFav, card, savedToLabel ->
+                viewModel.addOrUpdateContact(name, phone, isFav)
+                if (card != null) {
+                    viewModel.saveCallingCard(card)
+                }
+                viewModel.emitMessage("Saved $name to $savedToLabel")
+            },
+            onNotify = viewModel::emitMessage
+        )
+    }
+
+    callingCardTarget?.let { (key, title, defaultName) ->
+        val existing = preferences.callingCards[CallingCardCodec.normalizeCardKey(key)]
+        CallingCardSheet(
+            cardKey = key,
+            title = title,
+            defaultDisplayName = defaultName,
+            existingCard = existing,
+            onDismiss = { callingCardTarget = null },
+            onSave = { card -> viewModel.saveCallingCard(card) },
+            onDelete = { viewModel.deleteCallingCard(key) }
+        )
+    }
 
     if (showAddEditAccountSheet) {
         AddEditSipAccountSheet(
@@ -957,7 +1248,11 @@ private fun DialLinkApp(
             onDismiss = { selectedContactId = null },
             onInitiateSipCall = ::initiateSipCall,
             onInitiateSimCall = { num, name -> initiateSimCall(num, name, null) },
-            onOpenSmsComposer = ::openSmsComposer
+            onOpenSmsComposer = ::openSmsComposer,
+            onEditCallingCard = { contact ->
+                selectedContactId = null
+                callingCardTarget = Triple(contact.phoneNumber, "Calling Card", contact.name)
+            }
         )
     }
 
@@ -1035,7 +1330,10 @@ private fun RecentsTabContent(
     themeMode: ThemeMode,
     onCallClick: (String, String?) -> Unit,
     onLogClick: (CallLogEntity) -> Unit,
-    onOpenAnalytics: () -> Unit
+    onOpenAnalytics: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onAddContactClick: (String, String) -> Unit,
+    onBlockOrReportClick: (String) -> Unit
 ) {
     val recentsItems by viewModel.recentsListItems.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
@@ -1057,6 +1355,9 @@ private fun RecentsTabContent(
         onOpenAnalytics = onOpenAnalytics,
         onToggleTheme = viewModel::toggleQuickTheme,
         onOpenDialpad = { viewModel.selectTab(MainTab.DIALPAD) },
+        onOpenDrawer = onOpenDrawer,
+        onAddContactClick = onAddContactClick,
+        onBlockOrReportClick = onBlockOrReportClick,
         onClearMissedAlerts = viewModel::clearMissedCallNotifications
     )
 }
@@ -1067,7 +1368,10 @@ private fun ContactsTabContent(
     hasContactsPermission: Boolean,
     onCallClick: (String, String?) -> Unit,
     onContactClick: (ContactEntity) -> Unit,
-    onRequestContactsPermission: () -> Unit
+    onRequestContactsPermission: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onOpenNewContact: () -> Unit,
+    onOpenMyCallingCard: () -> Unit
 ) {
     val listStateModel by viewModel.contactsListState.collectAsStateWithLifecycle()
     val contactsSearch by viewModel.contactsSearch.collectAsStateWithLifecycle()
@@ -1087,7 +1391,10 @@ private fun ContactsTabContent(
         onContactClick = onContactClick,
         onRequestContactsPermission = onRequestContactsPermission,
         onSyncContacts = viewModel::syncPhoneContacts,
-        onAddContact = viewModel::addOrUpdateContact
+        onAddContact = viewModel::addOrUpdateContact,
+        onOpenDrawer = onOpenDrawer,
+        onOpenNewContact = onOpenNewContact,
+        onOpenMyCallingCard = onOpenMyCallingCard
     )
 }
 
@@ -1276,9 +1583,13 @@ private fun CallOverlayHost(
                 viewModel.onIncomingFullScreenShown()
             }
         }
+        val matchedCard = remember(activeCall.phoneNumber, preferences.callingCards) {
+            preferences.callingCards[CallingCardCodec.normalizeCardKey(activeCall.phoneNumber)]
+        }
         IncomingCallScreen(
             callState = activeCall,
             quickResponses = preferences.quickResponses,
+            callingCard = matchedCard,
             onAnswer = {
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
@@ -1408,7 +1719,8 @@ private fun ContactDetailSheetHost(
     onDismiss: () -> Unit,
     onInitiateSipCall: (String, String?) -> Unit,
     onInitiateSimCall: (String, String?) -> Unit,
-    onOpenSmsComposer: (String, String) -> Unit
+    onOpenSmsComposer: (String, String) -> Unit,
+    onEditCallingCard: (ContactEntity) -> Unit
 ) {
     val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
     val contact = remember(contactId, allContacts) {
@@ -1444,6 +1756,136 @@ private fun ContactDetailSheetHost(
         onDelete = {
             viewModel.deleteContact(contact)
             onDismiss()
+        },
+        onEditCallingCard = { onEditCallingCard(contact) }
+    )
+}
+
+@Composable
+private fun HelpFeedbackDialog(
+    onDismiss: () -> Unit,
+    onOpenHelpInbox: () -> Unit,
+    onOpenFeedbackGroup: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.HelpOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.help_feedback_title),
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.help_feedback_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TelegramLinkOptionCard(
+                    title = stringResource(R.string.help_telegram_title),
+                    subtitle = stringResource(R.string.help_telegram_subtitle),
+                    icon = Icons.AutoMirrored.Filled.Send,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    testTag = "help_telegram_inbox_button",
+                    onClick = onOpenHelpInbox
+                )
+                TelegramLinkOptionCard(
+                    title = stringResource(R.string.feedback_telegram_title),
+                    subtitle = stringResource(R.string.feedback_telegram_subtitle),
+                    icon = Icons.Filled.Forum,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    testTag = "feedback_telegram_group_button",
+                    onClick = onOpenFeedbackGroup
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("help_feedback_close_button")
+            ) {
+                Text(stringResource(R.string.action_close))
+            }
         }
     )
 }
+
+@Composable
+private fun TelegramLinkOptionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(containerColor, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+

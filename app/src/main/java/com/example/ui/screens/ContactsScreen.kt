@@ -23,9 +23,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -88,9 +89,11 @@ fun ContactsScreen(
     onRequestContactsPermission: () -> Unit,
     onSyncContacts: () -> Unit,
     onAddContact: (String, String, Boolean) -> Unit,
+    onOpenDrawer: () -> Unit = {},
+    onOpenNewContact: () -> Unit = {},
+    onOpenMyCallingCard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val items = listStateModel.items
@@ -108,25 +111,29 @@ fun ContactsScreen(
             item(key = "contacts_search", contentType = "search") {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .height(52.dp)
+                        .height(54.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 16.dp, end = 4.dp),
+                            .padding(start = 4.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        IconButton(
+                            onClick = onOpenDrawer,
+                            modifier = Modifier.testTag("contacts_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Menu,
+                                contentDescription = "Open menu",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                         Box(
                             modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.CenterStart
@@ -202,33 +209,86 @@ fun ContactsScreen(
                 }
             }
 
-            // Authentic Phone by Google "Create new contact" row
+            // Authentic Phone by Google "Create new contact" + "My Calling Card" rows
             item(key = "create_new_contact_row", contentType = "action") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(role = Role.Button) { showAddDialog = true }
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
-                        .testTag("add_contact_button"),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PersonAdd,
-                        contentDescription = stringResource(R.string.action_add_contact),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(18.dp))
-                    Text(
-                        text = "Create new contact",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 15.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Surface(
+                        onClick = onOpenNewContact,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("add_contact_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PersonAdd,
+                                contentDescription = stringResource(R.string.action_add_contact),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Create new contact",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 15.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Save to Gmail / Google Account",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenMyCallingCard,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("my_calling_card_row")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Style,
+                                contentDescription = "My Calling Card",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "My Calling Card",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 15.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Customize caller theme & name style",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -291,7 +351,7 @@ fun ContactsScreen(
                         title = stringResource(R.string.empty_contacts_title),
                         subtitle = stringResource(R.string.empty_contacts_subtitle),
                         primaryActionLabel = stringResource(R.string.action_add_contact),
-                        onPrimaryAction = { showAddDialog = true },
+                        onPrimaryAction = onOpenNewContact,
                         secondaryActionLabel = if (!hasContactsPermission) "Import" else null,
                         onSecondaryAction = if (!hasContactsPermission) onRequestContactsPermission else null
                     )
@@ -355,16 +415,6 @@ fun ContactsScreen(
                 }
             }
         }
-    }
-
-    if (showAddDialog) {
-        AddContactDialog(
-            onDismiss = { showAddDialog = false },
-            onSave = { name, number, isFav ->
-                onAddContact(name, number, isFav)
-                showAddDialog = false
-            }
-        )
     }
 }
 

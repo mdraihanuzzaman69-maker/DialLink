@@ -52,7 +52,9 @@ class DialSipInCallService : InCallService() {
             val intent = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                putExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL, true)
                 if (isIncoming) {
                     putExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, true)
                 }

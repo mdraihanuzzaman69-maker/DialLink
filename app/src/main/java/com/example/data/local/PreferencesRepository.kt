@@ -49,7 +49,8 @@ data class AppPreferences(
     val autoRouteBluetooth: Boolean = true,
     val largeCallButtons: Boolean = false,
     val missedCallReminderMinutes: Int = 0,
-    val missedBadgeSeenAt: Long = 0L
+    val missedBadgeSeenAt: Long = 0L,
+    val callingCards: Map<String, CallingCard> = emptyMap()
 )
 
 val DEFAULT_QUICK_RESPONSES = listOf(
@@ -92,6 +93,7 @@ class PreferencesRepository(private val context: Context) {
         val LARGE_CALL_BUTTONS = booleanPreferencesKey("large_call_buttons")
         val MISSED_REMINDER_MIN = stringPreferencesKey("missed_reminder_minutes")
         val MISSED_BADGE_SEEN_AT = stringPreferencesKey("missed_badge_seen_at")
+        val CALLING_CARDS = stringPreferencesKey("calling_cards_json")
     }
 
     val preferences: Flow<AppPreferences> = context.dialLinkPrefs.data.map { prefs ->
@@ -138,7 +140,8 @@ class PreferencesRepository(private val context: Context) {
             autoRouteBluetooth = prefs[Keys.AUTO_ROUTE_BT] ?: true,
             largeCallButtons = prefs[Keys.LARGE_CALL_BUTTONS] ?: false,
             missedCallReminderMinutes = prefs[Keys.MISSED_REMINDER_MIN]?.toIntOrNull() ?: 0,
-            missedBadgeSeenAt = prefs[Keys.MISSED_BADGE_SEEN_AT]?.toLongOrNull() ?: 0L
+            missedBadgeSeenAt = prefs[Keys.MISSED_BADGE_SEEN_AT]?.toLongOrNull() ?: 0L,
+            callingCards = CallingCardCodec.decode(prefs[Keys.CALLING_CARDS])
         )
     }
 
@@ -303,6 +306,25 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMissedBadgeSeenAt(timestampMs: Long) {
         context.dialLinkPrefs.edit { it[Keys.MISSED_BADGE_SEEN_AT] = timestampMs.toString() }
+    }
+
+    suspend fun saveCallingCard(card: CallingCard) {
+        val key = CallingCardCodec.normalizeCardKey(card.key)
+        if (key.isBlank()) return
+        context.dialLinkPrefs.edit { prefs ->
+            val current = CallingCardCodec.decode(prefs[Keys.CALLING_CARDS]).toMutableMap()
+            current[key] = card.copy(key = key)
+            prefs[Keys.CALLING_CARDS] = CallingCardCodec.encode(current)
+        }
+    }
+
+    suspend fun deleteCallingCard(rawKey: String) {
+        val key = CallingCardCodec.normalizeCardKey(rawKey)
+        context.dialLinkPrefs.edit { prefs ->
+            val current = CallingCardCodec.decode(prefs[Keys.CALLING_CARDS]).toMutableMap()
+            current.remove(key)
+            prefs[Keys.CALLING_CARDS] = CallingCardCodec.encode(current)
+        }
     }
 
     private fun decodeSet(raw: String?): Set<String> =
