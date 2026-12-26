@@ -92,6 +92,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
     private var launchedForIncomingCall = mutableStateOf(false)
     private var returnToBackgroundAfterCall = mutableStateOf(false)
     private var pendingDialNumber = mutableStateOf<String?>(null)
+    private var openedFromLauncher = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -250,6 +252,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(Unit) {
+                viewModel.exitToBackgroundEvents.collect {
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        returnUiToBackground()
+                    }
+                }
+            }
+
             DialLinkTheme(themeMode = preferences.themeMode) {
                 DialLinkApp(
                     viewModel = viewModel,
@@ -259,22 +269,35 @@ class MainActivity : ComponentActivity() {
                         launchedForIncomingCall.value = false
                     },
                     onReturnToBackgroundAfterCall = {
-                        returnToBackgroundAfterCall.value = false
-                        launchedForIncomingCall.value = false
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                            setShowWhenLocked(false)
-                            setTurnScreenOn(false)
-                        }
-                        @Suppress("DEPRECATION")
-                        window.clearFlags(
-                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                        )
-                        moveTaskToBack(true)
+                        returnUiToBackground()
                     }
                 )
             }
+        }
+    }
+
+    private fun returnUiToBackground() {
+        returnToBackgroundAfterCall.value = false
+        launchedForIncomingCall.value = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        @Suppress("DEPRECATION")
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        )
+        moveTaskToBack(true)
+        if (!openedFromLauncher || isDeviceLocked()) {
+            finish()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
         }
     }
 
@@ -345,13 +368,14 @@ class MainActivity : ComponentActivity() {
 
         if (isLauncherOpen) {
             // User explicitly tapped the app icon — keep app open normally
+            openedFromLauncher = true
             returnToBackgroundAfterCall.value = false
             launchedForIncomingCall.value = false
         } else if (isIncoming || isCallWake) {
             if (isIncoming) {
                 launchedForIncomingCall.value = true
             }
-            if (isCallWake || isDeviceLocked()) {
+            if (isCallWake || isDeviceLocked() || !openedFromLauncher) {
                 returnToBackgroundAfterCall.value = true
             }
         }
@@ -577,15 +601,17 @@ private fun DialLinkApp(
     }
 
     var sawActiveCall by remember { mutableStateOf(false) }
-    LaunchedEffect(callPhase) {
+    val currentReturnToBg by rememberUpdatedState(returnToBackgroundAfterCall)
+    val currentLaunchedForIncoming by rememberUpdatedState(launchedForIncoming)
+    LaunchedEffect(callPhase, returnToBackgroundAfterCall, launchedForIncoming) {
         if (callPhase != CallPhase.IDLE) {
             sawActiveCall = true
         }
         if (callPhase == CallPhase.IDLE) {
-            if (returnToBackgroundAfterCall && (sawActiveCall || launchedForIncoming)) {
+            if (currentReturnToBg && (sawActiveCall || currentLaunchedForIncoming)) {
                 sawActiveCall = false
                 onReturnToBackgroundAfterCall()
-            } else if (launchedForIncoming) {
+            } else if (currentLaunchedForIncoming) {
                 onConsumeIncomingLaunch()
             }
         }
@@ -798,10 +824,11 @@ private fun DialLinkApp(
 
     val showIncomingInstant = (callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)) ||
         (callPhase == CallPhase.ENDING && launchedForIncoming)
+    val exitingToBackground = callPhase == CallPhase.IDLE && (returnToBackgroundAfterCall || launchedForIncoming)
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !isCallVisible && !showIncomingInstant,
+        gesturesEnabled = !isCallVisible && !showIncomingInstant && !exitingToBackground,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -907,7 +934,7 @@ private fun DialLinkApp(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
 
-            if (!showIncomingInstant) {
+            if (!showIncomingInstant && !exitingToBackground) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = MaterialTheme.colorScheme.background,

@@ -155,6 +155,12 @@ class SipCallManager private constructor(private val appContext: Context) {
     private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
 
+    private val _exitToBackgroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val exitToBackgroundEvents: SharedFlow<Unit> = _exitToBackgroundEvents.asSharedFlow()
+
+    @Volatile
+    private var incomingStartedInBackground: Boolean = false
+
     private val _serviceStatus = MutableStateFlow("Ready")
     val serviceStatus: StateFlow<String> = _serviceStatus.asStateFlow()
 
@@ -196,9 +202,15 @@ class SipCallManager private constructor(private val appContext: Context) {
                 // Always record BOTH CANCEL and BYE immediately so no late/retransmitted INVITE can ever ring
                 markRecentId(recentlyCancelledIds, rxCallId)
                 sipEngine.markCallCancelled(rxCallId)
+                tonePlayer.cancelRingForCall(rxCallId)
+                notificationHelper.cancelIncomingCallForId(rxCallId)
             }
             if (matchesPending || matchesProcessing || matchesAnswering || matchesActive) {
                 // Silence ALL ringing/vibration/flash/notification on millisecond 0 directly on arrival!
+                if (pending != null && matchesPending) {
+                    tonePlayer.cancelRingForCall(pending.callId)
+                    notificationHelper.cancelIncomingCallForId(pending.callId)
+                }
                 tonePlayer.stopAllCallTones()
                 callerAnnouncer.stop()
                 flashHelper.stopFlashing()
@@ -208,6 +220,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
                 if (matchesPending || matchesProcessing || matchesAnswering) {
                     markRecentId(recentlyCancelledIds, rxCallId)
+                    incomingTimeoutJob?.cancel()
+                    incomingTimeoutJob = null
+                    incomingKeepAliveJob?.cancel()
+                    incomingKeepAliveJob = null
+                    autoAnswerJob?.cancel()
+                    autoAnswerJob = null
                     answeringCallId = null
                 }
                 if (matchesPending && pending != null) {
@@ -491,13 +509,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         eventCallId: String,
         fromHeader: String,
         toHeader: String,
-        @Suppress("UNUSED_PARAMETER") isCancel: Boolean
+        isCancel: Boolean
     ): Boolean {
         val normId = normalizeCallId(eventCallId)
         if (normId.isNotEmpty() && normalizeCallId(pending.callId) == normId) return true
         val eventFromTag = extractTag(fromHeader)
         val eventToTag = extractTag(toHeader)
-        // Strict dialog fallback only when Call-ID header is rewritten by a B2BUA AND both tags match
+        // Strict dialog fallback when Call-ID header is rewritten by a B2BUA AND both tags match
         if (pending.fromTag.isNotBlank() &&
             eventFromTag.isNotBlank() &&
             pending.fromTag == eventFromTag &&
@@ -507,7 +525,27 @@ class SipCallManager private constructor(private val appContext: Context) {
         ) {
             return true
         }
+        // RFC 3261 §9.1: CANCEL requests normally carry NO To-tag — match by From-tag + caller digits
+        if (isCancel &&
+            pending.fromTag.isNotBlank() &&
+            eventFromTag.isNotBlank() &&
+            pending.fromTag == eventFromTag
+        ) {
+            val pendingDigits = extractCallerDigits(pending.fromHeader.ifBlank { pending.callerNumber })
+            val eventDigits = extractCallerDigits(fromHeader)
+            if (pendingDigits.isEmpty() || eventDigits.isEmpty() || pendingDigits == eventDigits) {
+                return true
+            }
+        }
         return false
+    }
+
+    private fun isInviteStillActive(callId: String): Boolean {
+        return normalizeCallId(pendingIncomingInvite?.callId) == normalizeCallId(callId) &&
+            _activeCall.value.phase == CallPhase.INCOMING &&
+            !sipEngine.isCallCancelled(callId) &&
+            !isRecentId(recentlyCancelledIds, callId) &&
+            !isRecentId(recentlyDeclinedIds, callId)
     }
 
     private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
@@ -1077,14 +1115,15 @@ class SipCallManager private constructor(private val appContext: Context) {
         val canShowNotification = notificationHelper.canPostNotifications()
         val canOverlay = BackgroundPermissionHelper.canDrawOverlays(appContext)
         val showFullScreen = lockedOrScreenOff || !canShowNotification
-        // Unlocked (heads-up): IMPORTANCE_HIGH v4 plays real default ringtone via SystemUI + pops banner (proven on Nothing OS).
-        // Locked/full-screen: post silent IMPORTANCE_LOW fullscreen_v3 (zero floating banner) + play PhoneTonePlayer
-        // (Main-thread MediaPlayer + WakeLock + Ringtone + AudioTrack dual-tone fallback).
-        // Locked WITHOUT overlay & not foreground: post v4 first so fullScreenIntent wakes the screen,
-        // then onIncomingFullScreenShown() swaps to silent fullscreen_v3 + PhoneTonePlayer once UI is on screen.
+        // Unlocked: post IMPORTANCE_HIGH v7 CallStyle banner WITHOUT fullScreenIntent so it pops up cleanly
+        // at the top and never pulls MainActivity open behind the user's back or on Decline.
+        // Locked/full-screen: post silent IMPORTANCE_LOW fullscreen_v3 (zero floating banner) + PhoneTonePlayer.
+        // Locked WITHOUT overlay & not foreground: post v7 with fullScreenIntent so Android wakes the screen,
+        // then onIncomingFullScreenShown() swaps to silent fullscreen_v3 once UI is visible.
         val launchDirectFullScreen = showFullScreen && (!lockedOrScreenOff || canOverlay || isAppInForeground)
         val useHeadsUpChannel = !launchDirectFullScreen && canShowNotification
         lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
+        incomingStartedInBackground = !isAppInForeground
 
         val btConnected = rtpSession.isBluetoothConnected()
         _activeCall.value = ActiveCallState(
@@ -1108,12 +1147,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (showFullScreen) {
             wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
         }
-        if (sipEngine.isCallCancelled(invite.callId) ||
-            isRecentId(recentlyCancelledIds, invite.callId) ||
-            normalizeCallId(pendingIncomingInvite?.callId) != normalizeCallId(invite.callId)
-        ) {
-            tonePlayer.stopAllCallTones()
-            notificationHelper.cancelIncomingCallNotification()
+        if (!isInviteStillActive(invite.callId)) {
+            tonePlayer.cancelRingForCall(invite.callId)
+            notificationHelper.cancelIncomingCallForId(invite.callId)
             return
         }
         if (canShowNotification) {
@@ -1122,27 +1158,30 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerNumber = invite.callerNumber,
                 accountLabel = account.label.ifBlank { "Dial Sip" },
                 headsUpWithRingtone = useHeadsUpChannel,
-                isLikelySpam = isLikelySpam
+                isLikelySpam = isLikelySpam,
+                attachFullScreenIntent = lockedOrScreenOff,
+                callId = invite.callId
             )
         }
         // Always drive looping ringtone & vibration via PhoneTonePlayer (even for unlocked heads-up banner)
-        // so incoming CANCEL stops sound & vibration in <5ms with zero stuck SystemUI FLAG_INSISTENT ringing!
-        if (!sipEngine.isCallCancelled(invite.callId) &&
-            !isRecentId(recentlyCancelledIds, invite.callId) &&
-            normalizeCallId(pendingIncomingInvite?.callId) == normalizeCallId(invite.callId)
-        ) {
-            tonePlayer.startIncomingRingtone(vibrateEnabled = prefs.vibrateOnRing)
+        // so incoming CANCEL stops sound & vibration in <5ms with zero stuck SystemUI ringing!
+        if (isInviteStillActive(invite.callId)) {
+            tonePlayer.startIncomingRingtone(vibrateEnabled = prefs.vibrateOnRing, callId = invite.callId)
+        } else {
+            tonePlayer.cancelRingForCall(invite.callId)
+            notificationHelper.cancelIncomingCallForId(invite.callId)
+            return
         }
 
         // Flash call alert (zero-permission torch pulse)
-        if (prefs.flashOnIncomingCall) {
+        if (prefs.flashOnIncomingCall && isInviteStillActive(invite.callId)) {
             flashHelper.startFlashing()
         }
 
         // Text-to-Speech incoming caller announcement
         val announceMode = runCatching { AnnounceCallerMode.valueOf(prefs.announceCallerMode) }
             .getOrDefault(AnnounceCallerMode.OFF)
-        if (announceMode != AnnounceCallerMode.OFF) {
+        if (announceMode != AnnounceCallerMode.OFF && isInviteStillActive(invite.callId)) {
             callerAnnouncer.startIncomingAnnouncement(
                 callerName = resolvedName,
                 callerNumber = invite.callerNumber,
@@ -1235,7 +1274,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun onIncomingFullScreenShown() {
         val pending = pendingIncomingInvite ?: return
         val curr = _activeCall.value
-        if (curr.phase != CallPhase.INCOMING) return
+        if (curr.phase != CallPhase.INCOMING || !isInviteStillActive(pending.callId)) return
         if (normalizeCallId(lastSwappedCallId) == normalizeCallId(pending.callId)) return
         lastSwappedCallId = pending.callId
         if (notificationHelper.canPostNotifications()) {
@@ -1244,19 +1283,16 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerNumber = curr.phoneNumber,
                 accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
                 headsUpWithRingtone = false,
-                isLikelySpam = curr.isLikelySpam
+                isLikelySpam = curr.isLikelySpam,
+                attachFullScreenIntent = false,
+                callId = pending.callId
             )
         }
-        val targetNormId = normalizeCallId(pending.callId)
+        val targetCallId = pending.callId
         scope.launch {
             val vibrate = prefsRepo.preferences.first().vibrateOnRing
-            if (normalizeCallId(pendingIncomingInvite?.callId) == targetNormId &&
-                _activeCall.value.phase == CallPhase.INCOMING &&
-                !sipEngine.isCallCancelled(pending.callId) &&
-                !isRecentId(recentlyCancelledIds, pending.callId) &&
-                !isRecentId(recentlyDeclinedIds, pending.callId)
-            ) {
-                tonePlayer.startIncomingRingtone(vibrateEnabled = vibrate)
+            if (isInviteStillActive(targetCallId)) {
+                tonePlayer.startIncomingRingtone(vibrateEnabled = vibrate, callId = targetCallId)
             }
         }
     }
@@ -1341,6 +1377,7 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         when (state) {
             android.telecom.Call.STATE_RINGING -> {
+                incomingStartedInBackground = !isAppInForeground
                 currentCallIsIncoming = true
                 currentCallStartedAt = System.currentTimeMillis()
                 _activeCall.value = ActiveCallState(
@@ -1482,9 +1519,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         markRecentId(recentlyCancelledIds, pending.callId)
         sipEngine.markCallCancelled(pending.callId)
         sipEngine.clearIncomingInvite(pending.callId)
+        tonePlayer.cancelRingForCall(pending.callId)
         tonePlayer.stopAllCallTones()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
+        notificationHelper.cancelIncomingCallForId(pending.callId)
         notificationHelper.cancelIncomingCallNotification()
         notificationHelper.cancelActiveCallNotification()
         scope.launch { sipEngine.retransmit487IfUdp(pending) }
@@ -1497,9 +1536,18 @@ class SipCallManager private constructor(private val appContext: Context) {
         answeringCallId = null
         lastSwappedCallId = null
         pendingIncomingInvite = null
+        val exitBg = incomingStartedInBackground
+        incomingStartedInBackground = false
         val current = _activeCall.value
         val displayName = current.displayName.ifBlank { pending.callerNumber }
-        showEndingState("Call Cancelled", delayMs = 950L)
+        if (exitBg) {
+            endingAutoCloseJob?.cancel()
+            endingAutoCloseJob = null
+            _activeCall.value = ActiveCallState()
+            _exitToBackgroundEvents.tryEmit(Unit)
+        } else {
+            showEndingState("Call Cancelled", delayMs = 850L)
+        }
         if (!markMissedLoggedOnce(pending.callId)) return
         missedStreakCount = (missedStreakCount + 1).coerceAtLeast(1)
         val count = missedStreakCount
@@ -1890,14 +1938,24 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     fun declineIncomingCall() {
+        val exitBg = incomingStartedInBackground
+        incomingStartedInBackground = false
         val telecomCall = activeTelecomCall
         if (telecomCall != null && _activeCall.value.transportLabel == "SIM") {
             runCatching { telecomCall.reject(false, null) }
             tonePlayer.stopAllCallTones()
             callerAnnouncer.stop()
             flashHelper.stopFlashing()
+            notificationHelper.cancelIncomingCallNotification()
             activeTelecomCall = null
-            showEndingState("Call Declined", delayMs = 700L)
+            endingAutoCloseJob?.cancel()
+            endingAutoCloseJob = null
+            _activeCall.value = ActiveCallState()
+            if (exitBg) {
+                _exitToBackgroundEvents.tryEmit(Unit)
+            } else {
+                _snackbarMessage.tryEmit("Call declined")
+            }
             return
         }
         incomingTimeoutJob?.cancel()
@@ -1914,13 +1972,22 @@ class SipCallManager private constructor(private val appContext: Context) {
             markRecentId(recentlyDeclinedIds, invite.callId)
             sipEngine.markCallCancelled(invite.callId)
             sipEngine.clearIncomingInvite(invite.callId)
+            tonePlayer.cancelRingForCall(invite.callId)
+            notificationHelper.cancelIncomingCallForId(invite.callId)
         }
         tonePlayer.stopAllCallTones()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         notificationHelper.cancelIncomingCallNotification()
         val current = _activeCall.value
-        showEndingState("Call Declined", delayMs = 700L)
+        endingAutoCloseJob?.cancel()
+        endingAutoCloseJob = null
+        _activeCall.value = ActiveCallState()
+        if (exitBg) {
+            _exitToBackgroundEvents.tryEmit(Unit)
+        } else {
+            _snackbarMessage.tryEmit("Call declined")
+        }
 
         if (invite == null) return
         scope.launch {

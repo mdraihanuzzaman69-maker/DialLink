@@ -40,9 +40,10 @@ class CallNotificationHelper(private val context: Context) {
         private const val OLD_CHANNEL_INCOMING_CALLS_V3_ID = "diallink_incoming_calls_v3"
         private const val OLD_CHANNEL_INCOMING_CALLS_V4_ID = "diallink_incoming_calls_v4"
         private const val OLD_CHANNEL_INCOMING_CALLS_V5_ID = "diallink_incoming_calls_v5"
+        private const val OLD_CHANNEL_INCOMING_CALLS_V6_ID = "diallink_incoming_calls_v6"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID = "diallink_incoming_fullscreen_v1"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID = "diallink_incoming_fullscreen_v2"
-        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v6"
+        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v7"
         const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v3"
         const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
         const val CHANNEL_BLOCKED_CALLS_ID = "diallink_blocked_calls_v1"
@@ -77,8 +78,26 @@ class CallNotificationHelper(private val context: Context) {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val notifyLock = Any()
     @Volatile
     private var incomingNotifyToken: Long = 0L
+    @Volatile
+    private var activeIncomingCallId: String = ""
+    private val cancelledNotifyCallIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun normalizeCallId(raw: String?): String =
+        raw?.trim()?.trim('<', '>', '"')?.lowercase().orEmpty()
+
+    private fun isNotifyCallCancelled(normId: String): Boolean {
+        if (normId.isEmpty()) return false
+        val at = cancelledNotifyCallIds[normId] ?: return false
+        return if (System.currentTimeMillis() - at < 180_000L) {
+            true
+        } else {
+            cancelledNotifyCallIds.remove(normId)
+            false
+        }
+    }
 
     init {
         createChannels()
@@ -92,6 +111,7 @@ class CallNotificationHelper(private val context: Context) {
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V3_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V4_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V5_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V6_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID)
 
@@ -338,9 +358,18 @@ class CallNotificationHelper(private val context: Context) {
         callerNumber: String,
         accountLabel: String = "Dial Sip",
         headsUpWithRingtone: Boolean = true,
-        isLikelySpam: Boolean = false
+        isLikelySpam: Boolean = false,
+        attachFullScreenIntent: Boolean = false,
+        callId: String? = null
     ) {
         if (!canPostNotifications()) return
+        val normCallId = normalizeCallId(callId)
+        val postToken: Long
+        synchronized(notifyLock) {
+            if (isNotifyCallCancelled(normCallId)) return
+            activeIncomingCallId = normCallId
+            postToken = ++incomingNotifyToken
+        }
         val via = accountLabel.ifBlank { "Dial Sip" }
         val baseTitle = callerName.ifBlank { callerNumber }
         val displayTitle = if (isLikelySpam) "Suspected spam • $baseTitle" else baseTitle
@@ -364,7 +393,6 @@ class CallNotificationHelper(private val context: Context) {
         val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
         val callerPerson = buildCallerPerson(displayTitle)
 
-        incomingNotifyToken++
         val channelId = if (headsUpWithRingtone) CHANNEL_INCOMING_CALLS_ID else CHANNEL_INCOMING_FULLSCREEN_ID
         val priority = if (headsUpWithRingtone) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW
 
@@ -397,20 +425,49 @@ class CallNotificationHelper(private val context: Context) {
             // The channel itself already has null sound & disabled vibration so PhoneTonePlayer
             // owns ringtone playback exclusively and silences in <5ms on CANCEL.
             builder.setTicker("Incoming call from $displayTitle")
-            builder.setFullScreenIntent(fullScreenIntent, true)
+            if (attachFullScreenIntent) {
+                // Only attach fullScreenIntent when the screen is off or locked so unlocked
+                // calls stay as a floating heads-up banner and never pull MainActivity open.
+                builder.setFullScreenIntent(fullScreenIntent, true)
+            }
         } else {
             builder.setSilent(true)
         }
         val notification = builder.build()
-        runCatching {
-            val nm = context.getSystemService(NotificationManager::class.java)
-            nm?.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
-                ?: NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+        synchronized(notifyLock) {
+            if (incomingNotifyToken != postToken || isNotifyCallCancelled(normCallId)) return
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm?.notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+                    ?: NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIFICATION_ID, notification)
+            }
+        }
+    }
+
+    fun cancelIncomingCallForId(callId: String?) {
+        val norm = normalizeCallId(callId)
+        val shouldCancel: Boolean
+        synchronized(notifyLock) {
+            if (norm.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                if (cancelledNotifyCallIds.size > 64) {
+                    cancelledNotifyCallIds.entries.removeIf { now - it.value > 180_000L }
+                }
+                cancelledNotifyCallIds[norm] = now
+            }
+            shouldCancel = norm.isEmpty() || activeIncomingCallId.isEmpty() || activeIncomingCallId == norm
+        }
+        if (shouldCancel) {
+            cancelIncomingCallNotification()
         }
     }
 
     fun cancelIncomingCallNotification() {
-        val cancelToken = ++incomingNotifyToken
+        val cancelToken: Long
+        synchronized(notifyLock) {
+            cancelToken = ++incomingNotifyToken
+            activeIncomingCallId = ""
+        }
         fun dismissNow() {
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java)
@@ -424,7 +481,7 @@ class CallNotificationHelper(private val context: Context) {
                 val nm = context.getSystemService(NotificationManager::class.java) ?: return
                 val stillShowing = !checkActive || nm.activeNotifications.any { it.id == INCOMING_CALL_NOTIFICATION_ID }
                 if (stillShowing) {
-                    // Replace sticky CallStyle/FLAG_INSISTENT banner with a silent 1ms non-ongoing stub & cancel it.
+                    // Replace sticky CallStyle banner with a silent 1ms non-ongoing stub & cancel it.
                     val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
                         .setSmallIcon(R.mipmap.ic_launcher)
                         .setContentTitle("")

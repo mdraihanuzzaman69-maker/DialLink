@@ -217,6 +217,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     val activeCall: StateFlow<ActiveCallState> = callManager.activeCall
     val snackbarMessage: SharedFlow<String> = callManager.snackbarMessage
+    val exitToBackgroundEvents: SharedFlow<Unit> = callManager.exitToBackgroundEvents
     val serviceStatus: StateFlow<String> = callManager.serviceStatus
     val sipTraceLog: StateFlow<List<String>> = callManager.sipTraceLog
     val availableUpdate: StateFlow<AppUpdateInfo?> = callManager.availableUpdate
