@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 42,
-  "latestVersionName": "3.21",
-  "minSupportedVersionCode": 42,
+  "latestVersionCode": 44,
+  "latestVersionName": "1.0.1",
+  "minSupportedVersionCode": 44,
   "forceUpdate": true,
-  "message": "Dial Sip v3.21: Updated bottom navigation order to Home, Keypad, Contacts, and Settings.",
+  "message": "Dial Sip v1.0.1 (Build 44): Lockscreen popup removed, 486 Busy Here on decline, improved network stability and CANCEL handling.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

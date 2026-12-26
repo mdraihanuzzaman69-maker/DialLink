@@ -917,8 +917,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                                             sipEngine.send487ForInvite(event.invite)
                                         }
                                     } else if (normId == normalizeCallId(pendingIncomingInvite?.callId) && pendingIncomingInvite != null) {
-                                        // Retransmitted INVITE for the currently ringing call — acknowledge with 100/180 again
-                                        sipEngine.sendIncomingRinging(event.invite)
+                                        // Retransmitted INVITE for the currently ringing call — acknowledge with 100/180 again only if not cancelled
+                                        if (!sipEngine.isCallCancelled(event.invite.callId)) {
+                                            sipEngine.sendIncomingRinging(event.invite)
+                                        } else {
+                                            sipEngine.send487ForInvite(event.invite)
+                                        }
                                     } else if (normId == processingIncomingCallId) {
                                         // Duplicate INVITE arrived while first INVITE is already being processed
                                         appendSipTrace("DEDUP INVITE (id=${event.invite.callId.take(8)})")
@@ -1123,9 +1127,10 @@ class SipCallManager private constructor(private val appContext: Context) {
         val lockedOrScreenOff = isDeviceLockedOrScreenOff()
         val canShowNotification = notificationHelper.canPostNotifications()
         val canOverlay = BackgroundPermissionHelper.canDrawOverlays(appContext)
+        val canDirectLaunchFullScreen = isAppInForeground || (lockedOrScreenOff && canOverlay)
         val showFullScreen = lockedOrScreenOff || isAppInForeground || !canShowNotification
         val tryCustomPopupOverlay = !lockedOrScreenOff && !isAppInForeground && canOverlay
-        val attachFullScreen = lockedOrScreenOff && !isAppInForeground
+        val attachFullScreen = lockedOrScreenOff && !canDirectLaunchFullScreen
         incomingStartedInBackground = !isAppInForeground
 
         val btConnected = rtpSession.isBluetoothConnected()
@@ -1214,7 +1219,6 @@ class SipCallManager private constructor(private val appContext: Context) {
         //   onIncomingFullScreenShown() immediately retracts it and swaps to silent fullscreen_v3.
         // - When unlocked & in background without an active popup overlay, post on v8 (no fullScreenIntent)
         //   so the native CallStyle heads-up banner peeks cleanly at the top.
-        val canDirectLaunchFullScreen = isAppInForeground || (lockedOrScreenOff && canOverlay)
         val useHeadsUpChannel = when {
             canDirectLaunchFullScreen -> false
             lockedOrScreenOff -> canShowNotification
@@ -1603,6 +1607,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         notificationHelper.cancelIncomingCallForId(pending.callId)
         notificationHelper.cancelIncomingCallNotification()
         notificationHelper.cancelActiveCallNotification()
+        if (reason.contains("timeout", ignoreCase = true)) {
+            scope.launch { sipEngine.send487ForInvite(pending) }
+        }
         scope.launch { sipEngine.retransmit487IfUdp(pending) }
         incomingTimeoutJob?.cancel()
         incomingTimeoutJob = null
