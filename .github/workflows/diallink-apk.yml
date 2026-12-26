@@ -73,10 +73,8 @@ jobs:
         shell: bash
         run: |
           VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
-          echo "name=${VER_NAME:-1.0.1}" >> "$GITHUB_OUTPUT"
-          echo "code=${VER_CODE:-44}" >> "$GITHUB_OUTPUT"
-          echo "apk=DialSip-v${VER_NAME:-1.0.1}-b${VER_CODE:-44}.apk" >> "$GITHUB_OUTPUT"
+          echo "name=${VER_NAME:-1.0.2}" >> "$GITHUB_OUTPUT"
+          echo "apk=DialSip-v${VER_NAME:-1.0.2}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         shell: bash
@@ -125,7 +123,7 @@ jobs:
           echo "mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
           echo "Exact APK size: ${SIZE_MB} MB (${BYTES} bytes)"
           {
-            echo "### Dial Sip v${{ steps.appver.outputs.name }} (Build ${{ steps.appver.outputs.code }})"
+            echo "### Dial Sip v${{ steps.appver.outputs.name }}"
             echo "- **APK file:** \`$APK\`"
             echo "- **Exact APK size:** **${SIZE_MB} MB** (\`${BYTES}\` bytes)"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -154,12 +152,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Dial Sip v${{ steps.appver.outputs.name }} (Build ${{ steps.appver.outputs.code }}) • ${{ steps.apkinfo.outputs.mb }} MB
+          name: Dial Sip v${{ steps.appver.outputs.name }} • ${{ steps.apkinfo.outputs.mb }} MB
           body: |
             Download **Dial Sip v${{ steps.appver.outputs.name }}** (`${{ steps.appver.outputs.apk }}`) below and install directly on your Android phone.
 
             - **Exact APK Size:** **${{ steps.apkinfo.outputs.mb }} MB** (`${{ steps.apkinfo.outputs.bytes }}` bytes)
-            - **Build:** `${{ steps.appver.outputs.code }}`
           files: ${{ steps.appver.outputs.apk }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

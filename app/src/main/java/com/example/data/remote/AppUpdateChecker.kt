@@ -143,7 +143,7 @@ object AppUpdateChecker {
         val current = BuildConfig.VERSION_CODE
         prefs.edit().putInt("last_seen_version_code", current).apply()
         return if (previous in 1 until current) {
-            "Updated to Dial Sip v${BuildConfig.VERSION_NAME} (Build $current)"
+            "Updated to Dial Sip v${BuildConfig.VERSION_NAME}"
         } else {
             null
         }

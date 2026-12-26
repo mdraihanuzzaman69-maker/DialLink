@@ -1294,7 +1294,7 @@ private fun CallingPreferencesCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("App Updates", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Dial Sip v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})",
+                        "Dial Sip v${com.example.BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

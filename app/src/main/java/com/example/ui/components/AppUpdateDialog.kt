@@ -108,7 +108,7 @@ fun AppUpdateDialog(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
-                        text = "Dial Sip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName} (Build ${updateInfo.latestVersionCode})",
+                        text = "Dial Sip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)

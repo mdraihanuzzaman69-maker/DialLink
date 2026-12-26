@@ -763,7 +763,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
         // Always keep background loop alive so transient timeouts self-heal automatically
         startBackgroundLoops(registeredAccount ?: workingAcc)
-        if (!silent) {
+        if (!silent && !result.success) {
             _snackbarMessage.emit("${account.label}: $displayMessage")
         }
         return result.copy(message = displayMessage, resolvedTransport = usedTransport)
