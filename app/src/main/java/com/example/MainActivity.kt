@@ -222,13 +222,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true) {
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF222423.toInt()))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true)
-                setTurnScreenOn(true)
-            }
-        }
+        applyLockscreenWindowFlags(isCallIntentOrActive(intent))
         enableEdgeToEdge()
         requestHighRefreshRate()
         captureNotificationIntent(intent)
@@ -300,19 +294,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun isCallIntentOrActive(intent: Intent?): Boolean {
+        val isIncoming = intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true
+        val isCallWake = intent?.getBooleanExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL, false) == true
+        if (isIncoming || isCallWake) return true
+        return runCatching {
+            com.example.sip.SipCallManager.getInstance(applicationContext).isCallInProgress()
+        }.getOrDefault(false)
+    }
+
+    private fun applyLockscreenWindowFlags(enable: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(enable)
+            setTurnScreenOn(enable)
+        }
+        @Suppress("DEPRECATION")
+        val callFlags = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+        if (enable) {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF222423.toInt()))
+            window.addFlags(callFlags)
+        } else {
+            window.clearFlags(callFlags)
+        }
+    }
+
     private fun returnUiToBackground() {
         returnToBackgroundAfterCall.value = false
         launchedForIncomingCall.value = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(false)
-            setTurnScreenOn(false)
-        }
-        @Suppress("DEPRECATION")
-        window.clearFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-        )
+        intent?.removeExtra(CallNotificationHelper.EXTRA_INCOMING_CALL)
+        intent?.removeExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL)
+        applyLockscreenWindowFlags(false)
         moveTaskToBack(true)
         if (!openedFromLauncher || isDeviceLocked()) {
             finish()
@@ -328,19 +342,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val isIncoming = intent.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false)
-        if (isIncoming) {
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF222423.toInt()))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true)
-                setTurnScreenOn(true)
-            }
+        if (isCallIntentOrActive(intent)) {
+            applyLockscreenWindowFlags(true)
         }
         captureNotificationIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        if (isCallIntentOrActive(intent)) {
+            applyLockscreenWindowFlags(true)
+        }
         requestHighRefreshRate()
     }
 
@@ -628,20 +640,15 @@ private fun DialLinkApp(
             activity.setShowWhenLocked(keepOnLockscreen)
             activity.setTurnScreenOn(keepOnLockscreen)
         }
+        @Suppress("DEPRECATION")
+        val callFlags = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
         if (keepOnLockscreen) {
-            @Suppress("DEPRECATION")
-            activity.window.addFlags(
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
+            activity.window.addFlags(callFlags)
         } else {
-            @Suppress("DEPRECATION")
-            activity.window.clearFlags(
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
+            activity.window.clearFlags(callFlags)
         }
     }
 

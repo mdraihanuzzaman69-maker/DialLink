@@ -151,6 +151,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     @Volatile
     private var activePushWakeCallId: String? = null
     @Volatile
+    private var pushWakeAnswerRequested: Boolean = false
+    @Volatile
     private var answeringCallId: String? = null
     @Volatile
     private var missedStreakCount: Int = 0
@@ -1352,9 +1354,14 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         endingAutoCloseJob?.cancel()
         endingAutoCloseJob = null
+        val matchedPushAnswer = pushWakeAnswerRequested &&
+            (activePushWakeCallId == null ||
+                normalizeCallId(activePushWakeCallId) == normalizeCallId(invite.callId) ||
+                activePushWakeCallId?.startsWith("fcm_") == true)
         pushWakeTimeoutJob?.cancel()
         pushWakeTimeoutJob = null
         activePushWakeCallId = null
+        pushWakeAnswerRequested = false
         activeDialog = null
         cancelRequested.set(false)
         pendingIncomingInvite = invite
@@ -1372,8 +1379,10 @@ class SipCallManager private constructor(private val appContext: Context) {
         val lockedOrScreenOff = isDeviceLockedOrScreenOff()
         val canShowNotification = notificationHelper.canPostNotifications()
         val canHeadsUp = notificationHelper.canPostIncomingHeadsUp()
+        val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
+        val isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(appContext)
         val showFullScreen = lockedOrScreenOff || isAppInForeground || !canHeadsUp
-        val attachFullScreen = lockedOrScreenOff || !canHeadsUp
+        val attachFullScreen = !isAppInForeground || lockedOrScreenOff
         incomingStartedInBackground = !isAppInForeground
 
         if (!isInviteNotCancelled(invite.callId)) {
@@ -1400,15 +1409,25 @@ class SipCallManager private constructor(private val appContext: Context) {
             audioRouteLabel = if (prefs.autoRouteBluetooth && btConnected) "Bluetooth" else "Earpiece"
         )
 
-        // ALWAYS post the native CallStyle notification FIRST on IMPORTANCE_HIGH when in background:
-        // - Locked / screen off / demoted channel: attaches fullScreenIntent so Android wakes the screen
-        //   natively and opens IncomingCallScreen even when background startActivity() is restricted.
-        //   Once IncomingCallScreen renders, onIncomingFullScreenShown() swaps to silent fullscreen_v3.
-        // - Unlocked & in background (with healthy HIGH channel): shows floating heads-up banner with
-        //   Answer & Decline buttons — zero SYSTEM_ALERT_WINDOW permission needed.
-        // - Foreground: uses silent fullscreen_v3 status notification (zero banner over call screen).
-        val useHeadsUpChannel = !showFullScreen && canShowNotification
-        lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
+        if (matchedPushAnswer) {
+            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            startCallForegroundService()
+            answerIncomingCall(hasMicPermission = hasMic)
+            return
+        }
+
+        // ALWAYS post the initial CallStyle notification on IMPORTANCE_HIGH (CHANNEL_INCOMING_CALLS_ID)
+        // with fullScreenIntent whenever the app is not actively foregrounded on an unlocked screen:
+        // - Locked / screen off: Android REQUIRES IMPORTANCE_HIGH + non-silent to fire fullScreenIntent
+        //   and display the incoming UI on lockscreen. Once IncomingCallScreen mounts,
+        //   onIncomingFullScreenShown() retracts the banner into CHANNEL_INCOMING_FULLSCREEN_ID.
+        // - Unlocked in background: Android shows the CallStyle heads-up popup banner with Answer/Decline.
+        // - Foreground & unlocked: uses silent CHANNEL_INCOMING_FULLSCREEN_ID with zero banner overlay.
+        val postOnHighChannel = (!isAppInForeground || lockedOrScreenOff) && canShowNotification
+        lastSwappedCallId = if (postOnHighChannel) null else invite.callId
 
         startCallForegroundService()
         if (canShowNotification) {
@@ -1416,14 +1435,17 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerName = resolvedName,
                 callerNumber = invite.callerNumber,
                 accountLabel = account.label.ifBlank { "Dial Sip" },
-                headsUpWithRingtone = useHeadsUpChannel,
+                headsUpWithRingtone = postOnHighChannel,
                 isLikelySpam = isLikelySpam,
                 attachFullScreenIntent = attachFullScreen,
                 callId = invite.callId
             )
         }
         if (showFullScreen && isInviteStillActive(invite.callId)) {
-            wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
+            wakeScreenAndBringUiToFront(
+                wakeDisplay = lockedOrScreenOff,
+                allowDirectStart = isAppInForeground || canFullScreen || isDefaultDialer || !canHeadsUp
+            )
         }
         if (!isInviteStillActive(invite.callId)) {
             handleRemoteCancel(invite, reason = "CANCEL (post-wake)")
@@ -1596,13 +1618,46 @@ class SipCallManager private constructor(private val appContext: Context) {
                 ?: callerName.ifBlank { cleanNumber }
             val viaLabel = accountLabel.ifBlank { registeredAccount?.label?.ifBlank { "Dial Sip" } ?: "Dial Sip" }
 
-            activePushWakeCallId = callId.ifBlank { "fcm_${System.currentTimeMillis()}" }
+            val wakeCallId = callId.ifBlank { "fcm_${System.currentTimeMillis()}" }
+            activePushWakeCallId = wakeCallId
+            pushWakeAnswerRequested = false
             appendSipTrace("FCM WAKE -> ringing & re-REGISTER ($cleanNumber)")
 
+            val active = repository.accounts.first().let { list ->
+                list.firstOrNull { it.isActive } ?: list.firstOrNull()
+            }
             val lockedOrScreenOff = isDeviceLockedOrScreenOff()
             val canShowNotification = notificationHelper.canPostNotifications()
             val canHeadsUp = notificationHelper.canPostIncomingHeadsUp()
+            val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
+            val isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(appContext)
             val showFullScreen = lockedOrScreenOff || isAppInForeground || !canHeadsUp
+            val attachFullScreen = !isAppInForeground || lockedOrScreenOff
+            val postOnHighChannel = (!isAppInForeground || lockedOrScreenOff) && canShowNotification
+
+            if (_activeCall.value.phase == CallPhase.IDLE ||
+                _activeCall.value.phase == CallPhase.ENDING ||
+                _activeCall.value.phase == CallPhase.FAILED
+            ) {
+                incomingStartedInBackground = !isAppInForeground
+                currentCallIsIncoming = true
+                currentCallStartedAt = System.currentTimeMillis()
+                lastSwappedCallId = if (postOnHighChannel) null else wakeCallId
+                _activeCall.value = ActiveCallState(
+                    phase = CallPhase.INCOMING,
+                    displayName = resolvedName,
+                    phoneNumber = cleanNumber,
+                    transportLabel = active?.transport ?: "UDP",
+                    codecLabel = SipCodec.fromCode(active?.preferredCodec ?: prefs.defaultCodec).displayName,
+                    statusText = "Incoming SIP call…",
+                    accountId = active?.id,
+                    accountLabel = viaLabel,
+                    ratePerMinute = active?.ratePerMinute ?: 0.0,
+                    currencySymbol = active?.currencySymbol ?: prefs.currencySymbol,
+                    showFullScreenIncoming = showFullScreen
+                )
+            }
+
             startCallForegroundService()
 
             if (canShowNotification) {
@@ -1610,21 +1665,26 @@ class SipCallManager private constructor(private val appContext: Context) {
                     callerName = resolvedName,
                     callerNumber = cleanNumber,
                     accountLabel = viaLabel,
-                    headsUpWithRingtone = !showFullScreen,
+                    headsUpWithRingtone = postOnHighChannel,
                     isLikelySpam = false,
-                    attachFullScreenIntent = lockedOrScreenOff || !canHeadsUp,
-                    callId = activePushWakeCallId
+                    attachFullScreenIntent = attachFullScreen,
+                    callId = wakeCallId
                 )
             }
             if (showFullScreen) {
-                wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
+                wakeScreenAndBringUiToFront(
+                    wakeDisplay = lockedOrScreenOff,
+                    allowDirectStart = isAppInForeground || canFullScreen || isDefaultDialer || !canHeadsUp
+                )
             }
+            tonePlayer.startIncomingRingtone(
+                vibrateEnabled = prefs.vibrateOnRing,
+                callId = wakeCallId,
+                customRingtoneUri = resolveIncomingRingtoneUri(prefs, cleanNumber)
+            )
 
             // Force immediate SIP re-REGISTER so the proxy flushes the held INVITE to this socket
             sipEngine.markNeedsReconnect()
-            val active = repository.accounts.first().let { list ->
-                list.firstOrNull { it.isActive } ?: list.firstOrNull()
-            }
             if (active != null) {
                 scope.launch {
                     registerAccount(active, silent = true)
@@ -1632,15 +1692,23 @@ class SipCallManager private constructor(private val appContext: Context) {
             }
 
             // Safety cleanup if no real SIP INVITE arrives within 22 seconds
-            val wakeId = activePushWakeCallId
             pushWakeTimeoutJob?.cancel()
             pushWakeTimeoutJob = scope.launch {
                 delay(22_000L)
-                if (activePushWakeCallId == wakeId && pendingIncomingInvite == null && activeDialog == null) {
+                if (activePushWakeCallId == wakeCallId && pendingIncomingInvite == null && activeDialog == null) {
+                    val exitBg = incomingStartedInBackground
+                    incomingStartedInBackground = false
                     activePushWakeCallId = null
-                    notificationHelper.cancelIncomingCallForId(wakeId)
+                    pushWakeAnswerRequested = false
+                    notificationHelper.cancelIncomingCallForId(wakeCallId)
                     tonePlayer.stopAllCallTones()
+                    if (_activeCall.value.phase == CallPhase.INCOMING || _activeCall.value.phase == CallPhase.CONNECTING) {
+                        _activeCall.value = ActiveCallState()
+                    }
                     stopCallForegroundService()
+                    if (exitBg) {
+                        _exitToBackgroundEvents.tryEmit(Unit)
+                    }
                     appendSipTrace("FCM WAKE timeout (no INVITE received)")
                 }
             }
@@ -1666,10 +1734,19 @@ class SipCallManager private constructor(private val appContext: Context) {
                 pushWakeTimeoutJob = null
                 val oldWakeId = activePushWakeCallId
                 activePushWakeCallId = null
+                pushWakeAnswerRequested = false
                 notificationHelper.cancelIncomingCallForId(oldWakeId)
                 tonePlayer.stopAllCallTones()
                 if (pending == null && activeDialog == null) {
+                    val exitBg = incomingStartedInBackground
+                    incomingStartedInBackground = false
+                    if (_activeCall.value.phase == CallPhase.INCOMING || _activeCall.value.phase == CallPhase.CONNECTING) {
+                        _activeCall.value = ActiveCallState()
+                    }
                     stopCallForegroundService()
+                    if (exitBg) {
+                        _exitToBackgroundEvents.tryEmit(Unit)
+                    }
                 }
                 appendSipTrace("FCM CANCEL -> dismissed wake alert")
             } else if (pending != null && (callId.isBlank() || normalizeCallId(pending.callId) == normalizeCallId(callId))) {
@@ -1689,8 +1766,8 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     /**
      * Switches an active incoming call to the full-screen UI cleanly:
-     * swaps out the heads-up notification for the non-peeking IMPORTANCE_DEFAULT ringing channel
-     * so no banner floats over IncomingCallScreen while SystemUI continues playing the real ringtone.
+     * swaps out the heads-up notification for the non-peeking status channel
+     * so no banner floats over IncomingCallScreen while PhoneTonePlayer continues ringing.
      */
     fun showIncomingCallFullScreen() {
         val curr = _activeCall.value
@@ -1698,41 +1775,43 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (!curr.showFullScreenIncoming) {
             _activeCall.update { it.copy(showFullScreenIncoming = true) }
         }
-        if (pendingIncomingInvite != null) {
+        if (pendingIncomingInvite != null || activePushWakeCallId != null) {
             onIncomingFullScreenShown()
         }
     }
 
     fun onIncomingFullScreenShown() {
-        val pending = pendingIncomingInvite ?: return
+        val pending = pendingIncomingInvite
+        val targetCallId = pending?.callId ?: activePushWakeCallId ?: return
         val curr = _activeCall.value
-        if (curr.phase != CallPhase.INCOMING || !isInviteStillActive(pending.callId)) return
-        if (normalizeCallId(lastSwappedCallId) == normalizeCallId(pending.callId)) return
-        lastSwappedCallId = pending.callId
+        if (curr.phase != CallPhase.INCOMING) return
+        if (pending != null && !isInviteStillActive(pending.callId)) return
+        if (normalizeCallId(lastSwappedCallId) == normalizeCallId(targetCallId)) return
+        lastSwappedCallId = targetCallId
         if (notificationHelper.canPostNotifications()) {
             notificationHelper.replaceWithSilentFullScreenNotification(
                 callerName = curr.displayName.ifBlank { curr.phoneNumber },
                 callerNumber = curr.phoneNumber,
                 accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
                 isLikelySpam = curr.isLikelySpam,
-                callId = pending.callId
+                callId = targetCallId
             )
         }
-        val targetCallId = pending.callId
         scope.launch {
             val prefs = prefsRepo.preferences.first()
-            if (isInviteStillActive(targetCallId)) {
+            val stillValid = if (pending != null) isInviteStillActive(targetCallId) else _activeCall.value.phase == CallPhase.INCOMING
+            if (stillValid) {
                 tonePlayer.startIncomingRingtone(
                     vibrateEnabled = prefs.vibrateOnRing,
                     callId = targetCallId,
-                    customRingtoneUri = resolveIncomingRingtoneUri(prefs, pending.callerNumber)
+                    customRingtoneUri = resolveIncomingRingtoneUri(prefs, curr.phoneNumber)
                 )
             }
         }
     }
 
     @SuppressLint("InvalidWakeLockTag")
-    private fun wakeScreenAndBringUiToFront(wakeDisplay: Boolean) {
+    private fun wakeScreenAndBringUiToFront(wakeDisplay: Boolean, allowDirectStart: Boolean = true) {
         if (wakeDisplay) {
             // Wake locked/sleeping display briefly so the full-screen incoming call UI appears immediately
             runCatching {
@@ -1748,11 +1827,9 @@ class SipCallManager private constructor(private val appContext: Context) {
             }
         }
 
-        val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
-
-        // Launch full-screen call UI directly when foregrounded or full-screen intent is permitted.
-        // fullScreenIntent on the notification remains the guaranteed system backup on Android 14+.
-        if (isAppInForeground || canFullScreen) {
+        // Launch full-screen call UI directly when foregrounded or permitted;
+        // IMPORTANCE_HIGH notification fullScreenIntent acts simultaneously as system-guaranteed lockscreen trigger.
+        if (allowDirectStart) {
             runCatching {
                 val intent = Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -2268,7 +2345,17 @@ class SipCallManager private constructor(private val appContext: Context) {
             runCatching { telecomCall.answer(android.telecom.VideoProfile.STATE_AUDIO_ONLY) }
             return
         }
-        val invite = pendingIncomingInvite ?: return
+        val invite = pendingIncomingInvite
+        if (invite == null) {
+            val wakeId = activePushWakeCallId
+            if (wakeId != null && _activeCall.value.phase == CallPhase.INCOMING) {
+                pushWakeAnswerRequested = true
+                tonePlayer.stopIncomingRingtone()
+                notificationHelper.cancelIncomingCallNotification()
+                _activeCall.update { it.copy(phase = CallPhase.CONNECTING, statusText = "Connecting…") }
+            }
+            return
+        }
         if (sipEngine.isCallCancelled(invite.callId) ||
             isRecentId(recentlyCancelledIds, invite.callId) ||
             isRecentId(recentlyDeclinedIds, invite.callId)
@@ -2437,6 +2524,17 @@ class SipCallManager private constructor(private val appContext: Context) {
         autoAnswerJob = null
         answeringCallId = null
         lastSwappedCallId = null
+        pushWakeTimeoutJob?.cancel()
+        pushWakeTimeoutJob = null
+        val wakeId = activePushWakeCallId
+        activePushWakeCallId = null
+        pushWakeAnswerRequested = false
+        if (wakeId != null && !wakeId.startsWith("fcm_")) {
+            markRecentId(recentlyDeclinedIds, wakeId)
+            sipEngine.markCallCancelled(wakeId)
+            tonePlayer.cancelRingForCall(wakeId)
+            notificationHelper.cancelIncomingCallForId(wakeId)
+        }
         val invite = pendingIncomingInvite
         pendingIncomingInvite = null
         if (invite != null) {

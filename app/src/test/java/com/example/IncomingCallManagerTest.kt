@@ -270,4 +270,33 @@ class IncomingCallManagerTest {
             serverSock.close()
         }
     }
+
+    @Test
+    fun incomingNotificationChannelIsHighImportanceWithSoundAndFullScreenIntent() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        val helper = com.example.sip.CallNotificationHelper(context)
+        val channel = nm.getNotificationChannel(com.example.sip.CallNotificationHelper.CHANNEL_INCOMING_CALLS_ID)
+        assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertTrue("Incoming channel must have non-null sound URI for OEM heads-up popup", channel.sound != null)
+        assertEquals(android.app.Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
+
+        val shadowApp = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        shadowApp.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        helper.showIncomingCallNotification(
+            callerName = "Rahim",
+            callerNumber = "01712345678",
+            accountLabel = "1001",
+            headsUpWithRingtone = true,
+            attachFullScreenIntent = true,
+            callId = "notif-test-1"
+        )
+        val posted = org.robolectric.Shadows.shadowOf(nm).allNotifications
+            .firstOrNull { it.channelId == com.example.sip.CallNotificationHelper.CHANNEL_INCOMING_CALLS_ID }
+        assertTrue("Expected high-importance incoming call notification posted", posted != null)
+        assertTrue("Incoming notification must attach fullScreenIntent", posted!!.fullScreenIntent != null)
+        assertEquals(android.app.Notification.CATEGORY_CALL, posted.category)
+        helper.cancelIncomingCallForId("notif-test-1")
+    }
 }
