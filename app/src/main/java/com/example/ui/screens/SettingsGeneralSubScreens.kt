@@ -358,56 +358,13 @@ internal fun BlockedNumbersSubScreen(
 }
 
 @Composable
-internal fun CallingAccountsSubScreen(
+internal fun VoipCodecSubScreen(
     preferences: AppPreferences,
     activeAccount: SipAccountEntity?,
-    hasFullScreenIntentPermission: Boolean,
-    hasNotificationPermission: Boolean,
-    isBatteryUnrestricted: Boolean,
-    hasOpenedBatterySettings: Boolean,
-    hasConfirmedBackgroundPopup: Boolean,
-    isDefaultDialer: Boolean,
-    serviceStatus: String,
-    sipTraceLog: List<String>,
-    isCheckingUpdate: Boolean,
-    playingStatusPrompt: CallStatusPromptType?,
-    onCheckUpdate: () -> Unit,
-    onRequestDefaultDialer: () -> Unit,
-    onRequestFullScreenIntentPermission: () -> Unit,
-    onOpenBackgroundPopupSettings: () -> Unit,
-    onOpenBatterySettings: () -> Unit,
-    onRequestNotificationPermission: () -> Unit,
-    onReconnectSip: () -> Unit,
-    onCurrencyChange: (String) -> Unit,
     onCodecChange: (String) -> Unit,
-    onLowData2gToggle: (Boolean) -> Unit,
-    onSwitchedOffModeToggle: (Boolean) -> Unit,
-    onCallWaitingToggle: (Boolean) -> Unit,
-    onCallStatusVoicePromptsToggle: (Boolean) -> Unit,
-    onToggleStatusPromptPreview: (CallStatusPromptType) -> Unit,
-    onAutoAnswerSecondsChange: (Int) -> Unit,
-    onAutoRedialBusyToggle: (Boolean) -> Unit,
-    onAutoRouteBluetoothToggle: (Boolean) -> Unit,
-    onHapticDialpadToggle: (Boolean) -> Unit,
-    onSaveQuickResponses: (List<String>) -> Unit,
-    onSetSpeedDial: (Int, String) -> Unit,
-    onVoicemailNumberChange: (String) -> Unit,
-    onAssistedDialingToggle: (Boolean) -> Unit,
-    onCountryCodeChange: (String) -> Unit,
-    onEmergencyDial: (String) -> Unit,
-    onNearbyPlacesSearch: (String) -> Unit,
-    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    var showQuickRepliesDialog by remember { mutableStateOf(false) }
-    var showSpeedDialDialog by remember { mutableStateOf(false) }
-    var showVoicemailDialog by remember { mutableStateOf(false) }
-    var showAssistedDialog by remember { mutableStateOf(false) }
-    var showNearbyDialog by remember { mutableStateOf(false) }
-    var showEmergencyDialog by remember { mutableStateOf(false) }
     val codecs = listOf("AUTO" to "Auto", "PCMU" to "G.711u", "PCMA" to "G.711a")
-    val currencies = listOf("৳" to "BDT (৳)", "$" to "USD ($)", "€" to "EUR (€)")
 
     LazyColumn(
         modifier = modifier,
@@ -417,17 +374,29 @@ internal fun CallingAccountsSubScreen(
         if (activeAccount != null) {
             item {
                 SettingsCardBlock {
-                    Text("Active SIP account", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Active SIP account",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(activeAccount.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(activeAccount.sipUri, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        activeAccount.sipUri,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
         item {
             SettingsCardBlock {
-                Text("Preferred VoIP Codec", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Preferred VoIP Codec",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -450,315 +419,79 @@ internal fun CallingAccountsSubScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("Display Currency", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    currencies.forEach { (sym, label) ->
-                        val selected = preferences.currencySymbol == sym
-                        Surface(
-                            onClick = { onCurrencyChange(sym) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
             }
         }
-        item {
-            SettingsSwitchCard(
-                title = "Low Data / 2G Voice Mode",
-                subtitle = if (preferences.lowData2gMode) {
-                    "Always On • 40ms framing & deeper jitter buffer"
-                } else {
-                    "Auto • Turns on automatically on weak networks"
-                },
-                checked = preferences.lowData2gMode,
-                onCheckedChange = onLowData2gToggle
-            )
-        }
-        item {
-            SettingsSwitchCard(
-                title = "Switched off mode",
-                subtitle = "Unregister from SIP server so callers hear your phone is switched off",
-                checked = preferences.switchedOffMode,
-                onCheckedChange = onSwitchedOffModeToggle
-            )
-        }
-        item {
-            SettingsSwitchCard(
-                title = "Call waiting",
-                subtitle = "Alert you and signal callers when you are on another call",
-                checked = preferences.callWaitingEnabled,
-                onCheckedChange = onCallWaitingToggle
-            )
-        }
-        item {
-            SettingsSwitchCard(
-                icon = Icons.Filled.RecordVoiceOver,
-                title = "Call status voice prompts",
-                subtitle = "Speak Bengali & English voice notice when busy, waiting or switched off",
-                checked = preferences.callStatusVoicePromptsEnabled,
-                onCheckedChange = onCallStatusVoicePromptsToggle
-            )
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CallStatusPromptType.entries.forEach { promptType ->
-                    CallStatusPromptPreviewCard(
-                        promptType = promptType,
-                        isPlaying = playingStatusPrompt == promptType,
-                        onTogglePlay = { onToggleStatusPromptPreview(promptType) }
-                    )
-                }
-            }
-        }
-        item {
-            SettingsSwitchCard(
-                icon = Icons.Filled.BluetoothAudio,
-                title = "Auto-route Bluetooth audio",
-                subtitle = "Send call audio straight to connected headsets or car audio",
-                checked = preferences.autoRouteBluetooth,
-                onCheckedChange = onAutoRouteBluetoothToggle
-            )
-        }
-        item {
-            SettingsSwitchCard(
-                icon = Icons.Filled.Repeat,
-                title = "Auto-redial on busy",
-                subtitle = "Retry once automatically after 3s if line returns busy",
-                checked = preferences.autoRedialOnBusy,
-                onCheckedChange = onAutoRedialBusyToggle
-            )
-        }
-        item {
-            SettingsSwitchCard(
-                title = "Dialpad haptics",
-                subtitle = "Tactile vibration feedback when dialing keys",
-                checked = preferences.hapticDialpad,
-                onCheckedChange = onHapticDialpadToggle
-            )
-        }
-        item {
-            SettingsCardBlock {
-                Text("Auto-answer incoming calls", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AutoAnswerOptions.forEach { (sec, label) ->
-                        val selected = preferences.autoAnswerSeconds == sec
-                        Surface(
-                            onClick = { onAutoAnswerSecondsChange(sec) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            SettingsCardBlock {
-                SettingsActionInnerRow(Icons.Filled.ChatBubbleOutline, "Quick responses", "${preferences.quickResponses.size} SMS replies for incoming calls") { showQuickRepliesDialog = true }
-                SettingsActionInnerRow(Icons.Filled.Speed, "Speed dial (Keys 2–9)", if (preferences.speedDialMap.isEmpty()) "Tap to assign quick dial keys" else "${preferences.speedDialMap.size} keys assigned") { showSpeedDialDialog = true }
-                SettingsActionInnerRow(Icons.Filled.Voicemail, "Voicemail extension", "Long-press 1 dials ${preferences.voicemailNumber.ifBlank { "*97" }}") { showVoicemailDialog = true }
-                SettingsActionInnerRow(Icons.Filled.Public, "Assisted dialing", if (preferences.assistedDialingEnabled) "On • Prefix ${preferences.defaultCountryCode}" else "Off • Keep numbers as-is") { showAssistedDialog = true }
-                SettingsActionInnerRow(Icons.Filled.LocationOn, "Nearby places search", "Find nearby shops, banks or services") { showNearbyDialog = true }
-                SettingsActionInnerRow(Icons.Filled.Emergency, "Emergency calling", "Quick-open system dialer for 999 / 112 / 911", tint = MissedRed) { showEmergencyDialog = true }
-            }
-        }
+    }
+}
+
+@Composable
+internal fun PermissionsDisplaySubScreen(
+    hasFullScreenIntentPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    isBatteryUnrestricted: Boolean,
+    hasOpenedBatterySettings: Boolean,
+    hasConfirmedBackgroundPopup: Boolean,
+    isDefaultDialer: Boolean,
+    onRequestDefaultDialer: () -> Unit,
+    onRequestFullScreenIntentPermission: () -> Unit,
+    onOpenBackgroundPopupSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         item {
             SettingsSectionLabel("Background & Call Display")
             Spacer(Modifier.height(6.dp))
             SettingsCardBlock {
-                PermStatusRow("Default phone app", if (isDefaultDialer) "Dial Sip is default" else "Tap to set as default", isDefaultDialer, "Default", true, onRequestDefaultDialer)
-                PermStatusRow("Full-screen call alerts", if (hasFullScreenIntentPermission) "Alerts wake screen" else "Tap to allow full-screen", hasFullScreenIntentPermission, "Allowed", false, onRequestFullScreenIntentPermission)
-                PermStatusRow("Display over other apps", if (hasConfirmedBackgroundPopup) "Popup over background active" else "Tap to enable overlay", hasConfirmedBackgroundPopup, "Allowed", false, onOpenBackgroundPopupSettings)
-                PermStatusRow("Call notifications", if (hasNotificationPermission) "Notifications allowed" else "Tap to enable alerts", hasNotificationPermission, "Allowed", false, onRequestNotificationPermission)
-                PermStatusRow("Unrestricted battery", if (isBatteryUnrestricted) "Unrestricted background" else if (hasOpenedBatterySettings) "Select Unrestricted" else "Tap to optimize", isBatteryUnrestricted, "Active", true, onOpenBatterySettings)
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                val isOnline = serviceStatus.startsWith("Online")
-                val isOff = serviceStatus.startsWith("Switched off") || preferences.switchedOffMode
-                val dotColor = if (isOnline) EmeraldPrimary else if (isOff || serviceStatus.startsWith("Offline") || serviceStatus.startsWith("Auth")) MissedRed else HoldAmber
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isOff, onClick = onReconnectSip)
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Background SIP listener", style = MaterialTheme.typography.bodyMedium)
-                        Text(serviceStatus.ifBlank { "Ready" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!isOnline) {
-                            Text(if (isOff) "Switched off" else "Reconnect", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = dotColor)
-                        }
-                        Box(modifier = Modifier.size(9.dp).background(dotColor, CircleShape))
-                    }
-                }
-                if (sipTraceLog.isNotEmpty()) {
-                    var showTrace by remember { mutableStateOf(false) }
-                    TextButton(onClick = { showTrace = !showTrace }) {
-                        Text(if (showTrace) "Hide SIP log (${sipTraceLog.size})" else "View SIP event log (${sipTraceLog.size})")
-                    }
-                    if (showTrace) {
-                        sipTraceLog.forEach { entry ->
-                            Text(entry, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                PermStatusRow(
+                    "Default phone app",
+                    if (isDefaultDialer) "Dial Sip is default" else "Tap to set as default",
+                    isDefaultDialer,
+                    "Default",
+                    true,
+                    onRequestDefaultDialer
+                )
+                PermStatusRow(
+                    "Full-screen call alerts",
+                    if (hasFullScreenIntentPermission) "Alerts wake screen" else "Tap to allow full-screen",
+                    hasFullScreenIntentPermission,
+                    "Allowed",
+                    false,
+                    onRequestFullScreenIntentPermission
+                )
+                PermStatusRow(
+                    "Display over other apps",
+                    if (hasConfirmedBackgroundPopup) "Popup over background active" else "Tap to enable overlay",
+                    hasConfirmedBackgroundPopup,
+                    "Allowed",
+                    false,
+                    onOpenBackgroundPopupSettings
+                )
+                PermStatusRow(
+                    "Call notifications",
+                    if (hasNotificationPermission) "Notifications allowed" else "Tap to enable alerts",
+                    hasNotificationPermission,
+                    "Allowed",
+                    false,
+                    onRequestNotificationPermission
+                )
+                PermStatusRow(
+                    "Unrestricted battery",
+                    if (isBatteryUnrestricted) "Unrestricted background"
+                    else if (hasOpenedBatterySettings) "Select Unrestricted"
+                    else "Tap to optimize",
+                    isBatteryUnrestricted,
+                    "Active",
+                    true,
+                    onOpenBatterySettings
+                )
             }
         }
-        item {
-            SettingsCardBlock {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isCheckingUpdate, onClick = onCheckUpdate)
-                        .padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("App Updates", style = MaterialTheme.typography.bodyLarge)
-                        Text("Dial Sip v${com.example.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Surface(
-                        onClick = onCheckUpdate,
-                        enabled = !isCheckingUpdate,
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (isCheckingUpdate) CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp)
-                            Text(if (isCheckingUpdate) "Checking…" else "Check", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                    }
-                }
-                SettingsActionInnerRow(Icons.Filled.Call, "Default phone & apps", "Manage system default calling app settings") {
-                    openSystemSettingsIntent(context, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, onNotify)
-                }
-            }
-        }
-    }
-
-    if (showQuickRepliesDialog) {
-        val items = remember { mutableStateListOf<String>().apply { addAll(preferences.quickResponses.take(6)) } }
-        AlertDialog(
-            onDismissRequest = { showQuickRepliesDialog = false },
-            title = { Text("Quick responses") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items.forEachIndexed { idx, value ->
-                        OutlinedTextField(value = value, onValueChange = { items[idx] = it }, label = { Text("Reply ${idx + 1}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            },
-            confirmButton = { Button(onClick = { onSaveQuickResponses(items.toList()); showQuickRepliesDialog = false }) { Text(stringResource(R.string.action_save)) } },
-            dismissButton = { TextButton(onClick = { showQuickRepliesDialog = false }) { Text(stringResource(R.string.action_cancel)) } }
-        )
-    }
-    if (showSpeedDialDialog) {
-        AlertDialog(
-            onDismissRequest = { showSpeedDialDialog = false },
-            title = { Text("Speed dial (Keys 2–9)") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (2..9).forEach { digit ->
-                        var v by remember(preferences.speedDialMap[digit]) { mutableStateOf(preferences.speedDialMap[digit].orEmpty()) }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("#$digit", fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp))
-                            OutlinedTextField(value = v, onValueChange = { v = it }, placeholder = { Text("Unassigned") }, singleLine = true, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { onSetSpeedDial(digit, v.trim()) }) { Text("Set") }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSpeedDialDialog = false }) { Text("Done") } }
-        )
-    }
-    if (showVoicemailDialog) {
-        var value by remember { mutableStateOf(preferences.voicemailNumber.ifBlank { "*97" }) }
-        AlertDialog(
-            onDismissRequest = { showVoicemailDialog = false },
-            title = { Text("Voicemail extension") },
-            text = { OutlinedTextField(value = value, onValueChange = { value = it }, label = { Text("Extension (e.g. *97)") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-            confirmButton = { Button(onClick = { onVoicemailNumberChange(value.trim().ifEmpty { "*97" }); showVoicemailDialog = false }) { Text(stringResource(R.string.action_save)) } },
-            dismissButton = { TextButton(onClick = { showVoicemailDialog = false }) { Text(stringResource(R.string.action_cancel)) } }
-        )
-    }
-    if (showAssistedDialog) {
-        var enabled by remember { mutableStateOf(preferences.assistedDialingEnabled) }
-        var code by remember { mutableStateOf(preferences.defaultCountryCode.ifBlank { "+880" }) }
-        AlertDialog(
-            onDismissRequest = { showAssistedDialog = false },
-            title = { Text("Assisted dialing") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth().clickable { enabled = !enabled }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto-add country code")
-                        Switch(checked = enabled, onCheckedChange = { enabled = it })
-                    }
-                    OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Default country code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = { Button(onClick = { onAssistedDialingToggle(enabled); onCountryCodeChange(code); showAssistedDialog = false }) { Text(stringResource(R.string.action_save)) } },
-            dismissButton = { TextButton(onClick = { showAssistedDialog = false }) { Text(stringResource(R.string.action_cancel)) } }
-        )
-    }
-    if (showNearbyDialog) {
-        var q by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNearbyDialog = false },
-            title = { Text("Nearby places search") },
-            text = { OutlinedTextField(value = q, onValueChange = { q = it }, label = { Text("Hospital, bank, pharmacy...") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-            confirmButton = { Button(onClick = { if (q.isNotBlank()) { showNearbyDialog = false; onNearbyPlacesSearch(q.trim()) } }, enabled = q.isNotBlank()) { Text("Search") } },
-            dismissButton = { TextButton(onClick = { showNearbyDialog = false }) { Text(stringResource(R.string.action_cancel)) } }
-        )
-    }
-    if (showEmergencyDialog) {
-        AlertDialog(
-            onDismissRequest = { showEmergencyDialog = false },
-            title = { Text("Emergency calling") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("999" to "Bangladesh Emergency", "112" to "International Emergency", "911" to "North America Emergency").forEach { (num, lbl) ->
-                        Surface(onClick = { showEmergencyDialog = false; onEmergencyDial(num) }, shape = RoundedCornerShape(12.dp), color = MissedRed.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(lbl); Text(num, fontWeight = FontWeight.Bold, color = MissedRed)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showEmergencyDialog = false }) { Text("Close") } }
-        )
     }
 }
 

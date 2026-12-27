@@ -299,7 +299,7 @@ fun RecentsScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(54.dp)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(

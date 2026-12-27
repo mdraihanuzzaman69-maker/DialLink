@@ -133,28 +133,38 @@ fun DialpadScreen(
                 .fillMaxWidth()
         )
 
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            thickness = 1.dp
-        )
+        val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+        val sheetBg = if (isLight) com.example.ui.theme.LightKeypadSheet else MaterialTheme.colorScheme.background
 
-        // Clean flat Google Phone Material 3 Expressive Dialpad bottom area
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            DialpadDisplayRow(
-                dialedNumber = dialedNumber,
-                accounts = accounts,
-                onSetNumber = onSetNumber,
-                onBackspace = onBackspace,
-                onClearNumber = onClearNumber,
-                onSimCall = ::triggerSimCall,
-                onSelectAccount = onSelectAccount,
-                onOpenAddAccount = onOpenAddAccount
+        if (!isLight) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                thickness = 1.dp
             )
+        }
+
+        // Google Phone Material 3 Expressive Dialpad bottom area
+        Surface(
+            shape = if (isLight) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else RoundedCornerShape(0.dp),
+            color = sheetBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (isLight) 10.dp else 6.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                DialpadDisplayRow(
+                    dialedNumber = dialedNumber,
+                    accounts = accounts,
+                    onSetNumber = onSetNumber,
+                    onBackspace = onBackspace,
+                    onClearNumber = onClearNumber,
+                    onSimCall = ::triggerSimCall,
+                    onSelectAccount = onSelectAccount,
+                    onOpenAddAccount = onOpenAddAccount
+                )
 
             Spacer(modifier = Modifier.height(6.dp))
 
@@ -180,13 +190,15 @@ fun DialpadScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            DialpadCallRow(
-                hasNumber = dialedNumber.isNotBlank(),
-                hasActiveAccount = activeAccount != null,
-                simCount = availableSims.size,
-                onSipCall = { onSipCall(dialedNumber, null) },
-                onSimCall = ::triggerSimCall
-            )
+                DialpadCallRow(
+                    hasNumber = dialedNumber.isNotBlank(),
+                    hasActiveAccount = activeAccount != null,
+                    simCount = availableSims.size,
+                    isLight = isLight,
+                    onSipCall = { onSipCall(dialedNumber, null) },
+                    onSimCall = ::triggerSimCall
+                )
+            }
         }
     }
 
@@ -556,7 +568,8 @@ private fun DialpadKeysGrid(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val keyBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
+    val keyBg = if (isLight) Color.White else MaterialTheme.colorScheme.surfaceContainerHigh
     val keyText = MaterialTheme.colorScheme.onSurface
     val subText = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -656,6 +669,7 @@ private fun DialpadCallRow(
     hasNumber: Boolean,
     hasActiveAccount: Boolean,
     simCount: Int,
+    isLight: Boolean = false,
     onSipCall: () -> Unit,
     onSimCall: () -> Unit
 ) {
@@ -667,15 +681,15 @@ private fun DialpadCallRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Compact centered Call pill (vibrant green when number entered, calm tonal pill when empty)
+        // Compact centered Call pill (emerald green on light theme / active number)
         Surface(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onSipCall()
             },
             shape = CircleShape,
-            color = if (hasNumber) GoogleCallGreen else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (hasNumber) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (hasNumber || isLight) GoogleCallGreen else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (hasNumber || isLight) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .widthIn(min = 132.dp)
                 .height(54.dp)

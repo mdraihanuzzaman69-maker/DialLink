@@ -172,11 +172,12 @@ fun ContactsScreen(
 
             // Full-width pill "Create new contact" button (matching reference)
             item(key = "create_new_contact_row", contentType = "action") {
+                val isLight = MaterialTheme.colorScheme.background.red > 0.5f
                 Surface(
                     onClick = onOpenNewContact,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = if (isLight) com.example.ui.theme.LightCharcoalAccent else MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = if (isLight) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)

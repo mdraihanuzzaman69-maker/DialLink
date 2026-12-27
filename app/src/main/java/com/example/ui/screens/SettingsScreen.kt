@@ -25,12 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ScreenRotation
@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,7 +86,8 @@ enum class SettingsSubRoute(val title: String) {
     CALLER_ID_SPAM("Caller ID & spam"),
     ACCESSIBILITY("Accessibility"),
     BLOCKED_NUMBERS("Blocked numbers"),
-    CALLING_ACCOUNTS("Calling accounts"),
+    VOIP_CODEC("VoIP & Codec"),
+    PERMISSIONS_DISPLAY("Permissions & Display"),
     CALL_RECORDING("Call recording"),
     DISPLAY_OPTIONS("Display options"),
     INCOMING_CALL_GESTURE("Incoming call gesture"),
@@ -93,8 +95,7 @@ enum class SettingsSubRoute(val title: String) {
     CONTACT_RINGTONES("Contact ringtones"),
     CALLING_CARD("Calling card"),
     CALLER_ID_ANNOUNCEMENT("Caller ID announcement"),
-    FLIP_TO_SILENCE("Flip To Silence"),
-    LIVE_BALANCE_CDR("Live Balance & Recent CDR")
+    FLIP_TO_SILENCE("Flip To Silence")
 }
 
 internal val SettingsBadgeBlue = Color(0xFF1557B0)
@@ -240,6 +241,8 @@ fun SettingsScreen(
             SettingsSubRoute.MAIN -> SettingsMainList(
                 preferences = preferences,
                 activeAccount = activeAccount,
+                isCheckingUpdate = isCheckingUpdate,
+                onCheckUpdate = onCheckUpdate,
                 onSelectRoute = { currentRoute = it },
                 modifier = contentModifier
             )
@@ -266,45 +269,24 @@ fun SettingsScreen(
                 onUnblockNumber = onUnblockNumber,
                 modifier = contentModifier
             )
-            SettingsSubRoute.CALLING_ACCOUNTS -> CallingAccountsSubScreen(
+            SettingsSubRoute.VOIP_CODEC -> VoipCodecSubScreen(
                 preferences = preferences,
                 activeAccount = activeAccount,
+                onCodecChange = onCodecChange,
+                modifier = contentModifier
+            )
+            SettingsSubRoute.PERMISSIONS_DISPLAY -> PermissionsDisplaySubScreen(
                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                 hasNotificationPermission = hasNotificationPermission,
                 isBatteryUnrestricted = isBatteryUnrestricted,
                 hasOpenedBatterySettings = hasOpenedBatterySettings,
                 hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                 isDefaultDialer = isDefaultDialer,
-                serviceStatus = serviceStatus,
-                sipTraceLog = sipTraceLog,
-                isCheckingUpdate = isCheckingUpdate,
-                playingStatusPrompt = playingStatusPrompt,
-                onCheckUpdate = onCheckUpdate,
                 onRequestDefaultDialer = onRequestDefaultDialer,
                 onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
                 onOpenBackgroundPopupSettings = onOpenBackgroundPopupSettings,
                 onOpenBatterySettings = onOpenBatterySettings,
                 onRequestNotificationPermission = onRequestNotificationPermission,
-                onReconnectSip = onReconnectSip,
-                onCurrencyChange = onCurrencyChange,
-                onCodecChange = onCodecChange,
-                onLowData2gToggle = onLowData2gToggle,
-                onSwitchedOffModeToggle = onSwitchedOffModeToggle,
-                onCallWaitingToggle = onCallWaitingToggle,
-                onCallStatusVoicePromptsToggle = onCallStatusVoicePromptsToggle,
-                onToggleStatusPromptPreview = onToggleStatusPromptPreview,
-                onAutoAnswerSecondsChange = onAutoAnswerSecondsChange,
-                onAutoRedialBusyToggle = onAutoRedialBusyToggle,
-                onAutoRouteBluetoothToggle = onAutoRouteBluetoothToggle,
-                onHapticDialpadToggle = onHapticDialpadToggle,
-                onSaveQuickResponses = onSaveQuickResponses,
-                onSetSpeedDial = onSetSpeedDial,
-                onVoicemailNumberChange = onVoicemailNumberChange,
-                onAssistedDialingToggle = onAssistedDialingToggle,
-                onCountryCodeChange = onCountryCodeChange,
-                onEmergencyDial = onEmergencyDial,
-                onNearbyPlacesSearch = onNearbyPlacesSearch,
-                onNotify = onNotify,
                 modifier = contentModifier
             )
             SettingsSubRoute.CALL_RECORDING -> CallRecordingSubScreen(
@@ -364,18 +346,6 @@ fun SettingsScreen(
                 onToggle = onFlipToSilenceToggle,
                 modifier = contentModifier
             )
-            SettingsSubRoute.LIVE_BALANCE_CDR -> LiveBalanceCdrSubScreen(
-                preferences = preferences,
-                activeAccount = activeAccount,
-                callLogs = callLogs,
-                remoteCdrRows = remoteCdrRows,
-                isSyncing = activeAccount?.let { syncingBalanceIds.contains(it.id) } ?: false,
-                onSyncCdr = onSyncCdr,
-                onCdrRowClick = onCdrRowClick,
-                onMissedReminderMinutesChange = onMissedReminderMinutesChange,
-                onOpenExternalUrl = onOpenExternalUrl,
-                modifier = contentModifier
-            )
         }
     }
 }
@@ -384,6 +354,8 @@ fun SettingsScreen(
 private fun SettingsMainList(
     preferences: AppPreferences,
     activeAccount: SipAccountEntity?,
+    isCheckingUpdate: Boolean,
+    onCheckUpdate: () -> Unit,
     onSelectRoute: (SettingsSubRoute) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -475,13 +447,26 @@ private fun SettingsMainList(
                 testTag = "settings_row_blocked_numbers"
             )
         }
-        item(key = "row_calling_accounts") {
+        item(key = "row_voip_codec") {
             SettingsMainRow(
-                icon = Icons.Filled.Call,
-                title = "Calling accounts",
-                subtitle = callingAccountSubtitle,
-                onClick = { onSelectRoute(SettingsSubRoute.CALLING_ACCOUNTS) },
-                testTag = "settings_row_calling_accounts"
+                icon = Icons.Filled.GraphicEq,
+                title = "VoIP & Codec",
+                subtitle = if (activeAccount != null) {
+                    "${activeAccount.label} • Codec ${preferences.defaultCodec}"
+                } else {
+                    "Preferred VoIP Codec: ${preferences.defaultCodec}"
+                },
+                onClick = { onSelectRoute(SettingsSubRoute.VOIP_CODEC) },
+                testTag = "settings_row_voip_codec"
+            )
+        }
+        item(key = "row_permissions_display") {
+            SettingsMainRow(
+                icon = Icons.Filled.AdminPanelSettings,
+                title = "Background & Call Display",
+                subtitle = "Default phone, alerts, overlay & battery",
+                onClick = { onSelectRoute(SettingsSubRoute.PERMISSIONS_DISPLAY) },
+                testTag = "settings_row_permissions_display"
             )
         }
         item(key = "row_call_recording") {
@@ -566,18 +551,58 @@ private fun SettingsMainList(
             )
         }
 
-        item(key = "sec_account_support") {
+        item(key = "row_app_updates") {
             Spacer(Modifier.height(4.dp))
-            SettingsSectionLabel("Account & Support")
-        }
-        item(key = "row_live_balance_cdr") {
-            SettingsMainRow(
-                icon = Icons.Filled.AccountBalanceWallet,
-                title = "Live Balance & Recent CDR",
-                subtitle = cdrSubtitle,
-                onClick = { onSelectRoute(SettingsSubRoute.LIVE_BALANCE_CDR) },
-                testTag = "settings_row_live_balance_cdr"
-            )
+            SettingsCardBlock {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isCheckingUpdate, onClick = onCheckUpdate)
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "App Updates",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Dial Sip v${com.example.BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        onClick = onCheckUpdate,
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.6.dp
+                                )
+                            }
+                            Text(
+                                text = if (isCheckingUpdate) "Checking…" else "Check",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

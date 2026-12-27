@@ -17,11 +17,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service keeping DialLink's SIP socket registered and listening for incoming
- * calls even when the user leaves the app or locks their screen.
+ * Call-only foreground service (phoneCall type).
+ * Runs ONLY while an incoming call is ringing or an active/outgoing call is in progress,
+ * and stops immediately when the call ends so Dial Sip does NOT appear in Android's
+ * system "Active apps" panel when idle.
  */
 class SipForegroundService : Service() {
     companion object {
+        const val ACTION_START_CALL = "com.example.sip.ACTION_START_CALL"
+        const val ACTION_STOP_CALL = "com.example.sip.ACTION_STOP_CALL"
         const val ACTION_START = "com.example.sip.ACTION_START"
         const val ACTION_STOP = "com.example.sip.ACTION_STOP"
         const val ACTION_KEEPALIVE_TICK = "com.example.sip.ACTION_KEEPALIVE_TICK"
@@ -38,67 +42,93 @@ class SipForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         callManager = SipCallManager.getInstance(applicationContext)
-        acquireLocks()
         serviceScope.launch {
-            callManager.serviceStatus.collectLatest { status ->
-                if (isForegroundStarted) {
-                    val nm = getSystemService(android.app.NotificationManager::class.java)
-                    nm?.notify(
-                        CallNotificationHelper.SERVICE_NOTIFICATION_ID,
-                        callManager.notificationHelper.buildServiceNotification(status)
-                    )
+            callManager.activeCall.collectLatest { state ->
+                if (isForegroundStarted && state.phase == com.example.viewmodel.CallPhase.IDLE) {
+                    stopCallForegroundAndExit()
                 }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureForeground()
         when (intent?.action) {
-            ACTION_DECLINE_CALL -> callManager.declineIncomingCall()
-            ACTION_HANGUP_CALL -> callManager.endActiveCall()
-            ACTION_KEEPALIVE_TICK -> {
-                pulseWakeLock()
-                callManager.performBackgroundHeartbeat()
-                SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
+            ACTION_DECLINE_CALL -> {
+                callManager.declineIncomingCall()
+                stopCallForegroundAndExit()
+                return START_NOT_STICKY
             }
-            ACTION_STOP -> {
-                SipKeepAliveReceiver.cancelHeartbeat(applicationContext)
-                callManager.stopServiceLoops()
-                stopSelf()
+            ACTION_HANGUP_CALL -> {
+                callManager.endActiveCall()
+                stopCallForegroundAndExit()
+                return START_NOT_STICKY
+            }
+            ACTION_STOP, ACTION_STOP_CALL -> {
+                stopCallForegroundAndExit()
+                return START_NOT_STICKY
+            }
+            ACTION_START_CALL -> {
+                acquireLocks()
+                ensureForeground()
+                return START_NOT_STICKY
+            }
+            ACTION_KEEPALIVE_TICK -> {
+                // Lightweight one-shot heartbeat without keeping a permanent foreground service alive
+                val wake = pulseWakeLock(12_000L)
+                callManager.performBackgroundHeartbeat {
+                    runCatching { if (wake?.isHeld == true) wake.release() }
+                    if (!callManager.isCallInProgress()) {
+                        stopCallForegroundAndExit()
+                    }
+                }
+                SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
                 return START_NOT_STICKY
             }
             else -> {
-                SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
-                callManager.ensureActiveAccountListening()
+                // Only stay foreground if a call is actually in progress
+                if (callManager.isCallInProgress()) {
+                    acquireLocks()
+                    ensureForeground()
+                } else {
+                    callManager.ensureActiveAccountListening()
+                    SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
+                    stopCallForegroundAndExit()
+                }
+                return START_NOT_STICKY
             }
         }
-        return START_STICKY
     }
 
-    private fun pulseWakeLock() {
-        runCatching {
+    private fun stopCallForegroundAndExit() {
+        releaseLocks()
+        if (isForegroundStarted) {
+            isForegroundStarted = false
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            }
+        }
+        stopSelf()
+    }
+
+    private fun pulseWakeLock(timeoutMs: Long): PowerManager.WakeLock? {
+        return runCatching {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialSip:HeartbeatPulse")?.apply {
                 setReferenceCounted(false)
-                acquire(12_000L)
+                acquire(timeoutMs)
             }
-        }
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        if (SipKeepAliveReceiver.hasSipAccount(applicationContext)) {
-            SipKeepAliveReceiver.scheduleServiceRestart(applicationContext, 1_200L)
-            SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext, 45_000L)
-        }
-        super.onTaskRemoved(rootIntent)
+        }.getOrNull()
     }
 
     private fun ensureForeground() {
         if (isForegroundStarted) return
-        val notification = callManager.notificationHelper.buildServiceNotification(
-            callManager.serviceStatus.value.ifBlank { "Listening for incoming SIP calls" }
-        )
+        val status = callManager.activeCall.value.statusText.ifBlank { "Call in progress" }
+        val notification = callManager.notificationHelper.buildServiceNotification(status)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -116,23 +146,31 @@ class SipForegroundService : Service() {
     @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
         runCatching {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialLink:SipKeepAlive")?.apply {
-                setReferenceCounted(false)
-                acquire()
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialLink:SipCallLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(30 * 60_000L)
             }
         }
         runCatching {
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            @Suppress("DEPRECATION")
-            val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(lockMode, "DialLink:SipWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
             }
-            wifiLock = wm?.createWifiLock(lockMode, "DialLink:SipWifiLock")?.apply {
-                setReferenceCounted(false)
-                acquire()
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
             }
         }
     }
@@ -148,6 +186,7 @@ class SipForegroundService : Service() {
 
     override fun onDestroy() {
         releaseLocks()
+        isForegroundStarted = false
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -1116,7 +1116,7 @@ private fun DialLinkApp(
                 bottomBar = {
                     if (!useRail && !isCallVisible) {
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             tonalElevation = 0.dp,
                             windowInsets = WindowInsets.navigationBars
                         ) {
@@ -1149,9 +1149,9 @@ private fun DialLinkApp(
                                     },
                                     label = { Text(stringResource(dest.labelRes)) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedIconColor = if (MaterialTheme.colorScheme.background.red > 0.5f) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
                                         selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        indicatorColor = if (MaterialTheme.colorScheme.background.red > 0.5f) com.example.ui.theme.LightCharcoalAccent else MaterialTheme.colorScheme.primaryContainer,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
@@ -1169,7 +1169,7 @@ private fun DialLinkApp(
                 ) {
                     if (useRail && !isCallVisible) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             NavDestinations.forEach { dest ->
@@ -1201,9 +1201,9 @@ private fun DialLinkApp(
                                     },
                                     label = { Text(stringResource(dest.labelRes)) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedIconColor = if (MaterialTheme.colorScheme.background.red > 0.5f) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
                                         selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        indicatorColor = if (MaterialTheme.colorScheme.background.red > 0.5f) com.example.ui.theme.LightCharcoalAccent else MaterialTheme.colorScheme.primaryContainer
                                     ),
                                     modifier = Modifier.testTag(dest.testTag)
                                 )
@@ -1328,6 +1328,15 @@ private fun DialLinkApp(
                                     MainTab.BALANCES -> BalancesTabContent(
                                         viewModel = viewModel,
                                         accounts = accounts,
+                                        missedCallReminderMinutes = preferences.missedCallReminderMinutes,
+                                        onCdrRowClick = { rec ->
+                                            val user = activeAccount?.username.orEmpty()
+                                            val numToCall = if (rec.caller == user && rec.callee != "—") rec.callee else rec.caller
+                                            if (numToCall.isNotBlank() && numToCall != "—") {
+                                                initiateSipCall(numToCall, null)
+                                            }
+                                        },
+                                        onOpenExternalUrl = ::openExternalUrl,
                                         onAddAccount = {
                                             if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
                                                 viewModel.notifyMaxAccountsReached()
@@ -1692,7 +1701,7 @@ private fun DialpadTabContent(
         onSelectAccount = viewModel::setActiveAccount,
         onOpenAddAccount = onOpenAddAccount,
         onSpeedDialUnassigned = { digit ->
-            viewModel.emitMessage("Speed dial #$digit unassigned — set it in Settings → Calling accounts")
+            viewModel.emitMessage("Speed dial #$digit unassigned")
         }
     )
 }
@@ -1701,6 +1710,9 @@ private fun DialpadTabContent(
 private fun BalancesTabContent(
     viewModel: DialLinkViewModel,
     accounts: List<SipAccountEntity>,
+    missedCallReminderMinutes: Int,
+    onCdrRowClick: (com.example.ui.components.CdrRecord) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     onAddAccount: () -> Unit,
     onEditAccount: (SipAccountEntity) -> Unit,
     onOpenSettings: () -> Unit
@@ -1708,11 +1720,20 @@ private fun BalancesTabContent(
     val context = LocalContext.current
     val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
     val balanceSyncNotes by viewModel.balanceSyncNotes.collectAsStateWithLifecycle()
+    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
 
     BalancesScreen(
         accounts = accounts,
         syncingBalanceIds = syncingBalanceIds,
         balanceSyncNotes = balanceSyncNotes,
+        callLogs = allCallLogs,
+        remoteCdrRows = remoteCdrRows,
+        missedCallReminderMinutes = missedCallReminderMinutes,
+        onSyncCdr = { viewModel.syncCdrFromAmarIp() },
+        onCdrRowClick = onCdrRowClick,
+        onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
+        onOpenExternalUrl = onOpenExternalUrl,
         onRecharge = { acc ->
             val url = acc.rechargeUrl
             if (url.isNotBlank()) {

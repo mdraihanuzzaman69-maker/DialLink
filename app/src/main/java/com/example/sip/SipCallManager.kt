@@ -527,51 +527,60 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    fun isCallInProgress(): Boolean {
+        val phase = _activeCall.value.phase
+        return hasActiveOrPendingCall() || (phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED)
+    }
+
     /**
-     * Called by SipForegroundService on Doze-safe AlarmManager ticks so SIP registration & NAT
-     * bindings never go stale even when Android sleeps with the screen off for hours.
+     * Called by SipKeepAliveReceiver on Doze-safe AlarmManager ticks so SIP registration & NAT
+     * bindings stay fresh WITHOUT running a permanent foreground service in "Active apps".
      */
-    fun performBackgroundHeartbeat() {
+    fun performBackgroundHeartbeat(onComplete: (() -> Unit)? = null) {
         scope.launch {
-            refreshNetworkQuality()
-            val accounts = repository.accounts.first()
-            val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
-            if (active == null) {
-                SipKeepAliveReceiver.setHasSipAccount(appContext, false)
-                SipKeepAliveReceiver.cancelHeartbeat(appContext)
-                return@launch
-            }
-            SipKeepAliveReceiver.setHasSipAccount(appContext, true)
-            if (isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode) {
-                isSwitchedOffMode = true
-                _serviceStatus.value = "Switched off • Offline mode"
-                return@launch
-            }
-            if (!isNetworkAvailable) {
-                _serviceStatus.value = "Offline • Waiting for network…"
-                return@launch
-            }
-            val phase = _activeCall.value.phase
-            val hasLiveCall = hasActiveOrPendingCall()
-            if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
-                return@launch
-            }
-            val reg = registeredAccount ?: active
-            val now = System.currentTimeMillis()
-            val refreshAgeMs = if (isLowBandwidthMode) 120_000L else 60_000L
-            val needsFullReg = sipEngine.needsReconnect.get() ||
-                !_serviceStatus.value.startsWith("Online") ||
-                (now - lastHeartbeatRegisterMs) > refreshAgeMs ||
-                !sipEngine.isRecentlyRegistered(reg.id, maxAgeMs = refreshAgeMs)
-            if (needsFullReg) {
-                appendSipTrace("HEARTBEAT re-REGISTER ($networkTierLabel)")
-                registerAccount(active, silent = true)
-            } else {
-                val ok = sipEngine.sendNatKeepAlive(reg)
-                if (!ok) {
-                    appendSipTrace("HEARTBEAT FAIL -> re-REGISTER")
-                    registerAccount(active, silent = true)
+            try {
+                refreshNetworkQuality()
+                val accounts = repository.accounts.first()
+                val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
+                if (active == null) {
+                    SipKeepAliveReceiver.setHasSipAccount(appContext, false)
+                    SipKeepAliveReceiver.cancelHeartbeat(appContext)
+                    return@launch
                 }
+                SipKeepAliveReceiver.setHasSipAccount(appContext, true)
+                if (isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode) {
+                    isSwitchedOffMode = true
+                    _serviceStatus.value = "Switched off • Offline mode"
+                    return@launch
+                }
+                if (!isNetworkAvailable) {
+                    _serviceStatus.value = "Offline • Waiting for network…"
+                    return@launch
+                }
+                val phase = _activeCall.value.phase
+                val hasLiveCall = hasActiveOrPendingCall()
+                if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
+                    return@launch
+                }
+                val reg = registeredAccount ?: active
+                val now = System.currentTimeMillis()
+                val refreshAgeMs = if (isLowBandwidthMode) 120_000L else 60_000L
+                val needsFullReg = sipEngine.needsReconnect.get() ||
+                    !_serviceStatus.value.startsWith("Online") ||
+                    (now - lastHeartbeatRegisterMs) > refreshAgeMs ||
+                    !sipEngine.isRecentlyRegistered(reg.id, maxAgeMs = refreshAgeMs)
+                if (needsFullReg) {
+                    appendSipTrace("HEARTBEAT re-REGISTER ($networkTierLabel)")
+                    registerAccount(active, silent = true)
+                } else {
+                    val ok = sipEngine.sendNatKeepAlive(reg)
+                    if (!ok) {
+                        appendSipTrace("HEARTBEAT FAIL -> re-REGISTER")
+                        registerAccount(active, silent = true)
+                    }
+                }
+            } finally {
+                onComplete?.invoke()
             }
         }
     }
@@ -713,17 +722,31 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (!hasAccounts) {
             SipKeepAliveReceiver.cancelHeartbeat(appContext)
             stopServiceLoops()
-            runCatching {
-                appContext.stopService(Intent(appContext, SipForegroundService::class.java))
-            }
+            stopCallForegroundService()
             return
         }
         SipKeepAliveReceiver.scheduleNextHeartbeat(appContext)
+        // Do NOT keep SipForegroundService permanently running while idle (prevents appearing in
+        // Android's "Active apps" list). Instead, run the in-process listener + AlarmManager ticks
+        // and only start the foreground phoneCall service while a call is actually ringing/active.
+        if (!isCallInProgress()) {
+            stopCallForegroundService()
+        }
+        ensureActiveAccountListening()
+    }
+
+    private fun startCallForegroundService() {
         runCatching {
             val intent = Intent(appContext, SipForegroundService::class.java).apply {
-                action = SipForegroundService.ACTION_START
+                action = SipForegroundService.ACTION_START_CALL
             }
             androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+        }
+    }
+
+    private fun stopCallForegroundService() {
+        runCatching {
+            appContext.stopService(Intent(appContext, SipForegroundService::class.java))
         }
     }
 
@@ -1364,6 +1387,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callId = invite.callId
             )
         }
+        startCallForegroundService()
         // Always drive looping ringtone & vibration via PhoneTonePlayer (even for unlocked heads-up banner)
         // so incoming CANCEL stops sound & vibration in <5ms with zero stuck SystemUI ringing!
         if (isInviteStillActive(invite.callId)) {
@@ -1728,6 +1752,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             delay(delayMs)
             if (_activeCall.value.phase == CallPhase.ENDING) {
                 _activeCall.value = ActiveCallState()
+                stopCallForegroundService()
             }
         }
     }
@@ -2219,6 +2244,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         endingAutoCloseJob?.cancel()
         endingAutoCloseJob = null
         _activeCall.value = ActiveCallState()
+        stopCallForegroundService()
         if (exitBg) {
             _exitToBackgroundEvents.tryEmit(Unit)
         } else {
@@ -2268,6 +2294,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         activeDialog = null
         currentCallIsIncoming = false
         currentCallStartedAt = System.currentTimeMillis()
+        startCallForegroundService()
 
         val codecHint = if (activeAcc.preferredCodec.equals("AUTO", ignoreCase = true)) {
             lastNegotiatedCodecs[activeAcc.id] ?: "AUTO"

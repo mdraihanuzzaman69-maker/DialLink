@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,8 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
@@ -53,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,9 +66,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
+import com.example.ui.components.CdrRecord
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.RecentCdrCard
 import com.example.ui.components.formatCurrency
 import com.example.ui.components.formatMinutesSeconds
 import com.example.ui.theme.EmeraldBadgeText
@@ -76,11 +83,20 @@ import com.example.ui.theme.MissedRed
 import com.example.ui.theme.PlusJakartaSansFamily
 import kotlin.math.roundToInt
 
+private val ProfileMissedReminderOptions = listOf(0 to "Off", 5 to "5m", 15 to "15m", 30 to "30m")
+
 @Composable
 fun BalancesScreen(
     accounts: List<SipAccountEntity>,
     syncingBalanceIds: Set<Long>,
     balanceSyncNotes: Map<Long, String>,
+    callLogs: List<CallLogEntity> = emptyList(),
+    remoteCdrRows: List<CdrRecord> = emptyList(),
+    missedCallReminderMinutes: Int = 0,
+    onSyncCdr: () -> Unit = {},
+    onCdrRowClick: (CdrRecord) -> Unit = {},
+    onMissedReminderMinutesChange: (Int) -> Unit = {},
+    onOpenExternalUrl: (String) -> Unit = {},
     onRecharge: (SipAccountEntity) -> Unit,
     onAddAccount: () -> Unit,
     onEditAccount: (SipAccountEntity) -> Unit,
@@ -250,6 +266,98 @@ fun BalancesScreen(
                         contentDescription = "Open Settings",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Live CDR moved from bottom of Settings directly into Profile
+        if (activeAcc != null) {
+            item(key = "profile_recent_cdr", contentType = "cdr") {
+                RecentCdrCard(
+                    remoteCdrRows = remoteCdrRows,
+                    localCallLogs = callLogs,
+                    activeAccount = activeAcc,
+                    isSyncing = syncingBalanceIds.contains(activeAcc.id),
+                    onSyncClick = onSyncCdr,
+                    onRowClick = onCdrRowClick
+                )
+            }
+        }
+
+        item(key = "profile_missed_reminder", contentType = "reminder") {
+            SettingsCardBlock {
+                Text(
+                    "Missed call reminder",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProfileMissedReminderOptions.forEach { (min, label) ->
+                        val selected = missedCallReminderMinutes == min
+                        Surface(
+                            onClick = { onMissedReminderMinutesChange(min) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "profile_help_feedback", contentType = "help") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SettingsSectionLabel(stringResource(R.string.help_feedback_title))
+                SettingsCardBlock {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenExternalUrl("https://t.me/mdraihan_1490") }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.help_telegram_title), fontWeight = FontWeight.Medium)
+                            Text(
+                                stringResource(R.string.help_telegram_subtitle),
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenExternalUrl("https://t.me/dailsipapp") }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Forum, null, tint = MaterialTheme.colorScheme.secondary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.feedback_telegram_title), fontWeight = FontWeight.Medium)
+                            Text(
+                                stringResource(R.string.feedback_telegram_subtitle),
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }

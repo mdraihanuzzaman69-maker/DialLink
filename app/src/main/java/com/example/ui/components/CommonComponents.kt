@@ -302,12 +302,12 @@ fun DialLinkFilterChip(
         onClick = onClick,
         shape = FilterChipShape,
         color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
+            Color.Transparent
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
         contentColor = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onBackground
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
@@ -335,7 +335,7 @@ fun DialLinkFilterChip(
                     contentDescription = null,
                     modifier = Modifier.size(15.dp),
                     tint = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
+                        MaterialTheme.colorScheme.onBackground
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }

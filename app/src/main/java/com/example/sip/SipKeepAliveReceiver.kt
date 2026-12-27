@@ -106,18 +106,22 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
             return
         }
 
-        val serviceAction = when (action) {
-            ACTION_KEEPALIVE_TICK -> SipForegroundService.ACTION_KEEPALIVE_TICK
-            else -> SipForegroundService.ACTION_START
-        }
-        val serviceIntent = Intent(context, SipForegroundService::class.java).apply {
-            this.action = serviceAction
-        }
-        runCatching {
-            ContextCompat.startForegroundService(context, serviceIntent)
-        }.onFailure {
-            // If OS throttled immediate start (e.g. background restriction), try again via idle alarm
-            scheduleNextHeartbeat(context, 60_000L)
+        // Schedule next Doze-safe tick and refresh SIP registration directly WITHOUT starting a
+        // persistent foreground service so Dial Sip stays out of Android's "Active apps" list.
+        scheduleNextHeartbeat(context)
+        val pendingResult = goAsync()
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val wakeLock = runCatching {
+            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "DialSip:ReceiverTick")?.apply {
+                setReferenceCounted(false)
+                acquire(12_000L)
+            }
+        }.getOrNull()
+
+        val manager = SipCallManager.getInstance(context.applicationContext)
+        manager.performBackgroundHeartbeat {
+            runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+            runCatching { pendingResult.finish() }
         }
     }
 }

@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 49,
-  "latestVersionName": "1.0.6",
-  "minSupportedVersionCode": 49,
+  "latestVersionCode": 50,
+  "latestVersionName": "1.0.7",
+  "minSupportedVersionCode": 50,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.6: Google Phone speed optimizations, redesigned Dialpad UI, and smooth tab animations.",
+  "message": "Dial Sip v1.0.7: Google Phone light theme UI, clean Settings without Calling accounts, Live CDR moved to Profile, and call-only background service.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
