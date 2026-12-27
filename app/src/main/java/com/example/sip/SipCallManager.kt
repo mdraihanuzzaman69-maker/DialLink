@@ -522,7 +522,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
                 val reg = registeredAccount ?: active
                 val now = System.currentTimeMillis()
-                val refreshAgeMs = if (isLowBandwidthMode) 120_000L else 60_000L
+                // Force a lightweight REGISTER every heartbeat (>45s) so BOTH the mobile carrier CGNAT
+                // pinhole AND the amarip.net registrar binding stay fresh across Doze sleep windows.
+                val refreshAgeMs = if (isLowBandwidthMode) 75_000L else 45_000L
                 val needsFullReg = sipEngine.needsReconnect.get() ||
                     !_serviceStatus.value.startsWith("Online") ||
                     (now - lastHeartbeatRegisterMs) > refreshAgeMs ||
@@ -779,7 +781,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         _serviceStatus.value = "Connecting to ${account.label}…"
 
         refreshNetworkQuality()
-        val regExpires = if (isLowBandwidthMode) 180 else 120
+        val regExpires = if (isLowBandwidthMode) 360 else 300
         val candidates = sipEngine.resolveTransportCandidates(account.transport, resolvedTransports[account.id])
         var workingAcc = account.copy(transport = candidates.first())
         var result = sipEngine.register(workingAcc, expires = regExpires)
@@ -947,7 +949,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                             reconnectBackoffSec = 3L
                             val refreshTicks = if (isLowBandwidthMode) 4 else 4 // ~60s on 2G, ~40s on Wi-Fi/4G
                             if (ticks % refreshTicks == 0) {
-                                val regExpires = if (isLowBandwidthMode) 180 else 120
+                                val regExpires = if (isLowBandwidthMode) 360 else 300
                                 val r = sipEngine.register(acc, expires = regExpires)
                                 if (!r.success) {
                                     val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc

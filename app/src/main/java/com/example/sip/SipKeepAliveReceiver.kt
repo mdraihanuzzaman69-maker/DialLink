@@ -23,7 +23,8 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
         private const val KEY_HAS_SIP_ACCOUNT = "has_sip_account"
         private const val REQ_KEEPALIVE_ALARM = 4201
         private const val REQ_RESTART_ALARM = 4202
-        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 3 * 60_000L // 3 minutes (Doze-safe)
+        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 55_000L // 55s (keeps mobile CGNAT UDP pinhole alive)
+        const val OPTIMIZED_HEARTBEAT_INTERVAL_MS = 2 * 60_000L // 2m fallback when battery is optimized
 
         fun setHasSipAccount(context: Context, hasAccount: Boolean) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -37,14 +38,19 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
                 .getBoolean(KEY_HAS_SIP_ACCOUNT, false)
         }
 
-        fun scheduleNextHeartbeat(context: Context, delayMs: Long = DEFAULT_HEARTBEAT_INTERVAL_MS) {
+        fun scheduleNextHeartbeat(context: Context, delayMs: Long? = null) {
             if (!hasSipAccount(context)) {
                 cancelHeartbeat(context)
                 return
             }
+            val effectiveDelay = delayMs ?: if (BackgroundPermissionHelper.isBatteryUnrestricted(context)) {
+                DEFAULT_HEARTBEAT_INTERVAL_MS
+            } else {
+                OPTIMIZED_HEARTBEAT_INTERVAL_MS
+            }
             val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val pi = keepAlivePendingIntent(context)
-            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(30_000L)
+            val triggerAt = SystemClock.elapsedRealtime() + effectiveDelay.coerceAtLeast(30_000L)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)

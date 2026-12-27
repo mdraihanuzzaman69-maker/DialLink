@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 54,
-  "latestVersionName": "1.0.11",
-  "minSupportedVersionCode": 54,
+  "latestVersionCode": 55,
+  "latestVersionName": "1.0.12",
+  "minSupportedVersionCode": 55,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.11: Added Firebase Cloud Messaging (FCM) incoming call wake client, RFC 8599 SIP push params, and Push Proxy sync settings.",
+  "message": "Dial Sip v1.0.12: Improved direct SIP background reliability (faster Doze-safe heartbeat + 300s REGISTER expiry margin) so incoming calls arrive reliably without a VPS or Active apps entry.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
