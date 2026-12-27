@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 55,
-  "latestVersionName": "1.0.12",
-  "minSupportedVersionCode": 55,
+  "latestVersionCode": 57,
+  "latestVersionName": "1.0.14",
+  "minSupportedVersionCode": 57,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.12: Improved direct SIP background reliability (faster Doze-safe heartbeat + 300s REGISTER expiry margin) so incoming calls arrive reliably without a VPS or Active apps entry.",
+  "message": "Dial Sip v1.0.14: Performance & battery optimization — precompiled SIP parser, lower idle CPU wakeups, cached notification avatars, and snappier tab transitions.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

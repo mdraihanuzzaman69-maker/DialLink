@@ -198,6 +198,10 @@ data class ContactsListState(
 )
 
 private val ContactsWhitespaceRegex = Regex("\\s+")
+private val AnalyticsDayFmt = object : ThreadLocal<java.text.SimpleDateFormat>() {
+    override fun initialValue(): java.text.SimpleDateFormat =
+        java.text.SimpleDateFormat("EEE", java.util.Locale.US)
+}
 
 private fun formatContactDisplayName(name: String, lastNameFirst: Boolean): String {
     if (!lastNameFirst) return name
@@ -1417,7 +1421,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             set(java.util.Calendar.SECOND, 0)
             set(java.util.Calendar.MILLISECOND, 0)
         }
-        val fmt = java.text.SimpleDateFormat("EEE", java.util.Locale.US)
+        val fmt = AnalyticsDayFmt.get()
         val dayStarts = LongArray(7)
         val dayLabels = Array(7) { "" }
         for (i in 0 until 7) {
@@ -1426,7 +1430,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 add(java.util.Calendar.DAY_OF_YEAR, -offset)
             }
             dayStarts[i] = dayCal.timeInMillis
-            dayLabels[i] = fmt.format(dayCal.time)
+            dayLabels[i] = fmt?.format(dayCal.time).orEmpty()
         }
         val counts = IntArray(7)
         for (log in logs) {

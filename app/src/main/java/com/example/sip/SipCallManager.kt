@@ -55,6 +55,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     companion object {
         @Volatile
         private var INSTANCE: SipCallManager? = null
+        private val CALLER_SIP_URI_REGEX = Regex("(?:sip|tel):([^@;>\\s]+)", RegexOption.IGNORE_CASE)
+        private val HEADER_TAG_REGEX = Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE)
 
         fun getInstance(context: Context): SipCallManager {
             return INSTANCE ?: synchronized(this) {
@@ -556,13 +558,13 @@ class SipCallManager private constructor(private val appContext: Context) {
     }
 
     private fun extractCallerDigits(header: String): String {
-        val sipUri = Regex("(?:sip|tel):([^@;>\\s]+)", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)
+        val sipUri = CALLER_SIP_URI_REGEX.find(header)?.groupValues?.get(1)
         val raw = sipUri ?: header
         return raw.filter { it.isDigit() }.takeLast(10)
     }
 
     private fun extractTag(header: String): String =
-        Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1).orEmpty()
+        HEADER_TAG_REGEX.find(header)?.groupValues?.get(1).orEmpty()
 
     private fun matchesPendingInvite(
         pending: IncomingSipInvite,
@@ -1861,16 +1863,6 @@ class SipCallManager private constructor(private val appContext: Context) {
                 callerNumber = pending.callerNumber,
                 mode = if (mode == AnnounceCallerMode.OFF) AnnounceCallerMode.ALWAYS else mode
             )
-        }
-        if (prefs.missedCallReminderMinutes > 0) {
-            missedReminderJob?.cancel()
-            val reminderDelayMs = prefs.missedCallReminderMinutes * 60_000L
-            missedReminderJob = scope.launch {
-                delay(reminderDelayMs)
-                if (missedStreakCount > 0) {
-                    notificationHelper.showMissedCallReminderNotification(missedStreakCount)
-                }
-            }
         }
         repository.insertCallLog(
             CallLogEntity(

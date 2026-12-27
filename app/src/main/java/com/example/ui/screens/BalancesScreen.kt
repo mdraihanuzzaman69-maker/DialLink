@@ -24,10 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
@@ -82,8 +80,6 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MissedRed
 import com.example.ui.theme.PlusJakartaSansFamily
 import kotlin.math.roundToInt
-
-private val ProfileMissedReminderOptions = listOf(0 to "Off", 5 to "5m", 15 to "15m", 30 to "30m")
 
 @Composable
 fun BalancesScreen(
@@ -281,84 +277,6 @@ fun BalancesScreen(
                     onSyncClick = onSyncCdr,
                     onRowClick = onCdrRowClick
                 )
-            }
-        }
-
-        item(key = "profile_missed_reminder", contentType = "reminder") {
-            SettingsCardBlock {
-                Text(
-                    "Missed call reminder",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProfileMissedReminderOptions.forEach { (min, label) ->
-                        val selected = missedCallReminderMinutes == min
-                        Surface(
-                            onClick = { onMissedReminderMinutesChange(min) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "profile_help_feedback", contentType = "help") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SettingsSectionLabel(stringResource(R.string.help_feedback_title))
-                SettingsCardBlock {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenExternalUrl("https://t.me/mdraihan_1490") }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.help_telegram_title), fontWeight = FontWeight.Medium)
-                            Text(
-                                stringResource(R.string.help_telegram_subtitle),
-                                fontSize = 12.5.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenExternalUrl("https://t.me/dailsipapp") }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Forum, null, tint = MaterialTheme.colorScheme.secondary)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.feedback_telegram_title), fontWeight = FontWeight.Medium)
-                            Text(
-                                stringResource(R.string.feedback_telegram_subtitle),
-                                fontSize = 12.5.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                }
             }
         }
     }

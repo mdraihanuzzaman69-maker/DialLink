@@ -18,6 +18,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -78,7 +79,19 @@ class CallNotificationHelper(private val context: Context) {
         const val ACTION_OPEN_INCOMING_CALL = "open_incoming"
         const val ACTION_CALL_BACK = "call_back"
         const val ACTION_CLEAR_MISSED = "clear_missed"
+
+        private val AVATAR_PALETTE = intArrayOf(
+            Color.parseColor("#B91C1C"),
+            Color.parseColor("#047857"),
+            Color.parseColor("#1D4ED8"),
+            Color.parseColor("#6D28D9"),
+            Color.parseColor("#B45309"),
+            Color.parseColor("#0F766E")
+        )
+        private val AVATAR_TYPEFACE: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
+
+    private val avatarIconCache = LruCache<String, IconCompat>(24)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val notifyLock = Any()
@@ -317,32 +330,27 @@ class CallNotificationHelper(private val context: Context) {
     }
 
     private fun buildCallerAvatarIcon(name: String): IconCompat {
+        val trimmed = name.trim().ifBlank { "?" }
+        val initial = trimmed.first().uppercaseChar().toString()
+        val bgColor = AVATAR_PALETTE[abs(trimmed.hashCode()) % AVATAR_PALETTE.size]
+        val cacheKey = "$initial|$bgColor"
+        avatarIconCache.get(cacheKey)?.let { return it }
+
         val sizePx = 128
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val palette = intArrayOf(
-            Color.parseColor("#B91C1C"),
-            Color.parseColor("#047857"),
-            Color.parseColor("#1D4ED8"),
-            Color.parseColor("#6D28D9"),
-            Color.parseColor("#B45309"),
-            Color.parseColor("#0F766E")
-        )
-        val trimmed = name.trim().ifBlank { "?" }
-        val bgColor = palette[abs(trimmed.hashCode()) % palette.size]
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
         canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, bgPaint)
 
-        val initial = trimmed.first().uppercaseChar().toString()
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 62f
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = AVATAR_TYPEFACE
         }
         val y = sizePx / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(initial, sizePx / 2f, y, textPaint)
-        return IconCompat.createWithBitmap(bitmap)
+        return IconCompat.createWithBitmap(bitmap).also { avatarIconCache.put(cacheKey, it) }
     }
 
     private fun buildCallerPerson(name: String): Person {

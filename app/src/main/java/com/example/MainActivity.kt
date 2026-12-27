@@ -435,7 +435,6 @@ private fun DialLinkApp(
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
-    val unseenMissedCount by viewModel.unseenMissedCount.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val isCallVisibleFlow = remember(viewModel) {
         viewModel.activeCall.map { it.isVisible }.distinctUntilChanged()
@@ -767,15 +766,12 @@ private fun DialLinkApp(
     }
 
     LaunchedEffect(Unit) {
-        com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)?.let { updatedMsg ->
-            snackbarHostState.showSnackbar(updatedMsg)
-        }
+        com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)
     }
 
+    // Drain status/feedback messages silently so no in-app Snackbar popup covers the UI.
     LaunchedEffect(Unit) {
-        viewModel.snackbarMessage.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
-        }
+        viewModel.snackbarMessage.collect { }
     }
 
     // Keep background SIP foreground service alive whenever at least one SIP account exists
@@ -1056,7 +1052,6 @@ private fun DialLinkApp(
                             modifier = Modifier.fillMaxSize(),
                             containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!useRail && !isCallVisible) {
                         NavigationBar(
@@ -1070,26 +1065,10 @@ private fun DialLinkApp(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(dest.tab) },
                                     icon = {
-                                        val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
-                                        if (showMissedBadge) {
-                                            BadgedBox(
-                                                badge = {
-                                                    Badge {
-                                                        Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
-                                                    }
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes)
-                                                )
-                                            }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
                                     },
                                     label = { Text(stringResource(dest.labelRes)) },
                                     colors = NavigationBarItemDefaults.colors(
@@ -1122,26 +1101,10 @@ private fun DialLinkApp(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(dest.tab) },
                                     icon = {
-                                        val showMissedBadge = dest.tab == MainTab.RECENTS && unseenMissedCount > 0
-                                        if (showMissedBadge) {
-                                            BadgedBox(
-                                                badge = {
-                                                    Badge {
-                                                        Text(if (unseenMissedCount > 99) "99+" else unseenMissedCount.toString())
-                                                    }
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes)
-                                                )
-                                            }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
                                     },
                                     label = { Text(stringResource(dest.labelRes)) },
                                     colors = NavigationRailItemDefaults.colors(
@@ -1185,14 +1148,14 @@ private fun DialLinkApp(
                                     val forward = targetState.navIndex() >= initialState.navIndex()
                                     val enterOffset = { fullWidth: Int -> if (forward) fullWidth / 12 else -fullWidth / 12 }
                                     val exitOffset = { fullWidth: Int -> if (forward) -fullWidth / 16 else fullWidth / 16 }
-                                    (fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
+                                    (fadeIn(animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)) +
                                         slideInHorizontally(
-                                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                                             initialOffsetX = enterOffset
                                         )) togetherWith
-                                        (fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)) +
+                                        (fadeOut(animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)) +
                                             slideOutHorizontally(
-                                                animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                                                animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
                                                 targetOffsetX = exitOffset
                                             )) using SizeTransform(clip = false)
                                 },

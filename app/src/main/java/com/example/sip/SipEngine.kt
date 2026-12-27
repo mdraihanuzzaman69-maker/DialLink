@@ -148,6 +148,24 @@ private data class RawSipPacket(
  * - Reliable CANCEL (2x) and BYE (3x), incoming CANCEL/BYE handling, and SIP INFO DTMF relay
  */
 class SipEngine {
+    companion object {
+        private val REQ_METHOD_REGEX = Regex("^(INVITE|OPTIONS|BYE|CANCEL|ACK)\\s", RegexOption.IGNORE_CASE)
+        private val OPTIONS_REGEX = Regex("^OPTIONS\\s", RegexOption.IGNORE_CASE)
+        private val BYE_REGEX = Regex("^BYE\\s", RegexOption.IGNORE_CASE)
+        private val CANCEL_REGEX = Regex("^CANCEL\\s", RegexOption.IGNORE_CASE)
+        private val INVITE_REGEX = Regex("^INVITE\\s", RegexOption.IGNORE_CASE)
+        private val ACK_REGEX = Regex("^ACK\\s", RegexOption.IGNORE_CASE)
+        private val SCHEME_PREFIX_REGEX = Regex("^(sips?|tel):", RegexOption.IGNORE_CASE)
+        private val DISPLAY_NAME_REGEX = Regex("^\"?([^\"<]+)\"?\\s*<")
+        private val ANGLE_URI_REGEX = Regex("<((?:sips?|tel):[^>]+)>", RegexOption.IGNORE_CASE)
+        private val RECEIVED_PARAM_REGEX = Regex("received=([^;\\s>]+)", RegexOption.IGNORE_CASE)
+        private val RPORT_PARAM_REGEX = Regex("rport=(\\d+)", RegexOption.IGNORE_CASE)
+        private val TAG_WORD_REGEX = Regex("\\btag=", RegexOption.IGNORE_CASE)
+        private val TAG_PARAM_REGEX = Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE)
+        private val BRANCH_PARAM_REGEX = Regex("branch=([^;\\s>]+)", RegexOption.IGNORE_CASE)
+        private val DIGEST_PARAM_REGEX = Regex("([a-zA-Z]+)=(\"([^\"]*)\"|([^,\\s]+))")
+    }
+
     @Volatile private var udpSocket: DatagramSocket? = null
     @Volatile private var tcpSocket: Socket? = null
     @Volatile private var tcpInput: BufferedInputStream? = null
@@ -374,7 +392,7 @@ class SipEngine {
                 if (!socketAlive || needsReconnect.get()) break
                 val pumped = runCatching { pumpOnce() }.getOrDefault(false)
                 if (!pumped) {
-                    delay(2L)
+                    delay(20L)
                 }
             }
         }
@@ -488,7 +506,7 @@ class SipEngine {
                         }
                     }
                 }
-            } else if (Regex("^(INVITE|OPTIONS|BYE|CANCEL|ACK)\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine)) {
+            } else if (REQ_METHOD_REGEX.containsMatchIn(firstLine)) {
                 handleIncomingRequestInReader(msg, firstLine, packet)
             } else {
                 val method = firstLine.substringBefore(' ').take(16)
@@ -513,14 +531,14 @@ class SipEngine {
         val cseqHeader = parseHeader(msg, "CSeq").orEmpty()
 
         when {
-            Regex("^OPTIONS\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            OPTIONS_REGEX.containsMatchIn(firstLine) -> {
                 if (viaHeader.isNotBlank() && fromHeader.isNotBlank() && toHeader.isNotBlank() && callId.isNotBlank() && cseqHeader.isNotBlank()) {
                     sendSimpleResponse("200 OK", viaHeader, fromHeader, toHeader, callId, cseqHeader, packet.remoteAddress, packet.remotePort)
                 }
                 incomingRequestQueue.offer(packet)
                 incomingSignal.trySend(Unit)
             }
-            Regex("^BYE\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            BYE_REGEX.containsMatchIn(firstLine) -> {
                 if (callId.isNotEmpty()) {
                     markCallCancelled(callId)
                     trace("RX BYE (id=${shortId(callId)})")
@@ -535,7 +553,7 @@ class SipEngine {
                 incomingRequestQueue.offer(packet)
                 incomingSignal.trySend(Unit)
             }
-            Regex("^CANCEL\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            CANCEL_REGEX.containsMatchIn(firstLine) -> {
                 if (callId.isNotEmpty()) {
                     markCallCancelled(callId)
                     trace("RX CANCEL (id=${shortId(callId)})")
@@ -545,7 +563,7 @@ class SipEngine {
                 incomingRequestQueue.offer(packet)
                 incomingSignal.trySend(Unit)
             }
-            Regex("^INVITE\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            INVITE_REGEX.containsMatchIn(firstLine) -> {
                 if (callId.isNotEmpty() && isCallCancelled(callId)) {
                     val savedTag = activeIncomingToTags[normCallId]
                         ?: recentIncomingInvites[normCallId]?.first?.toTag
@@ -627,11 +645,11 @@ class SipEngine {
         val contactUri = parseContactUri(raw) ?: parseHeaderUri(fromHeader) ?: return null
         val callerUri = parseHeaderUri(fromHeader).orEmpty()
         val callerNumber = callerUri
-            .replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
+            .replace(SCHEME_PREFIX_REGEX, "")
             .substringBefore("@")
             .substringBefore(";")
             .ifBlank { "Unknown" }
-        val displayMatch = Regex("^\"?([^\"<]+)\"?\\s*<").find(fromHeader)
+        val displayMatch = DISPLAY_NAME_REGEX.find(fromHeader)
         val callerName = displayMatch?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() } ?: callerNumber
         return IncomingSipInvite(
             callerNumber = callerNumber,
@@ -1590,18 +1608,18 @@ class SipEngine {
         }
 
         when {
-            Regex("^OPTIONS\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            OPTIONS_REGEX.containsMatchIn(firstLine) -> {
                 SipIncomingEvent.Options(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
-            Regex("^BYE\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            BYE_REGEX.containsMatchIn(firstLine) -> {
                 SipIncomingEvent.Bye(callId, viaHeader, fromHeader, toHeader, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
-            Regex("^CANCEL\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            CANCEL_REGEX.containsMatchIn(firstLine) -> {
                 val savedTag = activeIncomingToTags[normCallId] ?: recentIncomingInvites[normCallId]?.first?.toTag
                 val cancelTo = ensureToTag(toHeader, savedTag)
                 SipIncomingEvent.Cancel(callId, viaHeader, fromHeader, cancelTo, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
-            Regex("^INVITE\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            INVITE_REGEX.containsMatchIn(firstLine) -> {
                 if (isCallCancelled(callId)) {
                     // Caller already hung up while INVITE was sitting in queue — ensure 487 was sent and NEVER ring!
                     val savedTag = activeIncomingToTags[normCallId]
@@ -1623,7 +1641,7 @@ class SipEngine {
                 trace("RX INVITE ${inviteObj.callerNumber} (id=${shortId(callId)}, $activeTransport)")
                 SipIncomingEvent.Invite(inviteObj)
             }
-            Regex("^ACK\\s", RegexOption.IGNORE_CASE).containsMatchIn(firstLine) -> {
+            ACK_REGEX.containsMatchIn(firstLine) -> {
                 val lateSdp = parseSdpEndpoint(raw)
                 if (lateSdp != null) {
                     trace("RX ACK late-SDP ${lateSdp.host}:${lateSdp.port} (id=${shortId(callId)})")
@@ -1989,7 +2007,7 @@ class SipEngine {
 
     private fun parseContactUri(sipMessage: String): String? {
         val contact = parseHeader(sipMessage, "Contact") ?: parseHeader(sipMessage, "m") ?: return null
-        val angleMatch = Regex("<((?:sips?|tel):[^>]+)>", RegexOption.IGNORE_CASE).find(contact)
+        val angleMatch = ANGLE_URI_REGEX.find(contact)
         return angleMatch?.groupValues?.get(1) ?: contact.substringBefore(";").trim().takeIf {
             it.startsWith("sip:", ignoreCase = true) ||
                 it.startsWith("sips:", ignoreCase = true) ||
@@ -1999,8 +2017,8 @@ class SipEngine {
 
     private fun updateLocalHintFromVia(sipMessage: String) {
         val via = parseHeader(sipMessage, "Via") ?: parseHeader(sipMessage, "v") ?: return
-        val received = Regex("received=([^;\\s>]+)", RegexOption.IGNORE_CASE).find(via)?.groupValues?.get(1)
-        val rport = Regex("rport=(\\d+)", RegexOption.IGNORE_CASE).find(via)?.groupValues?.get(1)?.toIntOrNull()
+        val received = RECEIVED_PARAM_REGEX.find(via)?.groupValues?.get(1)
+        val rport = RPORT_PARAM_REGEX.find(via)?.groupValues?.get(1)?.toIntOrNull()
         val prev = "$publicIpCache:$publicPortCache"
         if (!received.isNullOrBlank() && received != "0.0.0.0" && received != "127.0.0.1") {
             publicIpCache = received
@@ -2052,7 +2070,7 @@ class SipEngine {
 
     internal fun ensureToTag(toHeader: String, tag: String?): String {
         val trimmed = toHeader.trim()
-        if (tag.isNullOrBlank() || Regex("\\btag=", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+        if (tag.isNullOrBlank() || TAG_WORD_REGEX.containsMatchIn(trimmed)) {
             return trimmed
         }
         val wrapped = if (trimmed.contains("<")) {
@@ -2099,8 +2117,7 @@ class SipEngine {
 
     private fun parseDigestParams(challenge: String): Map<String, String> {
         val clean = challenge.removePrefix("Digest ").trim()
-        val regex = Regex("([a-zA-Z]+)=(\"([^\"]*)\"|([^,\\s]+))")
-        return regex.findAll(clean).associate { match ->
+        return DIGEST_PARAM_REGEX.findAll(clean).associate { match ->
             val key = match.groupValues[1].lowercase()
             val value = match.groupValues[3].ifEmpty { match.groupValues[4] }
             key to value
@@ -2115,39 +2132,57 @@ class SipEngine {
     private fun newBranch(): String =
         "z9hG4bK${UUID.randomUUID().toString().replace("-", "").take(14)}"
 
+    private fun extractHeaderValueIfMatches(line: String, name: String): String? {
+        val start = line.indexOfFirst { !it.isWhitespace() }
+        if (start < 0) return null
+        val nameLen = name.length
+        if (start + nameLen >= line.length) return null
+        if (!line.regionMatches(start, name, 0, nameLen, ignoreCase = true)) return null
+        var idx = start + nameLen
+        while (idx < line.length && line[idx].isWhitespace()) idx++
+        if (idx >= line.length || line[idx] != ':') return null
+        return line.substring(idx + 1).trim()
+    }
+
     private fun parseHeader(msg: String, name: String): String? {
-        val regex = Regex("^\\s*${Regex.escape(name)}\\s*:", RegexOption.IGNORE_CASE)
-        return msg.lines()
-            .firstOrNull { regex.containsMatchIn(it) }
-            ?.substringAfter(":")
-            ?.trim()
+        for (line in msg.lineSequence()) {
+            if (line.isEmpty()) break
+            extractHeaderValueIfMatches(line, name)?.let { return it }
+        }
+        return null
     }
 
     private fun parseAllHeaders(msg: String, name: String): List<String> {
-        val regex = Regex("^\\s*${Regex.escape(name)}\\s*:", RegexOption.IGNORE_CASE)
-        return msg.lines()
-            .filter { regex.containsMatchIn(it) }
-            .map { it.substringAfter(":").trim() }
-            .filter { it.isNotEmpty() }
+        var result: MutableList<String>? = null
+        for (line in msg.lineSequence()) {
+            if (line.isEmpty()) break
+            val value = extractHeaderValueIfMatches(line, name)
+            if (!value.isNullOrEmpty()) {
+                if (result == null) result = ArrayList(2)
+                result.add(value)
+            }
+        }
+        return result ?: emptyList()
     }
 
     private fun parseTag(headerValue: String?): String {
         if (headerValue == null) return ""
-        val match = Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE).find(headerValue)
-        return match?.groupValues?.get(1).orEmpty()
+        return TAG_PARAM_REGEX.find(headerValue)?.groupValues?.get(1).orEmpty()
     }
 
     private fun parseViaBranch(viaHeader: String?): String {
         if (viaHeader == null) return ""
         val topLine = viaHeader.lineSequence().firstOrNull().orEmpty()
-        val match = Regex("branch=([^;\\s>]+)", RegexOption.IGNORE_CASE).find(topLine)
-        return match?.groupValues?.get(1).orEmpty().trim().lowercase()
+        return BRANCH_PARAM_REGEX.find(topLine)?.groupValues?.get(1).orEmpty().trim().lowercase()
     }
 
     private fun parseStatusCode(msg: String): Int {
         val firstLine = msg.lineSequence().firstOrNull().orEmpty()
-        val parts = firstLine.split(" ")
-        return if (parts.size >= 2) parts[1].toIntOrNull() ?: 0 else 0
+        val firstSpace = firstLine.indexOf(' ')
+        if (firstSpace < 0) return 0
+        val secondSpace = firstLine.indexOf(' ', firstSpace + 1)
+        val token = if (secondSpace >= 0) firstLine.substring(firstSpace + 1, secondSpace) else firstLine.substring(firstSpace + 1)
+        return token.toIntOrNull() ?: 0
     }
 
     private fun parseStatusLine(msg: String): String {
@@ -2156,7 +2191,7 @@ class SipEngine {
 
     private fun parseHeaderUri(headerValue: String?): String? {
         if (headerValue == null) return null
-        val angleMatch = Regex("<((?:sips?|tel):[^>]+)>", RegexOption.IGNORE_CASE).find(headerValue)
+        val angleMatch = ANGLE_URI_REGEX.find(headerValue)
         return angleMatch?.groupValues?.get(1) ?: headerValue.substringBefore(";").trim().takeIf {
             it.startsWith("sip:", ignoreCase = true) ||
                 it.startsWith("sips:", ignoreCase = true) ||
