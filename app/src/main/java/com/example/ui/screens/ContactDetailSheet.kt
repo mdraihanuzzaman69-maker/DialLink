@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -45,11 +48,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.CallDirection
+import com.example.data.local.CallLogEntity
 import com.example.data.local.ContactEntity
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.formatDateGroupLabel
+import com.example.ui.components.formatShortDuration
 import com.example.ui.components.formatTimeOnly
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldFavorite
@@ -61,6 +69,7 @@ import com.example.ui.theme.MissedRed
 fun ContactDetailSheet(
     contact: ContactEntity,
     isBlocked: Boolean,
+    recentLogs: List<CallLogEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSipCall: () -> Unit,
     onSimCall: () -> Unit,
@@ -148,6 +157,86 @@ fun ContactDetailSheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+
+            // Recent activity call history section matching Google Phone screenshot
+            if (recentLogs.isNotEmpty()) {
+                Text(
+                    text = "Recent activity",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        recentLogs.take(3).forEach { log ->
+                            val dir = log.directionEnum
+                            val isMissed = dir == CallDirection.MISSED
+                            val dirIcon = when (dir) {
+                                CallDirection.INCOMING -> Icons.AutoMirrored.Filled.CallReceived
+                                CallDirection.OUTGOING -> Icons.AutoMirrored.Filled.CallMade
+                                CallDirection.MISSED -> Icons.AutoMirrored.Filled.CallMissed
+                                CallDirection.BLOCKED -> Icons.Filled.Block
+                            }
+                            val dirText = when (dir) {
+                                CallDirection.INCOMING -> "Received"
+                                CallDirection.OUTGOING -> "Outgoing"
+                                CallDirection.MISSED -> "Missed call"
+                                CallDirection.BLOCKED -> "Blocked"
+                            }
+                            val durStr = if (log.durationSeconds > 0 && !isMissed) " • ${formatShortDuration(log.durationSeconds)}" else ""
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = dirIcon,
+                                        contentDescription = dirText,
+                                        tint = if (isMissed) MissedRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = dirText,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = if (isMissed) MissedRed else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${log.callType} • ${formatTimeOnly(log.timestamp)}$durStr",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = formatDateGroupLabel(log.timestamp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             Surface(
                 shape = RoundedCornerShape(16.dp),

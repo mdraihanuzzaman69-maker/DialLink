@@ -2013,15 +2013,20 @@ private fun ContactDetailSheetHost(
     onEditCallingCard: (ContactEntity) -> Unit
 ) {
     val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val contact = remember(contactId, allContacts) {
         allContacts.firstOrNull { it.id == contactId }
     } ?: return
     val isBlocked = remember(blockedNumbers, contact.phoneNumber) {
         PreferencesRepository.matchesNumber(contact.phoneNumber, blockedNumbers)
     }
+    val recentLogs = remember(allCallLogs, contact.phoneNumber) {
+        allCallLogs.filter { PreferencesRepository.matchesNumber(it.phoneNumber, setOf(contact.phoneNumber)) }
+    }
     ContactDetailSheet(
         contact = contact,
         isBlocked = isBlocked,
+        recentLogs = recentLogs,
         onDismiss = onDismiss,
         onSipCall = {
             onDismiss()
