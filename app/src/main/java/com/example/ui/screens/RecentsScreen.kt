@@ -19,9 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -84,6 +85,7 @@ import com.example.data.local.ThemeMode
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.DialLinkFilterChip
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.groupCardShape
 import com.example.ui.theme.EmeraldPrimary
 import com.example.viewmodel.CallLogRowUi
 import com.example.viewmodel.ContactRowUi
@@ -113,6 +115,7 @@ fun RecentsScreen(
     onAddContactClick: (phoneNumber: String, displayName: String) -> Unit = { _, _ -> },
     onBlockOrReportClick: (phoneNumber: String) -> Unit = {},
     onClearMissedAlerts: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
@@ -120,6 +123,7 @@ fun RecentsScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 96.dp)
         ) {
@@ -357,17 +361,17 @@ fun RecentsScreen(
                     )
                 }
             } else {
-                itemsIndexed(
+                items(
                     items = items,
-                    key = { _, it -> it.stableKey },
-                    contentType = { _, it ->
+                    key = { it.stableKey },
+                    contentType = {
                         when (it) {
                             is RecentsListItem.Header -> "header"
                             is RecentsListItem.ContactMatch -> "contact_match"
                             is RecentsListItem.Row -> "call_log"
                         }
                     }
-                ) { idx, entry ->
+                ) { entry ->
                     when (entry) {
                         is RecentsListItem.Header -> Text(
                             text = entry.label,
@@ -375,32 +379,20 @@ fun RecentsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)
                         )
-                        is RecentsListItem.ContactMatch -> {
-                            val isFirst = idx == 0 || items[idx - 1] is RecentsListItem.Header
-                            val isLast = idx == items.lastIndex || items[idx + 1] !is RecentsListItem.ContactMatch
-                            ContactSearchMatchRow(
-                                row = entry.model,
-                                isFirstInGroup = isFirst,
-                                isLastInGroup = isLast,
-                                onContactClick = onContactClick,
-                                onCallClick = onCallClick
-                            )
-                        }
-                        is RecentsListItem.Row -> {
-                            val isFirst = idx == 0 || items[idx - 1] !is RecentsListItem.Row
-                            val isLast = idx == items.lastIndex || items[idx + 1] !is RecentsListItem.Row
-                            CallLogCardRow(
-                                row = entry.model,
-                                isFirstInGroup = isFirst,
-                                isLastInGroup = isLast,
-                                onLogClick = onLogClick,
-                                onDeleteLog = onDeleteLog,
-                                onCallClick = onCallClick,
-                                onCopyNumber = onCopyNumber,
-                                onEditNumberBeforeCall = onEditNumberBeforeCall,
-                                onBlockOrReportClick = onBlockOrReportClick
-                            )
-                        }
+                        is RecentsListItem.ContactMatch -> ContactSearchMatchRow(
+                            row = entry.model,
+                            onContactClick = onContactClick,
+                            onCallClick = onCallClick
+                        )
+                        is RecentsListItem.Row -> CallLogCardRow(
+                            row = entry.model,
+                            onLogClick = onLogClick,
+                            onDeleteLog = onDeleteLog,
+                            onCallClick = onCallClick,
+                            onCopyNumber = onCopyNumber,
+                            onEditNumberBeforeCall = onEditNumberBeforeCall,
+                            onBlockOrReportClick = onBlockOrReportClick
+                        )
                     }
                 }
             }
@@ -456,29 +448,24 @@ fun RecentsScreen(
 @Composable
 private fun ContactSearchMatchRow(
     row: ContactRowUi,
-    isFirstInGroup: Boolean,
-    isLastInGroup: Boolean,
     onContactClick: (ContactEntity) -> Unit,
     onCallClick: (String, String?) -> Unit
 ) {
     val contact = row.entity
-    val topCorner = if (isFirstInGroup) 20.dp else 4.dp
-    val bottomCorner = if (isLastInGroup) 20.dp else 4.dp
-    val shape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = bottomCorner, bottomEnd = bottomCorner)
-    val startsWithLetter = contact.name.trim().firstOrNull()?.isLetter() == true
+    val shape = groupCardShape(row.isFirstInGroup, row.isLastInGroup)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 1.dp)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer, shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable { onContactClick(contact) }
             .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp)
             .testTag("recents_contact_match_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (startsWithLetter) {
+        if (row.startsWithLetter) {
             ContactAvatar(
                 name = contact.name,
                 size = 44.dp,
@@ -542,8 +529,6 @@ private fun NeutralPersonAvatar() {
 @Composable
 private fun CallLogCardRow(
     row: CallLogRowUi,
-    isFirstInGroup: Boolean,
-    isLastInGroup: Boolean,
     onLogClick: (CallLogEntity) -> Unit,
     onDeleteLog: (Long) -> Unit,
     onCallClick: (String, String?) -> Unit,
@@ -566,11 +551,7 @@ private fun CallLogCardRow(
         row.direction == CallDirection.INCOMING -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val titleWithCount = if (row.groupedCount > 1) "${row.displayTitle} (${row.groupedCount})" else row.displayTitle
-    val topCorner = if (isFirstInGroup) 20.dp else 4.dp
-    val bottomCorner = if (isLastInGroup) 20.dp else 4.dp
-    val cardShape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = bottomCorner, bottomEnd = bottomCorner)
-    val showLetterAvatar = row.isSavedContact && row.displayTitle.trim().firstOrNull()?.isLetter() == true
+    val cardShape = groupCardShape(row.isFirstInGroup, row.isLastInGroup)
 
     Box(
         modifier = Modifier
@@ -581,7 +562,7 @@ private fun CallLogCardRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(cardShape)
-                .background(MaterialTheme.colorScheme.surfaceContainer, cardShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .combinedClickable(
                     onClick = { menuExpanded = true },
                     onLongClick = { onLogClick(log) }
@@ -590,7 +571,7 @@ private fun CallLogCardRow(
                 .testTag("call_log_row_${log.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (showLetterAvatar) {
+            if (row.showLetterAvatar) {
                 ContactAvatar(
                     name = row.displayTitle,
                     size = 44.dp,
@@ -603,7 +584,7 @@ private fun CallLogCardRow(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = titleWithCount,
+                    text = row.titleWithCount,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = if (isMissed || row.isSpam) FontWeight.SemiBold else FontWeight.Medium,
                         fontSize = 15.5.sp
@@ -653,51 +634,53 @@ private fun CallLogCardRow(
             }
         }
 
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text(
-                text = log.phoneNumber.ifBlank { row.displayTitle },
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            DropdownMenuItem(
-                text = { Text("Copy number") },
-                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onCopyNumber(log.phoneNumber)
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Edit number before call") },
-                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onEditNumberBeforeCall(log.phoneNumber)
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Block or report") },
-                leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onBlockOrReportClick(log.phoneNumber)
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Delete") },
-                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onDeleteLog(log.id)
-                }
-            )
+        if (menuExpanded) {
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    text = log.phoneNumber.ifBlank { row.displayTitle },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                DropdownMenuItem(
+                    text = { Text("Copy number") },
+                    leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onCopyNumber(log.phoneNumber)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Edit number before call") },
+                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onEditNumberBeforeCall(log.phoneNumber)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Block or report") },
+                    leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onBlockOrReportClick(log.phoneNumber)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Delete") },
+                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onDeleteLog(log.id)
+                    }
+                )
+            }
         }
     }
 }

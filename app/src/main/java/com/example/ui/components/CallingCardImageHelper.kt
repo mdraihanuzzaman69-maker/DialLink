@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +27,8 @@ import java.io.File
 import java.io.FileOutputStream
 
 object CallingCardImageHelper {
+    private val bitmapCache = LruCache<String, ImageBitmap>(16)
+
     fun copyPickedPhotoToInternal(context: Context, sourceUri: Uri): String? {
         return runCatching {
             val dir = File(context.filesDir, "calling_cards").apply { mkdirs() }
@@ -59,6 +63,17 @@ object CallingCardImageHelper {
             BitmapFactory.decodeFile(file.absolutePath, opts)
         }.getOrNull()
     }
+
+    fun getCachedOrNull(path: String): ImageBitmap? =
+        if (path.isBlank()) null else bitmapCache.get(path)
+
+    fun getCachedOrDecode(path: String): ImageBitmap? {
+        if (path.isBlank()) return null
+        bitmapCache.get(path)?.let { return it }
+        val decoded = decodeSampledBitmap(path)?.asImageBitmap() ?: return null
+        bitmapCache.put(path, decoded)
+        return decoded
+    }
 }
 
 @Composable
@@ -69,12 +84,15 @@ fun CallingCardPhotoAvatar(
     modifier: Modifier = Modifier,
     fallbackBgColor: Color? = null
 ) {
-    val imageState = produceState<ImageBitmap?>(initialValue = null, key1 = photoPath) {
+    val cachedImmediately = remember(photoPath) {
+        if (photoPath.isBlank()) null else CallingCardImageHelper.getCachedOrNull(photoPath)
+    }
+    val imageState = produceState<ImageBitmap?>(initialValue = cachedImmediately, key1 = photoPath) {
         value = if (photoPath.isBlank()) {
             null
         } else {
-            withContext(Dispatchers.IO) {
-                CallingCardImageHelper.decodeSampledBitmap(photoPath)?.asImageBitmap()
+            cachedImmediately ?: withContext(Dispatchers.IO) {
+                CallingCardImageHelper.getCachedOrDecode(photoPath)
             }
         }
     }

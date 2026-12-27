@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.net.URI
@@ -13,6 +14,7 @@ enum class SipRegistrationStatus {
     ERROR
 }
 
+@Immutable
 @Entity(tableName = "sip_accounts")
 data class SipAccountEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -134,6 +136,7 @@ enum class CallTransportType {
     SIM
 }
 
+@Immutable
 @Entity(tableName = "call_logs")
 data class CallLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -162,6 +165,7 @@ data class CallLogEntity(
         get() = if (callType == "SIM") CallTransportType.SIM else CallTransportType.SIP
 }
 
+@Immutable
 @Entity(tableName = "contacts")
 data class ContactEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,

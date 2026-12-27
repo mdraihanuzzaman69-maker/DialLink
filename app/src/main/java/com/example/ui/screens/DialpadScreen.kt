@@ -16,8 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,11 +62,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.ContactEntity
 import com.example.data.local.SipAccountEntity
+import com.example.telecom.SimSlotInfo
 import com.example.ui.components.ContactAvatar
+import com.example.ui.components.groupCardShape
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlusJakartaSansFamily
-
-import com.example.telecom.SimSlotInfo
 
 private data class DialKey(val digit: Char, val letters: String = "")
 
@@ -111,8 +114,12 @@ fun DialpadScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Top area: Smart T9 matching contacts / quiet account status
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Top area: Smart T9 matching / Suggested contacts
         DialpadMatchesSection(
             dialedNumberEmpty = dialedNumber.isBlank(),
             matchingContacts = matchingContacts,
@@ -126,73 +133,65 @@ fun DialpadScreen(
                 .fillMaxWidth()
         )
 
-        // Authentic Phone by Google M3 Expressive raised bottom keypad sheet
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 1.dp,
-            shadowElevation = 0.dp
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            thickness = 1.dp
+        )
+
+        // Clean flat Google Phone Material 3 Expressive Dialpad bottom area
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                DialpadDisplayRow(
-                    dialedNumber = dialedNumber,
-                    accounts = accounts,
-                    onSetNumber = onSetNumber,
-                    onBackspace = onBackspace,
-                    onClearNumber = onClearNumber,
-                    onSimCall = ::triggerSimCall,
-                    onSelectAccount = onSelectAccount,
-                    onOpenAddAccount = onOpenAddAccount
-                )
+            DialpadDisplayRow(
+                dialedNumber = dialedNumber,
+                accounts = accounts,
+                onSetNumber = onSetNumber,
+                onBackspace = onBackspace,
+                onClearNumber = onClearNumber,
+                onSimCall = ::triggerSimCall,
+                onSelectAccount = onSelectAccount,
+                onOpenAddAccount = onOpenAddAccount
+            )
 
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
-                )
+            Spacer(modifier = Modifier.height(6.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
+            // Horizontal pill keys with digit + letters side-by-side
+            DialpadKeysGrid(
+                hapticEnabled = hapticEnabled,
+                speedDialMap = speedDialMap,
+                onDigitPress = onDigitPress,
+                onVoicemailCall = {
+                    val vm = voicemailNumber.trim().ifEmpty { "*97" }
+                    onSipCall(vm, "Voicemail")
+                },
+                onSpeedDialCall = { digit ->
+                    val assigned = speedDialMap[digit]
+                    if (!assigned.isNullOrBlank()) {
+                        onSipCall(assigned, "Speed Dial #$digit")
+                    } else {
+                        onSpeedDialUnassigned(digit)
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
 
-                // Isolated rounded-pill keypad grid (never recomposes when digits change)
-                DialpadKeysGrid(
-                    hapticEnabled = hapticEnabled,
-                    speedDialMap = speedDialMap,
-                    voicemailNumber = voicemailNumber,
-                    onDigitPress = onDigitPress,
-                    onVoicemailCall = {
-                        val vm = voicemailNumber.trim().ifEmpty { "*97" }
-                        onSipCall(vm, "Voicemail")
-                    },
-                    onSpeedDialCall = { digit ->
-                        val assigned = speedDialMap[digit]
-                        if (!assigned.isNullOrBlank()) {
-                            onSipCall(assigned, "Speed Dial #$digit")
-                        } else {
-                            onSpeedDialUnassigned(digit)
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                )
+            Spacer(modifier = Modifier.height(14.dp))
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                DialpadCallRow(
-                    hasActiveAccount = activeAccount != null,
-                    simCount = availableSims.size,
-                    onSipCall = { onSipCall(dialedNumber, null) },
-                    onSimCall = ::triggerSimCall
-                )
-            }
+            DialpadCallRow(
+                hasNumber = dialedNumber.isNotBlank(),
+                hasActiveAccount = activeAccount != null,
+                simCount = availableSims.size,
+                onSipCall = { onSipCall(dialedNumber, null) },
+                onSimCall = ::triggerSimCall
+            )
         }
     }
 
     if (showDualSimPicker) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showDualSimPicker = false },
             title = { Text("Choose SIM card") },
             text = {
@@ -241,7 +240,7 @@ fun DialpadScreen(
             },
             confirmButton = {},
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showDualSimPicker = false }) {
+                TextButton(onClick = { showDualSimPicker = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -263,61 +262,62 @@ private fun DialpadMatchesSection(
                 text = if (dialedNumberEmpty) "Suggested" else stringResource(R.string.section_matching_contacts),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
+                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 6.dp)
             )
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(matchingContacts, key = { it.id }, contentType = { "match" }) { contact ->
-                    Surface(
-                        onClick = { onContactCall(contact) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
+                itemsIndexed(
+                    items = matchingContacts,
+                    key = { _, c -> c.id },
+                    contentType = { _, _ -> "match" }
+                ) { idx, contact ->
+                    val shape = groupCardShape(idx == 0, idx == matchingContacts.lastIndex)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .clickable { onContactCall(contact) }
+                            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        ContactAvatar(name = contact.name, size = 40.dp)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = contact.name,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.5.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Mobile ${contact.phoneNumber}",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { onContactCall(contact) },
+                            contentAlignment = Alignment.Center
                         ) {
-                            ContactAvatar(name = contact.name, size = 42.dp)
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = contact.name,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 15.5.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Mobile ${contact.phoneNumber}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) { onContactCall(contact) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Call,
-                                    contentDescription = "Call ${contact.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Call,
+                                contentDescription = "Call ${contact.name}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -331,7 +331,7 @@ private fun DialpadMatchesSection(
                     if (activeAccount != null) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Text(
                                 text = "Calling via ${activeAccount.label}",
@@ -386,80 +386,9 @@ private fun DialpadDisplayRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
-            IconButton(
-                onClick = { showMenu = true },
-                modifier = Modifier.testTag("dialpad_menu_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.MoreVert,
-                    contentDescription = "Dialpad options",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false }
-            ) {
-                accounts.forEach { acc ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (acc.isActive) "✓ ${acc.label} (${acc.preferredCodec})"
-                                else acc.label
-                            )
-                        },
-                        onClick = {
-                            onSelectAccount(acc.id)
-                            showMenu = false
-                        }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("+ Add SIP Account") },
-                    onClick = {
-                        showMenu = false
-                        onOpenAddAccount()
-                    }
-                )
-                if (dialedNumber.isNotBlank()) {
-                    DropdownMenuItem(
-                        text = { Text("Dial via SIM") },
-                        onClick = {
-                            showMenu = false
-                            onSimCall()
-                        }
-                    )
-                }
-            }
-        }
-
-        Text(
-            text = dialedNumber.ifEmpty { "Enter number" },
-            fontFamily = if (dialedNumber.isEmpty()) PlusJakartaSansFamily else JetBrainsMonoFamily,
-            fontWeight = if (dialedNumber.isEmpty()) FontWeight.Normal else FontWeight.Medium,
-            fontSize = when {
-                dialedNumber.isEmpty() -> 22.sp
-                dialedNumber.length > 15 -> 22.sp
-                dialedNumber.length > 11 -> 26.sp
-                else -> 32.sp
-            },
-            color = if (dialedNumber.isEmpty()) {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .weight(1f)
-                .testTag("dialpad_number_display")
-        )
-
         if (dialedNumber.isEmpty()) {
             IconButton(
                 onClick = {
@@ -472,37 +401,145 @@ private fun DialpadDisplayRow(
                     imageVector = Icons.Filled.ContentPaste,
                     contentDescription = stringResource(R.string.action_paste),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
+            }
+        } else {
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.testTag("dialpad_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Dialpad options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (showMenu) {
+                    DialpadOptionsMenu(
+                        accounts = accounts,
+                        dialedNumber = dialedNumber,
+                        onDismiss = { showMenu = false },
+                        onSelectAccount = onSelectAccount,
+                        onOpenAddAccount = onOpenAddAccount,
+                        onSimCall = onSimCall
+                    )
+                }
             }
         }
 
-        Box(
+        Text(
+            text = dialedNumber,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = when {
+                dialedNumber.length > 15 -> 22.sp
+                dialedNumber.length > 11 -> 26.sp
+                else -> 32.sp
+            },
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
             modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .combinedClickable(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBackspace()
-                    },
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onClearNumber()
-                    }
+                .weight(1f)
+                .testTag("dialpad_number_display")
+        )
+
+        if (dialedNumber.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBackspace()
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onClearNumber()
+                        }
+                    )
+                    .testTag("dialpad_backspace_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                    contentDescription = stringResource(R.string.action_backspace),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
                 )
-                .testTag("dialpad_backspace_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Backspace,
-                contentDescription = stringResource(R.string.action_backspace),
-                tint = if (dialedNumber.isNotEmpty()) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            }
+        } else {
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.testTag("dialpad_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Dialpad options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (showMenu) {
+                    DialpadOptionsMenu(
+                        accounts = accounts,
+                        dialedNumber = dialedNumber,
+                        onDismiss = { showMenu = false },
+                        onSelectAccount = onSelectAccount,
+                        onOpenAddAccount = onOpenAddAccount,
+                        onSimCall = onSimCall
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialpadOptionsMenu(
+    accounts: List<SipAccountEntity>,
+    dialedNumber: String,
+    onDismiss: () -> Unit,
+    onSelectAccount: (Long) -> Unit,
+    onOpenAddAccount: () -> Unit,
+    onSimCall: () -> Unit
+) {
+    DropdownMenu(
+        expanded = true,
+        onDismissRequest = onDismiss
+    ) {
+        accounts.forEach { acc ->
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (acc.isActive) "✓ ${acc.label} (${acc.preferredCodec})"
+                        else acc.label
+                    )
                 },
-                modifier = Modifier.size(22.dp)
+                onClick = {
+                    onSelectAccount(acc.id)
+                    onDismiss()
+                }
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("+ Add SIP Account") },
+            onClick = {
+                onDismiss()
+                onOpenAddAccount()
+            }
+        )
+        if (dialedNumber.isNotBlank()) {
+            DropdownMenuItem(
+                text = { Text("Dial via SIM") },
+                onClick = {
+                    onDismiss()
+                    onSimCall()
+                }
             )
         }
     }
@@ -513,14 +550,13 @@ private fun DialpadDisplayRow(
 private fun DialpadKeysGrid(
     hapticEnabled: Boolean,
     speedDialMap: Map<Int, String>,
-    voicemailNumber: String,
     onDigitPress: (Char) -> Unit,
     onVoicemailCall: () -> Unit,
     onSpeedDialCall: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val keyBg = MaterialTheme.colorScheme.surfaceContainerLowest
+    val keyBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val keyText = MaterialTheme.colorScheme.onSurface
     val subText = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -531,7 +567,7 @@ private fun DialpadKeysGrid(
         DialKeys.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 row.forEach { key ->
@@ -566,43 +602,45 @@ private fun DialpadKeysGrid(
                         )
                     }
 
+                    val hasSpeedDial = speedDigit != null && speedDialMap.containsKey(speedDigit)
                     val subLabel = when {
-                        key.digit == '1' -> "VM"
-                        speedDigit != null && speedDialMap.containsKey(speedDigit) -> "${key.letters} •"
+                        hasSpeedDial && key.letters.isNotEmpty() -> "${key.letters}•"
+                        hasSpeedDial -> "•"
                         else -> key.letters
                     }
 
-                    // Google Phone rounded-pill tonal dialpad key
+                    // Google Phone M3 Expressive horizontal pill key (digit + side letters)
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(62.dp)
+                            .height(58.dp)
                             .clip(CircleShape)
                             .background(keyBg)
                             .then(clickMod)
                             .testTag("dial_key_${key.digit}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
                             Text(
                                 text = key.digit.toString(),
                                 fontFamily = PlusJakartaSansFamily,
                                 fontWeight = FontWeight.Normal,
-                                fontSize = 29.sp,
-                                lineHeight = 30.sp,
+                                fontSize = 27.sp,
+                                lineHeight = 28.sp,
                                 color = keyText
                             )
                             if (subLabel.isNotEmpty()) {
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = subLabel,
-                                    fontSize = 10.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    letterSpacing = 1.1.sp,
-                                    color = if (speedDigit != null && speedDialMap.containsKey(speedDigit)) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        subText
-                                    }
+                                    letterSpacing = 0.7.sp,
+                                    color = if (hasSpeedDial) MaterialTheme.colorScheme.primary else subText,
+                                    modifier = Modifier.padding(top = 3.dp)
                                 )
                             }
                         }
@@ -615,6 +653,7 @@ private fun DialpadKeysGrid(
 
 @Composable
 private fun DialpadCallRow(
+    hasNumber: Boolean,
     hasActiveAccount: Boolean,
     simCount: Int,
     onSipCall: () -> Unit,
@@ -628,67 +667,75 @@ private fun DialpadCallRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Side-by-side Google Phone SIM Call pill (direct carrier call / dual-SIM picker)
-        Surface(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onSimCall()
-            },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier
-                .weight(1f)
-                .height(58.dp)
-                .testTag("dialpad_sim_call_button")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.SimCard,
-                    contentDescription = stringResource(R.string.action_call_sim),
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(7.dp))
-                Text(
-                    text = if (simCount > 1) "SIM ▾" else "SIM",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            }
-        }
-
-        // Signature Google Phone green SIP Call pill button
+        // Compact centered Call pill (vibrant green when number entered, calm tonal pill when empty)
         Surface(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onSipCall()
             },
             shape = CircleShape,
-            color = GoogleCallGreen,
-            contentColor = Color.White,
+            color = if (hasNumber) GoogleCallGreen else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (hasNumber) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .weight(1.15f)
-                .height(58.dp)
+                .widthIn(min = 132.dp)
+                .height(54.dp)
                 .testTag("dialpad_call_button")
         ) {
             Row(
+                modifier = Modifier.padding(horizontal = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Call,
                     contentDescription = stringResource(R.string.action_call_sip),
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(7.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (hasActiveAccount) "SIP Call" else "SIP",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White
+                    text = if (hasNumber && hasActiveAccount) "SIP Call" else "Call",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.5.sp
+                    )
                 )
+            }
+        }
+
+        // Sleek compact SIM pill when a number is typed (keeps empty state ultra-clean like Google Phone)
+        if (hasNumber) {
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSimCall()
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier
+                    .widthIn(min = 98.dp)
+                    .height(54.dp)
+                    .testTag("dialpad_sim_call_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SimCard,
+                        contentDescription = stringResource(R.string.action_call_sim),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (simCount > 1) "SIM ▾" else "SIM",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.5.sp
+                        )
+                    )
+                }
             }
         }
     }

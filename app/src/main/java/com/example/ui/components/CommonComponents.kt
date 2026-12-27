@@ -210,10 +210,12 @@ fun DialLinkTopHeader(
                             CircleShape
                         )
                 )
-                val pillText = if (hasAccounts) {
-                    "${formatCurrency(totalBalance, currencySymbol)} • ${formatMinutesSeconds(totalMinutes)}"
-                } else {
-                    "Add SIP Account"
+                val pillText = remember(totalBalance, totalMinutes, currencySymbol, hasAccounts) {
+                    if (hasAccounts) {
+                        "${formatCurrency(totalBalance, currencySymbol)} • ${formatMinutesSeconds(totalMinutes)}"
+                    } else {
+                        "Add SIP Account"
+                    }
                 }
                 Text(
                     text = pillText,
@@ -226,6 +228,18 @@ fun DialLinkTopHeader(
             }
         }
     }
+}
+
+private val GroupSingleShape = RoundedCornerShape(20.dp)
+private val GroupTopShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+private val GroupMiddleShape = RoundedCornerShape(4.dp)
+private val GroupBottomShape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+
+fun groupCardShape(isFirst: Boolean, isLast: Boolean): RoundedCornerShape = when {
+    isFirst && isLast -> GroupSingleShape
+    isFirst -> GroupTopShape
+    isLast -> GroupBottomShape
+    else -> GroupMiddleShape
 }
 
 @Composable

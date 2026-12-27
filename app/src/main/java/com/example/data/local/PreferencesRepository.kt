@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -18,12 +19,14 @@ enum class ThemeMode {
     DARK
 }
 
+@Immutable
 data class ContactRingtone(
     val phoneKey: String,
     val uri: String,
     val title: String
 )
 
+@Immutable
 data class AppPreferences(
     val currencySymbol: String = "৳",
     val defaultCodec: String = "PCMU",

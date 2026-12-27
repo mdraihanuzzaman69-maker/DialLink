@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +56,7 @@ import com.example.R
 import com.example.data.local.ContactEntity
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.groupCardShape
 import com.example.viewmodel.ContactRowUi
 import com.example.viewmodel.ContactsListItem
 import com.example.viewmodel.ContactsListState
@@ -72,9 +77,9 @@ fun ContactsScreen(
     onSyncContacts: () -> Unit,
     onOpenDrawer: () -> Unit = {},
     onOpenNewContact: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val items = listStateModel.items
     val sectionIndexMap = listStateModel.sectionIndexMap
@@ -264,11 +269,11 @@ fun ContactsScreen(
                     )
                 }
             } else {
-                itemsIndexed(
+                items(
                     items = items,
-                    key = { _, it -> it.stableKey },
-                    contentType = { _, it -> if (it is ContactsListItem.Header) "header" else "contact" }
-                ) { idx, entry ->
+                    key = { it.stableKey },
+                    contentType = { if (it is ContactsListItem.Header) "header" else "contact" }
+                ) { entry ->
                     when (entry) {
                         is ContactsListItem.Header -> Text(
                             text = entry.letter,
@@ -278,16 +283,10 @@ fun ContactsScreen(
                             ),
                             modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 6.dp)
                         )
-                        is ContactsListItem.Row -> {
-                            val isFirst = idx == 0 || items[idx - 1] !is ContactsListItem.Row
-                            val isLast = idx == items.lastIndex || items[idx + 1] !is ContactsListItem.Row
-                            ContactListRow(
-                                row = entry.model,
-                                isFirstInGroup = isFirst,
-                                isLastInGroup = isLast,
-                                onContactClick = onContactClick
-                            )
-                        }
+                        is ContactsListItem.Row -> ContactListRow(
+                            row = entry.model,
+                            onContactClick = onContactClick
+                        )
                     }
                 }
             }
@@ -298,13 +297,38 @@ fun ContactsScreen(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(vertical = 24.dp, horizontal = 2.dp),
+                    .padding(vertical = 24.dp, horizontal = 4.dp)
+                    .pointerInput(sectionIndexMap, bannerOffset) {
+                        fun jumpToOffsetY(y: Float) {
+                            val totalH = size.height.coerceAtLeast(1)
+                            val letterIdx = ((y / totalH) * AlphabetLetters.size)
+                                .toInt()
+                                .coerceIn(0, AlphabetLetters.lastIndex)
+                            val target = sectionIndexMap[AlphabetLetters[letterIdx]]
+                            if (target != null) {
+                                scope.launch { listState.scrollToItem(target + bannerOffset) }
+                            }
+                        }
+                        detectTapGestures { offset -> jumpToOffsetY(offset.y) }
+                    }
+                    .pointerInput(sectionIndexMap, bannerOffset) {
+                        detectVerticalDragGestures { change, _ ->
+                            change.consume()
+                            val totalH = size.height.coerceAtLeast(1)
+                            val letterIdx = ((change.position.y / totalH) * AlphabetLetters.size)
+                                .toInt()
+                                .coerceIn(0, AlphabetLetters.lastIndex)
+                            val target = sectionIndexMap[AlphabetLetters[letterIdx]]
+                            if (target != null) {
+                                scope.launch { listState.scrollToItem(target + bannerOffset) }
+                            }
+                        }
+                    },
                 verticalArrangement = Arrangement.SpaceEvenly,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 AlphabetLetters.forEach { letter ->
-                    val targetIdx = sectionIndexMap[letter]
-                    val available = targetIdx != null
+                    val available = sectionIndexMap.containsKey(letter)
                     Text(
                         text = letter,
                         fontSize = 10.sp,
@@ -314,13 +338,7 @@ fun ContactsScreen(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                         },
-                        modifier = Modifier
-                            .clickable(enabled = available) {
-                                if (targetIdx != null) {
-                                    scope.launch { listState.scrollToItem(targetIdx + bannerOffset) }
-                                }
-                            }
-                            .padding(horizontal = 4.dp)
+                        modifier = Modifier.padding(horizontal = 2.dp)
                     )
                 }
             }
@@ -331,28 +349,23 @@ fun ContactsScreen(
 @Composable
 private fun ContactListRow(
     row: ContactRowUi,
-    isFirstInGroup: Boolean,
-    isLastInGroup: Boolean,
     onContactClick: (ContactEntity) -> Unit
 ) {
     val contact = row.entity
-    val topCorner = if (isFirstInGroup) 20.dp else 4.dp
-    val bottomCorner = if (isLastInGroup) 20.dp else 4.dp
-    val shape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = bottomCorner, bottomEnd = bottomCorner)
-    val startsWithLetter = row.displayName.trim().firstOrNull()?.isLetter() == true
+    val shape = groupCardShape(row.isFirstInGroup, row.isLastInGroup)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 1.dp)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer, shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable { onContactClick(contact) }
             .padding(horizontal = 16.dp, vertical = 11.dp)
             .testTag("contact_row_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (startsWithLetter) {
+        if (row.startsWithLetter) {
             ContactAvatar(
                 name = contact.name,
                 size = 40.dp,

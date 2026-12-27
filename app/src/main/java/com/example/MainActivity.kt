@@ -18,9 +18,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +46,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.ClipData
@@ -153,6 +162,13 @@ import kotlinx.coroutines.launch
 private enum class SpecialPermStep {
     FULL_SCREEN,
     BACKGROUND_POPUP
+}
+
+private fun MainTab.navIndex(): Int = when (this) {
+    MainTab.RECENTS -> 0
+    MainTab.DIALPAD -> 1
+    MainTab.CONTACTS -> 2
+    MainTab.BALANCES -> 3
 }
 
 private data class NavDestination(
@@ -416,6 +432,8 @@ private fun DialLinkApp(
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
+    val recentsListState = rememberLazyListState()
+    val contactsListState = rememberLazyListState()
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -562,12 +580,17 @@ private fun DialLinkApp(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    var lastAutoUpdateCheckMs by remember { mutableStateOf(0L) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.setAppInForeground(true)
-                    viewModel.checkForAppUpdate(manual = false)
+                    val now = System.currentTimeMillis()
+                    if (now - lastAutoUpdateCheckMs >= 600_000L) {
+                        lastAutoUpdateCheckMs = now
+                        viewModel.checkForAppUpdate(manual = false)
+                    }
                     refreshAllPermissions()
                     if (startupRuntimeFinished) {
                         showNextSpecialPermissionStep()
@@ -955,124 +978,139 @@ private fun DialLinkApp(
             val useRail = maxWidth >= 600.dp
 
             if (!showIncomingInstant && !exitingToBackground) {
-                if (settingsOpen && !isCallVisible) {
-                    val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
-                    val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
-                    val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
-                    val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
-                    val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
-                    val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
-                    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
-                    val playingStatusPrompt by viewModel.playingStatusPrompt.collectAsStateWithLifecycle()
+                AnimatedContent(
+                    targetState = settingsOpen && !isCallVisible,
+                    transitionSpec = {
+                        if (targetState) {
+                            (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 8 }) togetherWith
+                                fadeOut(tween(130, easing = FastOutSlowInEasing))
+                        } else {
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 8 })
+                        } using SizeTransform(clip = false)
+                    },
+                    label = "settings_screen_transition"
+                ) { isSettingsActive ->
+                    if (isSettingsActive) {
+                        val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
+                        val allCallLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+                        val remoteCdrRows by viewModel.remoteCdrRows.collectAsStateWithLifecycle()
+                        val syncingBalanceIds by viewModel.syncingBalanceIds.collectAsStateWithLifecycle()
+                        val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
+                        val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
+                        val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+                        val playingStatusPrompt by viewModel.playingStatusPrompt.collectAsStateWithLifecycle()
 
-                    SettingsScreen(
-                        preferences = preferences,
-                        accounts = accounts,
-                        contacts = allContacts,
-                        callLogs = allCallLogs,
-                        remoteCdrRows = remoteCdrRows,
-                        snackbarHostState = snackbarHostState,
-                        initialSubRoute = settingsInitialRoute,
-                        hasFullScreenIntentPermission = hasFullScreenIntentPermission,
-                        hasNotificationPermission = hasNotificationPermission,
-                        isBatteryUnrestricted = isBatteryUnrestricted,
-                        hasOpenedBatterySettings = hasOpenedBatterySettings,
-                        hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
-                        isDefaultDialer = isDefaultDialer,
-                        serviceStatus = serviceStatus,
-                        sipTraceLog = sipTraceLog,
-                        isCheckingUpdate = isCheckingUpdate,
-                        syncingBalanceIds = syncingBalanceIds,
-                        playingStatusPrompt = playingStatusPrompt,
-                        onNavigateBack = { settingsOpen = false },
-                        onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
-                        onRequestDefaultDialer = {
-                            BackgroundPermissionHelper.createDefaultDialerIntent(context)?.let { intent ->
-                                runCatching { defaultDialerLauncher.launch(intent) }
-                            }
-                        },
-                        onRequestFullScreenIntentPermission = {
-                            BackgroundPermissionHelper.openFullScreenIntentSettings(context)
-                        },
-                        onOpenBackgroundPopupSettings = {
-                            BackgroundPermissionHelper.openBackgroundPopupSettings(context)
-                        },
-                        onOpenBatterySettings = {
-                            BackgroundPermissionHelper.markBatterySettingsOpened(context)
-                            hasOpenedBatterySettings = true
-                            BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
-                        },
-                        onRequestNotificationPermission = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        },
-                        onReconnectSip = viewModel::forceReconnectSip,
-                        onSyncCdr = { viewModel.syncCdrFromAmarIp() },
-                        onCdrRowClick = { rec ->
-                            val user = activeAccount?.username.orEmpty()
-                            val numToCall = if (rec.caller == user && rec.callee != "—") rec.callee else rec.caller
-                            if (numToCall.isNotBlank() && numToCall != "—") {
-                                initiateSipCall(numToCall, null)
-                            }
-                        },
-                        onCurrencyChange = viewModel::setCurrency,
-                        onCodecChange = viewModel::setDefaultCodec,
-                        onDtmfToggle = viewModel::setDtmfTonesEnabled,
-                        onAutoRecordToggle = viewModel::setAutoRecordCalls,
-                        onLowData2gToggle = viewModel::setLowData2gMode,
-                        onThemeModeChange = viewModel::setThemeMode,
-                        onCallerIdToggle = viewModel::setCallerIdEnabled,
-                        onSpamProtectionToggle = viewModel::setSpamProtectionEnabled,
-                        onVibrateOnRingToggle = viewModel::setVibrateOnRing,
-                        onHapticDialpadToggle = viewModel::setHapticDialpad,
-                        onAssistedDialingToggle = viewModel::setAssistedDialingEnabled,
-                        onCountryCodeChange = viewModel::setDefaultCountryCode,
-                        onVoicemailNumberChange = viewModel::setVoicemailNumber,
-                        onLastNameFirstToggle = viewModel::setLastNameFirst,
-                        onSortByLastNameToggle = viewModel::setSortByLastName,
-                        onIncomingCallGestureChange = viewModel::setIncomingCallGesture,
-                        onCustomRingtoneChange = viewModel::setCustomRingtone,
-                        onTtyModeChange = viewModel::setTtyMode,
-                        onHearingAidsToggle = viewModel::setHearingAidsEnabled,
-                        onRttToggle = viewModel::setRttEnabled,
-                        onNoiseReductionToggle = viewModel::setNoiseReductionEnabled,
-                        onFlipToSilenceToggle = viewModel::setFlipToSilenceEnabled,
-                        onContactRingtoneChange = viewModel::setContactRingtone,
-                        onBlockNumber = viewModel::blockNumber,
-                        onUnblockNumber = viewModel::unblockNumber,
-                        onSaveQuickResponses = viewModel::saveQuickResponses,
-                        onSetSpeedDial = viewModel::setSpeedDial,
-                        onEmergencyDial = { num -> viewModel.placeSimCall(num, "Emergency $num") },
-                        onNearbyPlacesSearch = ::openNearbyPlaces,
-                        onAnnounceModeChange = viewModel::setAnnounceCallerMode,
-                        onAnnounceRepeatToggle = viewModel::setAnnounceRepeat,
-                        onAnnounceMissedToggle = viewModel::setAnnounceMissedCalls,
-                        onFlashAlertToggle = viewModel::setFlashOnIncomingCall,
-                        onBlockUnknownToggle = viewModel::setBlockUnknownNumbers,
-                        onBlockPrivateToggle = viewModel::setBlockPrivateNumbers,
-                        onAutoAnswerSecondsChange = viewModel::setAutoAnswerSeconds,
-                        onAutoRedialBusyToggle = viewModel::setAutoRedialOnBusy,
-                        onRecordingAnnounceToggle = viewModel::setCallRecordingAnnouncement,
-                        onAutoRouteBluetoothToggle = viewModel::setAutoRouteBluetooth,
-                        onLargeCallButtonsToggle = viewModel::setLargeCallButtons,
-                        onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
-                        onSwitchedOffModeToggle = viewModel::setSwitchedOffMode,
-                        onCallWaitingToggle = viewModel::setCallWaitingEnabled,
-                        onCallStatusVoicePromptsToggle = viewModel::setCallStatusVoicePromptsEnabled,
-                        onToggleStatusPromptPreview = viewModel::toggleStatusPromptPreview,
-                        onOpenCallingCardSheet = { key, title, defName ->
-                            callingCardTarget = Triple(key, title, defName)
-                        },
-                        onSaveCallingCard = viewModel::saveCallingCard,
-                        onDeleteCallingCard = viewModel::deleteCallingCard,
-                        onOpenExternalUrl = ::openExternalUrl,
-                        onNotify = viewModel::emitMessage
-                    )
-                } else {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = MaterialTheme.colorScheme.background,
+                        SettingsScreen(
+                            preferences = preferences,
+                            accounts = accounts,
+                            contacts = allContacts,
+                            callLogs = allCallLogs,
+                            remoteCdrRows = remoteCdrRows,
+                            snackbarHostState = snackbarHostState,
+                            initialSubRoute = settingsInitialRoute,
+                            hasFullScreenIntentPermission = hasFullScreenIntentPermission,
+                            hasNotificationPermission = hasNotificationPermission,
+                            isBatteryUnrestricted = isBatteryUnrestricted,
+                            hasOpenedBatterySettings = hasOpenedBatterySettings,
+                            hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
+                            isDefaultDialer = isDefaultDialer,
+                            serviceStatus = serviceStatus,
+                            sipTraceLog = sipTraceLog,
+                            isCheckingUpdate = isCheckingUpdate,
+                            syncingBalanceIds = syncingBalanceIds,
+                            playingStatusPrompt = playingStatusPrompt,
+                            onNavigateBack = { settingsOpen = false },
+                            onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                            onRequestDefaultDialer = {
+                                BackgroundPermissionHelper.createDefaultDialerIntent(context)?.let { intent ->
+                                    runCatching { defaultDialerLauncher.launch(intent) }
+                                }
+                            },
+                            onRequestFullScreenIntentPermission = {
+                                BackgroundPermissionHelper.openFullScreenIntentSettings(context)
+                            },
+                            onOpenBackgroundPopupSettings = {
+                                BackgroundPermissionHelper.openBackgroundPopupSettings(context)
+                            },
+                            onOpenBatterySettings = {
+                                BackgroundPermissionHelper.markBatterySettingsOpened(context)
+                                hasOpenedBatterySettings = true
+                                BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
+                            },
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onReconnectSip = viewModel::forceReconnectSip,
+                            onSyncCdr = { viewModel.syncCdrFromAmarIp() },
+                            onCdrRowClick = { rec ->
+                                val user = activeAccount?.username.orEmpty()
+                                val numToCall = if (rec.caller == user && rec.callee != "—") rec.callee else rec.caller
+                                if (numToCall.isNotBlank() && numToCall != "—") {
+                                    initiateSipCall(numToCall, null)
+                                }
+                            },
+                            onCurrencyChange = viewModel::setCurrency,
+                            onCodecChange = viewModel::setDefaultCodec,
+                            onDtmfToggle = viewModel::setDtmfTonesEnabled,
+                            onAutoRecordToggle = viewModel::setAutoRecordCalls,
+                            onLowData2gToggle = viewModel::setLowData2gMode,
+                            onThemeModeChange = viewModel::setThemeMode,
+                            onCallerIdToggle = viewModel::setCallerIdEnabled,
+                            onSpamProtectionToggle = viewModel::setSpamProtectionEnabled,
+                            onVibrateOnRingToggle = viewModel::setVibrateOnRing,
+                            onHapticDialpadToggle = viewModel::setHapticDialpad,
+                            onAssistedDialingToggle = viewModel::setAssistedDialingEnabled,
+                            onCountryCodeChange = viewModel::setDefaultCountryCode,
+                            onVoicemailNumberChange = viewModel::setVoicemailNumber,
+                            onLastNameFirstToggle = viewModel::setLastNameFirst,
+                            onSortByLastNameToggle = viewModel::setSortByLastName,
+                            onIncomingCallGestureChange = viewModel::setIncomingCallGesture,
+                            onCustomRingtoneChange = viewModel::setCustomRingtone,
+                            onTtyModeChange = viewModel::setTtyMode,
+                            onHearingAidsToggle = viewModel::setHearingAidsEnabled,
+                            onRttToggle = viewModel::setRttEnabled,
+                            onNoiseReductionToggle = viewModel::setNoiseReductionEnabled,
+                            onFlipToSilenceToggle = viewModel::setFlipToSilenceEnabled,
+                            onContactRingtoneChange = viewModel::setContactRingtone,
+                            onBlockNumber = viewModel::blockNumber,
+                            onUnblockNumber = viewModel::unblockNumber,
+                            onSaveQuickResponses = viewModel::saveQuickResponses,
+                            onSetSpeedDial = viewModel::setSpeedDial,
+                            onEmergencyDial = { num -> viewModel.placeSimCall(num, "Emergency $num") },
+                            onNearbyPlacesSearch = ::openNearbyPlaces,
+                            onAnnounceModeChange = viewModel::setAnnounceCallerMode,
+                            onAnnounceRepeatToggle = viewModel::setAnnounceRepeat,
+                            onAnnounceMissedToggle = viewModel::setAnnounceMissedCalls,
+                            onFlashAlertToggle = viewModel::setFlashOnIncomingCall,
+                            onBlockUnknownToggle = viewModel::setBlockUnknownNumbers,
+                            onBlockPrivateToggle = viewModel::setBlockPrivateNumbers,
+                            onAutoAnswerSecondsChange = viewModel::setAutoAnswerSeconds,
+                            onAutoRedialBusyToggle = viewModel::setAutoRedialOnBusy,
+                            onRecordingAnnounceToggle = viewModel::setCallRecordingAnnouncement,
+                            onAutoRouteBluetoothToggle = viewModel::setAutoRouteBluetooth,
+                            onLargeCallButtonsToggle = viewModel::setLargeCallButtons,
+                            onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
+                            onSwitchedOffModeToggle = viewModel::setSwitchedOffMode,
+                            onCallWaitingToggle = viewModel::setCallWaitingEnabled,
+                            onCallStatusVoicePromptsToggle = viewModel::setCallStatusVoicePromptsEnabled,
+                            onToggleStatusPromptPreview = viewModel::toggleStatusPromptPreview,
+                            onOpenCallingCardSheet = { key, title, defName ->
+                                callingCardTarget = Triple(key, title, defName)
+                            },
+                            onSaveCallingCard = viewModel::saveCallingCard,
+                            onDeleteCallingCard = viewModel::deleteCallingCard,
+                            onOpenExternalUrl = ::openExternalUrl,
+                            onNotify = viewModel::emitMessage
+                        )
+                    } else {
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets.safeDrawing,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
@@ -1197,93 +1235,123 @@ private fun DialLinkApp(
                                 .widthIn(max = 720.dp)
                                 .fillMaxSize()
                         ) {
-                            when (selectedTab) {
-                                MainTab.RECENTS -> RecentsTabContent(
-                                    viewModel = viewModel,
-                                    themeMode = preferences.themeMode,
-                                    onCallClick = ::initiateSipCall,
-                                    onLogClick = { selectedCallDetail = it },
-                                    onContactClick = { contact -> selectedContactId = contact.id },
-                                    onCopyNumber = { num ->
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Phone number", num))
-                                        viewModel.emitMessage("Copied $num")
-                                    },
-                                    onEditNumberBeforeCall = { num ->
-                                        viewModel.editNumberBeforeCall(num)
-                                    },
-                                    onOpenAnalytics = { showAnalyticsSheet = true },
-                                    onOpenDrawer = { scope.launch { drawerState.open() } },
-                                    onAddContactClick = { phone, name -> newContactPrefill = phone to name },
-                                    onBlockOrReportClick = { phone ->
-                                        viewModel.markSpam(phone, true)
-                                        viewModel.blockNumber(phone)
-                                    }
-                                )
-
-                                MainTab.CONTACTS -> ContactsTabContent(
-                                    viewModel = viewModel,
-                                    hasContactsPermission = hasContactsPermission,
-                                    onCallClick = ::initiateSipCall,
-                                    onContactClick = { contact -> selectedContactId = contact.id },
-                                    onRequestContactsPermission = {
-                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                                    },
-                                    onOpenDrawer = { scope.launch { drawerState.open() } },
-                                    onOpenNewContact = { newContactPrefill = "" to "" }
-                                )
-
-                                MainTab.DIALPAD -> DialpadTabContent(
-                                    viewModel = viewModel,
-                                    accounts = accounts,
-                                    availableSims = availableSims,
-                                    voicemailNumber = preferences.voicemailNumber,
-                                    speedDialMap = preferences.speedDialMap,
-                                    hapticEnabled = preferences.hapticDialpad,
-                                    onSipCall = { number, name ->
-                                        if (accounts.isEmpty()) {
-                                            viewModel.selectTab(MainTab.BALANCES)
-                                            viewModel.emitMessage("Add a SIP account to make SIP calls — or tap SIM to call directly")
-                                        } else {
-                                            initiateSipCall(number, name)
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    val forward = targetState.navIndex() >= initialState.navIndex()
+                                    val enterOffset = { fullWidth: Int -> if (forward) fullWidth / 12 else -fullWidth / 12 }
+                                    val exitOffset = { fullWidth: Int -> if (forward) -fullWidth / 16 else fullWidth / 16 }
+                                    (fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(
+                                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                            initialOffsetX = enterOffset
+                                        )) togetherWith
+                                        (fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)) +
+                                            slideOutHorizontally(
+                                                animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                                                targetOffsetX = exitOffset
+                                            )) using SizeTransform(clip = false)
+                                },
+                                label = "main_tab_transition"
+                            ) { tab ->
+                                when (tab) {
+                                    MainTab.RECENTS -> RecentsTabContent(
+                                        viewModel = viewModel,
+                                        themeMode = preferences.themeMode,
+                                        listState = recentsListState,
+                                        onCallClick = ::initiateSipCall,
+                                        onLogClick = { selectedCallDetail = it },
+                                        onContactClick = { contact -> selectedContactId = contact.id },
+                                        onCopyNumber = { num ->
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Phone number", num))
+                                            viewModel.emitMessage("Copied $num")
+                                        },
+                                        onEditNumberBeforeCall = { num ->
+                                            viewModel.editNumberBeforeCall(num)
+                                        },
+                                        onOpenAnalytics = { showAnalyticsSheet = true },
+                                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                                        onAddContactClick = { phone, name -> newContactPrefill = phone to name },
+                                        onBlockOrReportClick = { phone ->
+                                            viewModel.markSpam(phone, true)
+                                            viewModel.blockNumber(phone)
                                         }
-                                    },
-                                    onSimCall = ::initiateSimCall,
-                                    onOpenAddAccount = {
-                                        if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
-                                            viewModel.notifyMaxAccountsReached()
-                                        } else {
-                                            editingAccount = null
+                                    )
+
+                                    MainTab.CONTACTS -> ContactsTabContent(
+                                        viewModel = viewModel,
+                                        hasContactsPermission = hasContactsPermission,
+                                        listState = contactsListState,
+                                        onCallClick = ::initiateSipCall,
+                                        onContactClick = { contact -> selectedContactId = contact.id },
+                                        onRequestContactsPermission = {
+                                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                        },
+                                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                                        onOpenNewContact = { newContactPrefill = "" to "" }
+                                    )
+
+                                    MainTab.DIALPAD -> DialpadTabContent(
+                                        viewModel = viewModel,
+                                        accounts = accounts,
+                                        availableSims = availableSims,
+                                        voicemailNumber = preferences.voicemailNumber,
+                                        speedDialMap = preferences.speedDialMap,
+                                        hapticEnabled = preferences.hapticDialpad,
+                                        onSipCall = { number, name ->
+                                            if (number.isBlank()) {
+                                                val lastNumber = viewModel.callLogs.value.firstOrNull()?.phoneNumber.orEmpty()
+                                                if (lastNumber.isNotBlank()) {
+                                                    viewModel.setDialedNumber(lastNumber)
+                                                } else {
+                                                    viewModel.emitMessage("Enter a number to call")
+                                                }
+                                            } else if (accounts.isEmpty()) {
+                                                viewModel.selectTab(MainTab.BALANCES)
+                                                viewModel.emitMessage("Add a SIP account to make SIP calls — or tap SIM to call directly")
+                                            } else {
+                                                initiateSipCall(number, name)
+                                            }
+                                        },
+                                        onSimCall = ::initiateSimCall,
+                                        onOpenAddAccount = {
+                                            if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                                viewModel.notifyMaxAccountsReached()
+                                            } else {
+                                                editingAccount = null
+                                                showAddEditAccountSheet = true
+                                            }
+                                        }
+                                    )
+
+                                    MainTab.BALANCES -> BalancesTabContent(
+                                        viewModel = viewModel,
+                                        accounts = accounts,
+                                        onAddAccount = {
+                                            if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                                viewModel.notifyMaxAccountsReached()
+                                            } else {
+                                                editingAccount = null
+                                                showAddEditAccountSheet = true
+                                            }
+                                        },
+                                        onEditAccount = { acc ->
+                                            editingAccount = acc
                                             showAddEditAccountSheet = true
+                                        },
+                                        onOpenSettings = {
+                                            settingsInitialRoute = SettingsSubRoute.MAIN
+                                            settingsOpen = true
                                         }
-                                    }
-                                )
-
-                                MainTab.BALANCES -> BalancesTabContent(
-                                    viewModel = viewModel,
-                                    accounts = accounts,
-                                    onAddAccount = {
-                                        if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
-                                            viewModel.notifyMaxAccountsReached()
-                                        } else {
-                                            editingAccount = null
-                                            showAddEditAccountSheet = true
-                                        }
-                                    },
-                                    onEditAccount = { acc ->
-                                        editingAccount = acc
-                                        showAddEditAccountSheet = true
-                                    },
-                                    onOpenSettings = {
-                                        settingsInitialRoute = SettingsSubRoute.MAIN
-                                        settingsOpen = true
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+                    }
                 }
             }
 
@@ -1519,6 +1587,7 @@ private fun DialLinkApp(
 private fun RecentsTabContent(
     viewModel: DialLinkViewModel,
     themeMode: ThemeMode,
+    listState: LazyListState,
     onCallClick: (String, String?) -> Unit,
     onLogClick: (CallLogEntity) -> Unit,
     onContactClick: (ContactEntity) -> Unit,
@@ -1540,6 +1609,7 @@ private fun RecentsTabContent(
         searchQuery = historySearch,
         activeFilter = historyFilter,
         themeMode = themeMode,
+        listState = listState,
         onSearchChange = viewModel::setHistorySearch,
         onFilterChange = viewModel::setHistoryFilter,
         onClearAll = viewModel::clearAllCallLogs,
@@ -1563,6 +1633,7 @@ private fun RecentsTabContent(
 private fun ContactsTabContent(
     viewModel: DialLinkViewModel,
     hasContactsPermission: Boolean,
+    listState: LazyListState,
     onCallClick: (String, String?) -> Unit,
     onContactClick: (ContactEntity) -> Unit,
     onRequestContactsPermission: () -> Unit,
@@ -1578,6 +1649,7 @@ private fun ContactsTabContent(
         searchQuery = contactsSearch,
         hasContactsPermission = hasContactsPermission,
         showPermissionBanner = !permissionPromptDismissed,
+        listState = listState,
         onSearchChange = viewModel::setContactsSearch,
         onCallClick = onCallClick,
         onContactClick = onContactClick,

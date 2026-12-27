@@ -30,12 +30,14 @@ import com.example.ui.components.formatDateGroupLabel
 import com.example.ui.components.formatShortDuration
 import com.example.ui.components.formatTimeOnly
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -132,6 +134,7 @@ data class CallAnalytics(
 data class CallLogRowUi(
     val log: CallLogEntity,
     val displayTitle: String,
+    val titleWithCount: String,
     val direction: CallDirection,
     val directionText: String,
     val metaLine: String,
@@ -139,9 +142,12 @@ data class CallLogRowUi(
     val avatarInitial: String,
     val avatarColor: Color,
     val isSavedContact: Boolean = true,
+    val showLetterAvatar: Boolean = true,
     val isSpam: Boolean = false,
     val isBlocked: Boolean = false,
-    val groupedCount: Int = 1
+    val groupedCount: Int = 1,
+    val isFirstInGroup: Boolean = true,
+    val isLastInGroup: Boolean = true
 )
 
 @Immutable
@@ -166,7 +172,10 @@ data class ContactRowUi(
     val entity: ContactEntity,
     val displayName: String,
     val avatarInitial: String,
-    val avatarColor: Color
+    val avatarColor: Color,
+    val startsWithLetter: Boolean = true,
+    val isFirstInGroup: Boolean = true,
+    val isLastInGroup: Boolean = true
 )
 
 @Immutable
@@ -203,6 +212,47 @@ private fun contactSortKey(name: String, sortByLastName: Boolean): String {
     return if (parts.size >= 2) "${parts.last().lowercase()} ${trimmed.lowercase()}" else trimmed.lowercase()
 }
 
+private class FastNumberSet(numbers: Set<String>) {
+    private val exact = HashSet<String>(numbers.size * 2)
+    private val tail10 = HashSet<String>(numbers.size * 2)
+
+    init {
+        for (item in numbers) {
+            val norm = com.example.data.local.PreferencesRepository.normalizeKey(item)
+            if (norm.isNotEmpty()) {
+                exact.add(norm)
+                val digits = extractDigits(norm)
+                if (digits.length >= 7) {
+                    tail10.add(digits.takeLast(10))
+                }
+            }
+        }
+    }
+
+    fun matches(norm: String, tail: String): Boolean {
+        if (exact.isEmpty() || norm.isEmpty()) return false
+        if (exact.contains(norm)) return true
+        return tail.length >= 7 && tail10.contains(tail)
+    }
+}
+
+private fun extractDigits(raw: String): String {
+    var hasNonDigit = false
+    for (i in 0 until raw.length) {
+        if (!raw[i].isDigit()) {
+            hasNonDigit = true
+            break
+        }
+    }
+    if (!hasNonDigit) return raw
+    val sb = StringBuilder(raw.length)
+    for (i in 0 until raw.length) {
+        val c = raw[i]
+        if (c.isDigit()) sb.append(c)
+    }
+    return sb.toString()
+}
+
 private fun matchesSearchQuery(
     displayName: String,
     phoneNumber: String,
@@ -211,11 +261,11 @@ private fun matchesSearchQuery(
     queryDigits: String
 ): Boolean {
     if (queryLower.isEmpty()) return true
-    if (displayName.lowercase().contains(queryLower)) return true
-    if (phoneNumber.lowercase().contains(queryLower)) return true
+    if (displayName.contains(queryLower, ignoreCase = true)) return true
+    if (phoneNumber.contains(queryLower, ignoreCase = true)) return true
     if (normalizedNumber.isNotEmpty() && normalizedNumber.contains(queryLower)) return true
     if (queryDigits.isNotEmpty()) {
-        val phoneDigits = phoneNumber.filter { it.isDigit() }
+        val phoneDigits = extractDigits(phoneNumber)
         if (phoneDigits.contains(queryDigits)) return true
     }
     return false
@@ -293,68 +343,50 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val _remoteCdrRows = MutableStateFlow<List<CdrRecord>>(emptyList())
     val remoteCdrRows: StateFlow<List<CdrRecord>> = _remoteCdrRows.asStateFlow()
 
-    val filteredCallLogs: StateFlow<List<CallLogEntity>> = combine(
-        callLogs,
-        historyFilter,
-        historySearch,
-        contacts,
-        preferences.map { it.spamNumbers to it.blockedNumbers }.distinctUntilChanged()
-    ) { logs, filter, query, contactList, spamAndBlocked ->
-        val (spamSet, blockedSet) = spamAndBlocked
-        val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
-        val trimmed = query.trim().lowercase()
-        val queryDigits = trimmed.filter { it.isDigit() }
-        logs.filter { log ->
-            val normTail = log.phoneNumber.filter { it.isDigit() }.takeLast(10)
-            val isSaved = (normTail.isNotEmpty() && savedKeys.contains(normTail)) ||
-                (log.displayName.isNotBlank() && log.displayName != log.phoneNumber)
-            val isSpam = com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, spamSet) ||
-                com.example.data.local.PreferencesRepository.isHeuristicSpam(log.phoneNumber)
-            val isBlocked = log.directionEnum == CallDirection.BLOCKED ||
-                com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, blockedSet)
-            val matchesFilter = when (filter) {
-                HistoryFilter.ALL -> true
-                HistoryFilter.MISSED -> log.directionEnum == CallDirection.MISSED
-                HistoryFilter.CONTACTS -> isSaved
-                HistoryFilter.NON_SPAM -> !isSpam && !isBlocked
-                HistoryFilter.SPAM -> isSpam
-                HistoryFilter.RECORDINGS -> !log.recordingPath.isNullOrBlank()
-                HistoryFilter.BLOCKED -> isBlocked
-                HistoryFilter.SIP -> log.callTypeEnum == CallTransportType.SIP
-                HistoryFilter.SIM -> log.callTypeEnum == CallTransportType.SIM
-            }
-            val matchesQuery = matchesSearchQuery(
-                displayName = log.displayName,
-                phoneNumber = log.phoneNumber,
-                normalizedNumber = normTail,
-                queryLower = trimmed,
-                queryDigits = queryDigits
-            )
-            matchesFilter && matchesQuery
-        }
-    }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    @OptIn(FlowPreview::class)
+    private val debouncedHistorySearch = historySearch
+        .debounce { if (it.isBlank()) 0L else 60L }
+        .distinctUntilChanged()
+
+    @OptIn(FlowPreview::class)
+    private val debouncedContactsSearch = contactsSearch
+        .debounce { if (it.isBlank()) 0L else 60L }
+        .distinctUntilChanged()
 
     val unseenMissedCount: StateFlow<Int> = combine(
         callLogs,
         preferences.map { it.missedBadgeSeenAt }.distinctUntilChanged()
     ) { logs, seenAt ->
-        logs.count { it.directionEnum == CallDirection.MISSED && it.timestamp > seenAt }
+        var count = 0
+        for (i in 0 until logs.size) {
+            val log = logs[i]
+            if (log.timestamp > seenAt && log.direction == CallDirection.MISSED.name) {
+                count++
+            }
+        }
+        count
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val recentsListItems: StateFlow<List<RecentsListItem>> = combine(
-        filteredCallLogs,
+        callLogs,
         contacts,
-        historySearch,
+        debouncedHistorySearch,
         historyFilter,
         preferences.map { Triple(it.spamNumbers, it.blockedNumbers, it.lastNameFirst) }.distinctUntilChanged()
-    ) { logs, contactList, query, filter, prefTriple ->
+    ) { allLogs, contactList, query, filter, prefTriple ->
         val (spamSet, blockedSet, lastNameFirst) = prefTriple
         val trimmed = query.trim().lowercase()
-        val queryDigits = trimmed.filter { it.isDigit() }
+        val queryDigits = extractDigits(trimmed)
+        val savedKeys = HashSet<String>(contactList.size * 2)
+        for (i in 0 until contactList.size) {
+            val tail = contactList[i].normalizedNumber.takeLast(10)
+            if (tail.isNotEmpty()) savedKeys.add(tail)
+        }
+        val fastSpam = FastNumberSet(spamSet)
+        val fastBlocked = FastNumberSet(blockedSet)
+
         val matchingContacts = if (trimmed.isNotEmpty() && filter != HistoryFilter.SPAM && filter != HistoryFilter.BLOCKED && filter != HistoryFilter.RECORDINGS) {
             contactList.asSequence()
                 .filter { c ->
@@ -374,7 +406,8 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                         entity = c,
                         displayName = dName,
                         avatarInitial = avatarInitialFor(c.name),
-                        avatarColor = avatarColorFor(c.name)
+                        avatarColor = avatarColorFor(c.name),
+                        startsWithLetter = c.name.trim().firstOrNull()?.isLetter() == true
                     )
                 }
                 .toList()
@@ -382,45 +415,47 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             emptyList()
         }
 
-        if (logs.isEmpty() && matchingContacts.isEmpty()) return@combine emptyList()
-
-        val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
+        // Single-pass filter + metadata calculation on logs
+        val filteredRows = ArrayList<CallLogRowUi>(allLogs.size)
         val todayStart = currentDayStartMs()
         val yesterdayStart = todayStart - 86_400_000L
-        val headers = Array(logs.size) { i -> formatDateGroupLabel(logs[i].timestamp, todayStart, yesterdayStart) }
-        val keys = Array(logs.size) { i ->
-            logs[i].phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { logs[i].phoneNumber }
-        }
-        val out = ArrayList<RecentsListItem>(logs.size + matchingContacts.size + 10)
-        if (matchingContacts.isNotEmpty()) {
-            out.add(RecentsListItem.Header("Contacts"))
-            matchingContacts.forEach { contactRow ->
-                out.add(RecentsListItem.ContactMatch(contactRow))
-            }
-        }
-        var lastHeader: String? = null
-        var idx = 0
-        while (idx < logs.size) {
-            val log = logs[idx]
-            val header = headers[idx]
-            if (header != lastHeader) {
-                out.add(RecentsListItem.Header(header))
-                lastHeader = header
-            }
-            // Group consecutive calls with same number & direction within the same date header (Google Phone style)
-            var groupCount = 1
-            val logKey = keys[idx]
-            while (idx + groupCount < logs.size) {
-                val nextIdx = idx + groupCount
-                if (headers[nextIdx] == header && keys[nextIdx] == logKey && logs[nextIdx].direction == log.direction) {
-                    groupCount++
-                } else {
-                    break
-                }
-            }
-            idx += groupCount
+        val logHeaders = ArrayList<String>(allLogs.size)
+        val logKeys = ArrayList<String>(allLogs.size)
 
+        for (i in 0 until allLogs.size) {
+            val log = allLogs[i]
+            if (trimmed.isNotEmpty() && !matchesSearchQuery(
+                    displayName = log.displayName,
+                    phoneNumber = log.phoneNumber,
+                    normalizedNumber = "",
+                    queryLower = trimmed,
+                    queryDigits = queryDigits
+                )
+            ) continue
+
+            val norm = com.example.data.local.PreferencesRepository.normalizeKey(log.phoneNumber)
+            val digits = extractDigits(norm)
+            val normTail = if (digits.length > 10) digits.substring(digits.length - 10) else digits
+            val isSaved = (normTail.isNotEmpty() && savedKeys.contains(normTail)) ||
+                (log.displayName.isNotBlank() && log.displayName != log.phoneNumber)
+            val isSpam = fastSpam.matches(norm, normTail) ||
+                com.example.data.local.PreferencesRepository.isHeuristicSpam(log.phoneNumber)
             val dir = log.directionEnum
+            val isBlocked = dir == CallDirection.BLOCKED || fastBlocked.matches(norm, normTail)
+
+            val matchesFilter = when (filter) {
+                HistoryFilter.ALL -> true
+                HistoryFilter.MISSED -> dir == CallDirection.MISSED
+                HistoryFilter.CONTACTS -> isSaved
+                HistoryFilter.NON_SPAM -> !isSpam && !isBlocked
+                HistoryFilter.SPAM -> isSpam
+                HistoryFilter.RECORDINGS -> !log.recordingPath.isNullOrBlank()
+                HistoryFilter.BLOCKED -> isBlocked
+                HistoryFilter.SIP -> log.callTypeEnum == CallTransportType.SIP
+                HistoryFilter.SIM -> log.callTypeEnum == CallTransportType.SIM
+            }
+            if (!matchesFilter) continue
+
             val dirText = when (dir) {
                 CallDirection.INCOMING -> "Received"
                 CallDirection.OUTGOING -> "Outgoing"
@@ -428,13 +463,6 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 CallDirection.BLOCKED -> "Blocked"
             }
             val title = log.displayName.ifBlank { log.phoneNumber }
-            val normTail = log.phoneNumber.filter { it.isDigit() }.takeLast(10)
-            val isSaved = (normTail.isNotEmpty() && savedKeys.contains(normTail)) ||
-                (log.displayName.isNotBlank() && log.displayName != log.phoneNumber)
-            val isSpam = com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, spamSet) ||
-                com.example.data.local.PreferencesRepository.isHeuristicSpam(log.phoneNumber)
-            val isBlocked = dir == CallDirection.BLOCKED ||
-                com.example.data.local.PreferencesRepository.matchesNumber(log.phoneNumber, blockedSet)
             val durationPart = if (log.durationSeconds > 0 && dir != CallDirection.MISSED && dir != CallDirection.BLOCKED) {
                 " • ${formatShortDuration(log.durationSeconds)}"
             } else {
@@ -444,91 +472,153 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 if (log.callTypeEnum == CallTransportType.SIM) "SIM" else "Dial Sip"
             }
             val locationPrefix = if (isSpam) "Suspected spam" else if (!isSaved) "Mobile" else dirText
+            logHeaders.add(formatDateGroupLabel(log.timestamp, todayStart, yesterdayStart))
+            logKeys.add(normTail.ifEmpty { log.phoneNumber })
+            filteredRows.add(
+                CallLogRowUi(
+                    log = log,
+                    displayTitle = title,
+                    titleWithCount = title,
+                    direction = dir,
+                    directionText = dirText,
+                    metaLine = "$locationPrefix • ${formatTimeOnly(log.timestamp)}$durationPart",
+                    carrierLabel = carrier,
+                    avatarInitial = avatarInitialFor(title),
+                    avatarColor = avatarColorFor(title),
+                    isSavedContact = isSaved,
+                    showLetterAvatar = isSaved && title.trim().firstOrNull()?.isLetter() == true,
+                    isSpam = isSpam,
+                    isBlocked = isBlocked,
+                    groupedCount = 1
+                )
+            )
+        }
+
+        if (filteredRows.isEmpty() && matchingContacts.isEmpty()) return@combine emptyList()
+
+        val out = ArrayList<RecentsListItem>(filteredRows.size + matchingContacts.size + 10)
+        if (matchingContacts.isNotEmpty()) {
+            out.add(RecentsListItem.Header("Contacts"))
+            val lastMatchIdx = matchingContacts.lastIndex
+            for (i in 0 until matchingContacts.size) {
+                val cRow = matchingContacts[i].copy(
+                    isFirstInGroup = i == 0,
+                    isLastInGroup = i == lastMatchIdx
+                )
+                out.add(RecentsListItem.ContactMatch(cRow))
+            }
+        }
+
+        var lastHeader: String? = null
+        var idx = 0
+        val total = filteredRows.size
+        while (idx < total) {
+            val baseRow = filteredRows[idx]
+            val header = logHeaders[idx]
+            if (header != lastHeader) {
+                out.add(RecentsListItem.Header(header))
+                lastHeader = header
+            }
+            var groupCount = 1
+            val logKey = logKeys[idx]
+            while (idx + groupCount < total) {
+                val nextIdx = idx + groupCount
+                if (logHeaders[nextIdx] == header && logKeys[nextIdx] == logKey && filteredRows[nextIdx].direction == baseRow.direction) {
+                    groupCount++
+                } else {
+                    break
+                }
+            }
+            val nextStartIdx = idx + groupCount
+            val isFirstInGroup = out.lastOrNull() !is RecentsListItem.Row
+            val isLastInGroup = nextStartIdx >= total || logHeaders[nextStartIdx] != header
+            val titleWithCount = if (groupCount > 1) "${baseRow.displayTitle} ($groupCount)" else baseRow.displayTitle
             out.add(
                 RecentsListItem.Row(
-                    CallLogRowUi(
-                        log = log,
-                        displayTitle = title,
-                        direction = dir,
-                        directionText = dirText,
-                        metaLine = "$locationPrefix • ${formatTimeOnly(log.timestamp)}$durationPart",
-                        carrierLabel = carrier,
-                        avatarInitial = avatarInitialFor(title),
-                        avatarColor = avatarColorFor(title),
-                        isSavedContact = isSaved,
-                        isSpam = isSpam,
-                        isBlocked = isBlocked,
-                        groupedCount = groupCount
+                    baseRow.copy(
+                        groupedCount = groupCount,
+                        titleWithCount = titleWithCount,
+                        isFirstInGroup = isFirstInGroup,
+                        isLastInGroup = isLastInGroup
                     )
                 )
             )
+            idx = nextStartIdx
         }
         out
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val filteredContacts: StateFlow<List<ContactEntity>> = combine(
+    val contactsListState: StateFlow<ContactsListState> = combine(
         contacts,
         contactsFilter,
-        contactsSearch
-    ) { list, filter, query ->
-        val trimmed = query.trim().lowercase()
-        val queryDigits = trimmed.filter { it.isDigit() }
-        list.filter { c ->
-            val matchesFilter = when (filter) {
-                ContactsFilter.ALL -> true
-                ContactsFilter.FAVORITES -> c.isFavorite
-            }
-            val matchesQuery = matchesSearchQuery(
-                displayName = c.name,
-                phoneNumber = c.phoneNumber,
-                normalizedNumber = c.normalizedNumber,
-                queryLower = trimmed,
-                queryDigits = queryDigits
-            )
-            matchesFilter && matchesQuery
-        }
-    }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val contactsListState: StateFlow<ContactsListState> = combine(
-        filteredContacts,
+        debouncedContactsSearch,
         preferences.map { it.lastNameFirst to it.sortByLastName }.distinctUntilChanged()
-    ) { list, namePrefs ->
+    ) { list, filter, query, namePrefs ->
         val (lastNameFirst, sortByLastName) = namePrefs
         if (list.isEmpty()) return@combine ContactsListState()
-        val displayRows = list
-            .map { c ->
-                val dName = formatContactDisplayName(c.name, lastNameFirst)
+        val trimmed = query.trim().lowercase()
+        val queryDigits = extractDigits(trimmed)
+
+        val displayRows = ArrayList<ContactRowUi>(list.size)
+        for (i in 0 until list.size) {
+            val c = list[i]
+            if (filter == ContactsFilter.FAVORITES && !c.isFavorite) continue
+            if (trimmed.isNotEmpty() && !matchesSearchQuery(
+                    displayName = c.name,
+                    phoneNumber = c.phoneNumber,
+                    normalizedNumber = c.normalizedNumber,
+                    queryLower = trimmed,
+                    queryDigits = queryDigits
+                )
+            ) continue
+            val dName = formatContactDisplayName(c.name, lastNameFirst)
+            displayRows.add(
                 ContactRowUi(
                     entity = c,
                     displayName = dName,
                     avatarInitial = avatarInitialFor(c.name),
-                    avatarColor = avatarColorFor(c.name)
+                    avatarColor = avatarColorFor(c.name),
+                    startsWithLetter = dName.trim().firstOrNull()?.isLetter() == true
                 )
-            }
-            .sortedBy { contactSortKey(it.entity.name, sortByLastName) }
+            )
+        }
+        if (displayRows.isEmpty()) return@combine ContactsListState()
+        displayRows.sortBy { contactSortKey(it.entity.name, sortByLastName) }
 
         val out = ArrayList<ContactsListItem>(displayRows.size + 26)
         val indexMap = HashMap<String, Int>(28)
-        var lastLetter: String? = null
-        val headerOffset = 2 // Search bar + Create new contact button before grouped sections
-        for (row in displayRows) {
+        val rowLetters = ArrayList<String>(displayRows.size)
+        for (i in 0 until displayRows.size) {
+            val row = displayRows[i]
             val keyStr = if (sortByLastName) {
                 row.entity.name.trim().split(ContactsWhitespaceRegex).lastOrNull().orEmpty()
             } else {
                 row.displayName.trim()
             }
             val first = if (keyStr.isEmpty()) '#' else keyStr[0].uppercaseChar()
-            val letter = if (first.isLetter()) first.toString() else "..."
-            if (letter != lastLetter) {
+            rowLetters.add(if (first.isLetter()) first.toString() else "...")
+        }
+        var lastLetter: String? = null
+        val headerOffset = 2 // Search bar + Create new contact button before grouped sections
+        for (i in 0 until displayRows.size) {
+            val letter = rowLetters[i]
+            val isFirstInGroup = letter != lastLetter
+            if (isFirstInGroup) {
                 indexMap[letter] = headerOffset + out.size
                 out.add(ContactsListItem.Header(letter))
                 lastLetter = letter
             }
-            out.add(ContactsListItem.Row(row))
+            val isLastInGroup = i == displayRows.lastIndex || rowLetters[i + 1] != letter
+            out.add(
+                ContactsListItem.Row(
+                    displayRows[i].copy(
+                        isFirstInGroup = isFirstInGroup,
+                        isLastInGroup = isLastInGroup
+                    )
+                )
+            )
         }
         ContactsListState(items = out, sectionIndexMap = indexMap)
     }
@@ -541,21 +631,41 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }.flowOn(Dispatchers.Default)
 
+    private val suggestedContacts: StateFlow<List<ContactEntity>> = contacts.map { list ->
+        if (list.size <= 4) {
+            list.sortedWith(
+                compareByDescending<ContactEntity> { it.callCount }
+                    .thenByDescending { it.isFavorite }
+                    .thenBy { it.name.lowercase() }
+            )
+        } else {
+            val top = ArrayList<ContactEntity>(5)
+            val comp = compareByDescending<ContactEntity> { it.callCount }
+                .thenByDescending { it.isFavorite }
+                .thenBy { it.name.lowercase() }
+            for (i in 0 until list.size) {
+                val c = list[i]
+                if (top.size < 4 || comp.compare(c, top.last()) < 0) {
+                    top.add(c)
+                    top.sortWith(comp)
+                    if (top.size > 4) top.removeAt(top.lastIndex)
+                }
+            }
+            top
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val dialpadMatches: StateFlow<List<ContactEntity>> = combine(
         indexedContacts,
+        suggestedContacts,
         dialedNumber
-    ) { indexed, digits ->
+    ) { indexed, suggested, digits ->
         val clean = digits.filter { it.isDigit() || it == '+' }
         if (clean.isEmpty()) {
-            indexed.map { it.first }
-                .sortedWith(
-                    compareByDescending<ContactEntity> { it.callCount }
-                        .thenByDescending { it.isFavorite }
-                        .thenBy { it.name.lowercase() }
-                )
-                .take(4)
+            suggested
         } else {
-            val onlyDigits = clean.filter { it.isDigit() }
+            val onlyDigits = extractDigits(clean)
             indexed.asSequence()
                 .filter { (contact, norm, t9Name) ->
                     norm.contains(clean) ||
