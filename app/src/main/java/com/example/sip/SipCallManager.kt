@@ -145,6 +145,9 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var keepAliveJob: Job? = null
     private var incomingListenJob: Job? = null
     private var updateCheckJob: Job? = null
+    private var pushWakeTimeoutJob: Job? = null
+    @Volatile
+    private var activePushWakeCallId: String? = null
     @Volatile
     private var answeringCallId: String? = null
     @Volatile
@@ -208,6 +211,9 @@ class SipCallManager private constructor(private val appContext: Context) {
             }
         }
         sipEngine.onSipTrace = { line -> appendSipTrace(line) }
+        sipEngine.registerContactParamsProvider = { SipPushManager.buildRfc8599ContactParams(appContext) }
+        SipPushManager.ensureLoaded(appContext)
+        SipPushManager.refreshToken(appContext) { token -> onFcmTokenUpdated(token) }
         sipEngine.onInstantCallTermination = { rxCallId, method, fromHeader, toHeader ->
             val pending = pendingIncomingInvite
             val waiting = waitingIncomingInvite
@@ -798,6 +804,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                     repository.saveAccount(account.copy(transport = usedTransport), setActive = account.isActive)
                 }
             }
+            val pushCfg = SipPushManager.config.value
+            if (pushCfg.pushEnabled && pushCfg.isFirebaseConfigured && pushCfg.proxyUrl.isNotBlank()) {
+                scope.launch {
+                    SipPushManager.syncTokenWithProxy(appContext, account.copy(transport = usedTransport))
+                }
+            }
         }
 
         val displayMessage = if (result.success && isAutoTransport) {
@@ -1207,6 +1219,9 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         endingAutoCloseJob?.cancel()
         endingAutoCloseJob = null
+        pushWakeTimeoutJob?.cancel()
+        pushWakeTimeoutJob = null
+        activePushWakeCallId = null
         activeDialog = null
         cancelRequested.set(false)
         pendingIncomingInvite = invite
@@ -1386,6 +1401,151 @@ class SipCallManager private constructor(private val appContext: Context) {
         val screenOff = pm?.isInteractive == false
         val keyguardLocked = km?.isKeyguardLocked == true
         return screenOff || keyguardLocked
+    }
+
+    fun onFcmTokenUpdated(token: String) {
+        if (token.isBlank()) return
+        scope.launch {
+            val active = registeredAccount ?: repository.accounts.first().let { list ->
+                list.firstOrNull { it.isActive } ?: list.firstOrNull()
+            } ?: return@launch
+            val cfg = SipPushManager.ensureLoaded(appContext)
+            if (cfg.pushEnabled && cfg.proxyUrl.isNotBlank()) {
+                SipPushManager.syncTokenWithProxy(appContext, active)
+            }
+            if (cfg.pushEnabled && cfg.rfc8599Enabled && !isSwitchedOffMode && !hasActiveOrPendingCall()) {
+                ensureActiveAccountListening(forceReregister = true)
+            }
+        }
+    }
+
+    suspend fun syncPushTokenNow(): Pair<Boolean, String> {
+        val active = registeredAccount ?: repository.accounts.first().let { list ->
+            list.firstOrNull { it.isActive } ?: list.firstOrNull()
+        }
+        val res = SipPushManager.syncTokenWithProxy(appContext, active)
+        val cfg = SipPushManager.config.value
+        if (res.first && cfg.rfc8599Enabled && active != null && !isSwitchedOffMode && !hasActiveOrPendingCall()) {
+            ensureActiveAccountListening(forceReregister = true)
+        }
+        return res
+    }
+
+    /**
+     * Triggered by DialSipFirebaseMessagingService on a high-priority data-only incoming call push.
+     * Immediately wakes screen + posts CallStyle notification + starts call foreground service,
+     * then forces an immediate SIP REGISTER so the proxy forwards the queued INVITE right away.
+     */
+    fun handleIncomingPushWake(
+        callId: String,
+        callerNumber: String,
+        callerName: String,
+        accountLabel: String
+    ) {
+        scope.launch {
+            val prefs = prefsRepo.preferences.first()
+            if (isSwitchedOffMode || prefs.switchedOffMode) {
+                appendSipTrace("FCM WAKE ignored (Switched off mode)")
+                return@launch
+            }
+            if (callId.isNotBlank() && (sipEngine.isCallCancelled(callId) || isRecentId(recentlyCancelledIds, callId) || isRecentId(recentlyDeclinedIds, callId))) {
+                appendSipTrace("FCM WAKE ignored (cancelled id=${callId.take(8)})")
+                return@launch
+            }
+            // If real SIP INVITE for a call is already active/ringing, only keep socket fresh
+            if (pendingIncomingInvite != null || activeDialog != null) {
+                return@launch
+            }
+            val cleanNumber = callerNumber.ifBlank { "Incoming call" }
+            val contact = if (callerNumber.isNotBlank()) repository.findContactByNumber(callerNumber) else null
+            val resolvedName = contact?.name?.takeIf { it.isNotBlank() }
+                ?: callerName.ifBlank { cleanNumber }
+            val viaLabel = accountLabel.ifBlank { registeredAccount?.label?.ifBlank { "Dial Sip" } ?: "Dial Sip" }
+
+            activePushWakeCallId = callId.ifBlank { "fcm_${System.currentTimeMillis()}" }
+            appendSipTrace("FCM WAKE -> ringing & re-REGISTER ($cleanNumber)")
+
+            val lockedOrScreenOff = isDeviceLockedOrScreenOff()
+            val canShowNotification = notificationHelper.canPostNotifications()
+            startCallForegroundService()
+
+            if (canShowNotification) {
+                notificationHelper.showIncomingCallNotification(
+                    callerName = resolvedName,
+                    callerNumber = cleanNumber,
+                    accountLabel = viaLabel,
+                    headsUpWithRingtone = !isAppInForeground,
+                    isLikelySpam = false,
+                    attachFullScreenIntent = lockedOrScreenOff,
+                    callId = activePushWakeCallId
+                )
+            }
+            if (lockedOrScreenOff || !canShowNotification) {
+                wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
+            }
+
+            // Force immediate SIP re-REGISTER so the proxy flushes the held INVITE to this socket
+            sipEngine.markNeedsReconnect()
+            val active = repository.accounts.first().let { list ->
+                list.firstOrNull { it.isActive } ?: list.firstOrNull()
+            }
+            if (active != null) {
+                scope.launch {
+                    registerAccount(active, silent = true)
+                }
+            }
+
+            // Safety cleanup if no real SIP INVITE arrives within 22 seconds
+            val wakeId = activePushWakeCallId
+            pushWakeTimeoutJob?.cancel()
+            pushWakeTimeoutJob = scope.launch {
+                delay(22_000L)
+                if (activePushWakeCallId == wakeId && pendingIncomingInvite == null && activeDialog == null) {
+                    activePushWakeCallId = null
+                    notificationHelper.cancelIncomingCallForId(wakeId)
+                    tonePlayer.stopAllCallTones()
+                    stopCallForegroundService()
+                    appendSipTrace("FCM WAKE timeout (no INVITE received)")
+                }
+            }
+        }
+    }
+
+    fun handleIncomingPushCancel(
+        callId: String,
+        callerNumber: String,
+        callerName: String
+    ) {
+        scope.launch {
+            if (callId.isNotBlank()) {
+                markRecentId(recentlyCancelledIds, callId)
+                sipEngine.markCallCancelled(callId)
+                notificationHelper.cancelIncomingCallForId(callId)
+            }
+            val pending = pendingIncomingInvite
+            val matchesPush = activePushWakeCallId != null &&
+                (callId.isBlank() || normalizeCallId(activePushWakeCallId) == normalizeCallId(callId))
+            if (matchesPush) {
+                pushWakeTimeoutJob?.cancel()
+                pushWakeTimeoutJob = null
+                val oldWakeId = activePushWakeCallId
+                activePushWakeCallId = null
+                notificationHelper.cancelIncomingCallForId(oldWakeId)
+                tonePlayer.stopAllCallTones()
+                if (pending == null && activeDialog == null) {
+                    stopCallForegroundService()
+                }
+                appendSipTrace("FCM CANCEL -> dismissed wake alert")
+            } else if (pending != null && (callId.isBlank() || normalizeCallId(pending.callId) == normalizeCallId(callId))) {
+                handleRemoteCancel(pending, reason = "FCM CANCEL")
+            }
+            if (callerNumber.isNotBlank() && callId.isNotBlank() && markMissedLoggedOnce(callId)) {
+                notificationHelper.showMissedCallNotification(
+                    callerName = callerName.ifBlank { callerNumber },
+                    callerNumber = callerNumber
+                )
+            }
+        }
     }
 
     /**

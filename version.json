@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 53,
-  "latestVersionName": "1.0.10",
-  "minSupportedVersionCode": 53,
+  "latestVersionCode": 54,
+  "latestVersionName": "1.0.11",
+  "minSupportedVersionCode": 54,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.10: Automatically shows the native 1-tap Unrestricted battery popup when opening the app if not already allowed.",
+  "message": "Dial Sip v1.0.11: Added Firebase Cloud Messaging (FCM) incoming call wake client, RFC 8599 SIP push params, and Push Proxy sync settings.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

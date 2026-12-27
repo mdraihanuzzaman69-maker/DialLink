@@ -1,0 +1,23 @@
+services:
+  fcm-bridge:
+    image: node:20-alpine
+    working_dir: /app
+    restart: unless-stopped
+    volumes:
+      - ./:/app
+      - ./secrets/firebase-service-account.json:/etc/dialsip/firebase-service-account.json:ro
+      - ./data:/var/lib/dialsip
+    env_file:
+      - .env
+    command: sh -c "npm install --omit=dev && npm start"
+    network_mode: host
+
+  kamailio:
+    image: ghcr.io/kamailio/kamailio-ci:5.8
+    restart: unless-stopped
+    volumes:
+      - ./kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
+    command: kamailio -DD -E -f /etc/kamailio/kamailio.cfg
+    network_mode: host
+    depends_on:
+      - fcm-bridge

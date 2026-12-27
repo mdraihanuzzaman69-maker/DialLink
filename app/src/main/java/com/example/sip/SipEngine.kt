@@ -228,6 +228,8 @@ class SipEngine {
     }
 
     @Volatile var onSipTrace: ((String) -> Unit)? = null
+    /** Optional RFC 8599 push parameters (e.g. ;pn-provider=fcm;pn-param=...;pn-prid=...) for REGISTER Contact header. */
+    @Volatile var registerContactParamsProvider: ((SipAccountEntity) -> String)? = null
     /** Fired directly from the socket reader thread the millisecond a CANCEL or BYE packet arrives. */
     @Volatile var onInstantCallTermination: ((callId: String, method: String, fromHeader: String, toHeader: String) -> Unit)? = null
 
@@ -923,6 +925,7 @@ class SipEngine {
 
                     val startMs = System.currentTimeMillis()
                     val firstCSeq = regCSeq.incrementAndGet()
+                    val pushContactParams = runCatching { registerContactParamsProvider?.invoke(account).orEmpty() }.getOrDefault("")
                     val firstReq = buildRegisterRequest(
                         uri = uri,
                         user = user,
@@ -933,7 +936,8 @@ class SipEngine {
                         expires = expires,
                         transport = tr,
                         authHeaderName = null,
-                        authHeaderValue = null
+                        authHeaderValue = null,
+                        contactParams = pushContactParams
                     )
                     sendRaw(firstReq, remote, account.port, tr)
                     var resp = awaitResponseWithRetransmit(callId, firstReq, remote, account.port, tr, 4000L)?.message
@@ -978,7 +982,8 @@ class SipEngine {
                             expires = expires,
                             transport = tr,
                             authHeaderName = if (isProxy) "Proxy-Authorization" else "Authorization",
-                            authHeaderValue = authVal
+                            authHeaderValue = authVal,
+                            contactParams = pushContactParams
                         )
                         sendRaw(authReq, remote, account.port, tr)
                         resp = awaitResponseWithRetransmit(callId, authReq, remote, account.port, tr, 4000L)?.message
@@ -1876,7 +1881,8 @@ class SipEngine {
         transport: String,
         authHeaderName: String?,
         authHeaderValue: String?,
-        wildcardContact: Boolean = false
+        wildcardContact: Boolean = false,
+        contactParams: String = ""
     ): String = buildString {
         val trLower = transport.lowercase()
         append("REGISTER $uri SIP/2.0\r\n")
@@ -1889,7 +1895,7 @@ class SipEngine {
         if (wildcardContact) {
             append("Contact: *\r\n")
         } else {
-            append("Contact: <sip:$user@${contactHost()}:${contactPort()};transport=$trLower>\r\n")
+            append("Contact: <sip:$user@${contactHost()}:${contactPort()};transport=$trLower$contactParams>\r\n")
         }
         append("Expires: $expires\r\n")
         append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")

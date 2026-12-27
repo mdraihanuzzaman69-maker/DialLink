@@ -1,0 +1,18 @@
+{
+  "name": "dialsip-fcm-push-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FCM HTTP v1 push bridge for Dial Sip sitting behind Kamailio in front of amarip.net",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "firebase-admin": "^13.0.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

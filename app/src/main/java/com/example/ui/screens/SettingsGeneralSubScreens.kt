@@ -65,27 +65,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.AppPreferences
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.ThemeMode
 import com.example.sip.CallStatusPromptType
+import com.example.sip.SipCallManager
+import com.example.sip.SipPushManager
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.HoldAmber
 import com.example.ui.theme.MissedRed
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
@@ -364,7 +372,18 @@ internal fun VoipCodecSubScreen(
     onCodecChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val codecs = listOf("AUTO" to "Auto", "PCMU" to "G.711u", "PCMA" to "G.711a")
+    val pushConfig by SipPushManager.config.collectAsStateWithLifecycle()
+
+    var pushEnabled by remember(pushConfig.pushEnabled) { mutableStateOf(pushConfig.pushEnabled) }
+    var rfc8599Enabled by remember(pushConfig.rfc8599Enabled) { mutableStateOf(pushConfig.rfc8599Enabled) }
+    var proxyUrl by remember(pushConfig.proxyUrl) { mutableStateOf(pushConfig.proxyUrl) }
+    var proxySecret by remember(pushConfig.proxySecret) { mutableStateOf(pushConfig.proxySecret) }
+    var isSyncing by remember { mutableStateOf(false) }
+    var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = modifier,
@@ -418,6 +437,149 @@ internal fun VoipCodecSubScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+        item {
+            SettingsSectionLabel("FCM Push Notifications")
+            Spacer(Modifier.height(6.dp))
+            SettingsCardBlock {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Wake calls via FCM", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            pushConfig.lastSyncStatus,
+                            fontSize = 12.sp,
+                            color = if (pushConfig.isFirebaseConfigured && pushConfig.fcmToken.isNotBlank()) {
+                                EmeraldPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Switch(
+                        checked = pushEnabled,
+                        onCheckedChange = { enabled ->
+                            pushEnabled = enabled
+                            SipPushManager.saveSettings(context, enabled, rfc8599Enabled, proxyUrl, proxySecret)
+                        },
+                        modifier = Modifier.testTag("fcm_push_enabled_switch")
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = proxyUrl,
+                    onValueChange = { proxyUrl = it },
+                    label = { Text("Push Proxy URL") },
+                    placeholder = { Text("https://push.yourdomain.com") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fcm_proxy_url_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = proxySecret,
+                    onValueChange = { proxySecret = it },
+                    label = { Text("Proxy Auth Secret (optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fcm_proxy_secret_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("RFC 8599 REGISTER params", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Enable only when using a push proxy that reads pn-prid",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = rfc8599Enabled,
+                        onCheckedChange = { enabled ->
+                            rfc8599Enabled = enabled
+                            SipPushManager.saveSettings(context, pushEnabled, enabled, proxyUrl, proxySecret)
+                        },
+                        modifier = Modifier.testTag("fcm_rfc8599_switch")
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            SipPushManager.saveSettings(context, pushEnabled, rfc8599Enabled, proxyUrl, proxySecret)
+                            SipPushManager.refreshToken(context)
+                            scope.launch {
+                                isSyncing = true
+                                actionFeedback = null
+                                val (_, msg) = SipCallManager.getInstance(context).syncPushTokenNow()
+                                actionFeedback = msg
+                                isSyncing = false
+                            }
+                        },
+                        enabled = !isSyncing,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("fcm_save_sync_button")
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Text("Save & Sync")
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            val token = pushConfig.fcmToken
+                            if (token.isNotBlank()) {
+                                clipboard.setText(AnnotatedString(token))
+                                actionFeedback = "FCM token copied"
+                            } else {
+                                SipPushManager.refreshToken(context)
+                                actionFeedback = if (pushConfig.isFirebaseConfigured) {
+                                    "Requesting FCM token…"
+                                } else {
+                                    "Add app/google-services.json first"
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("fcm_copy_token_button")
+                    ) {
+                        Text(if (pushConfig.fcmToken.isNotBlank()) "Copy Token" else "Refresh")
+                    }
+                }
+                if (!actionFeedback.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = actionFeedback.orEmpty(),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
