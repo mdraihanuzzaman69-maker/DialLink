@@ -155,6 +155,10 @@
 
     <string name="perm_notifications">Notifications</string>
     <string name="perm_notifications_sub">Allow notifications for incoming calls</string>
+    <string name="perm_display_over_apps">Display over other apps</string>
+    <string name="perm_display_over_apps_sub">Show incoming calls on lock screen and over other apps</string>
+    <string name="perm_display_over_apps_prompt_title">Allow display over other apps?</string>
+    <string name="perm_display_over_apps_prompt_sub">Required so incoming calls appear on your display when locked or using other apps.</string>
     <string name="perm_contacts">Contacts</string>
     <string name="perm_contacts_sub">Access contacts for calling</string>
     <string name="perm_microphone">Microphone</string>
@@ -164,7 +168,7 @@
     <string name="perm_allowed">Allowed</string>
     <string name="perm_allow">Allow</string>
 
-    <string name="bg_setup_intro">Complete these 4 steps so incoming SIP calls wake your screen and ring reliably even when the app is closed.</string>
+    <string name="bg_setup_intro">Complete these 5 steps so incoming SIP calls appear on your display and ring reliably even when the app is closed.</string>
     <string name="bg_step_battery">Unrestricted battery</string>
     <string name="bg_step_battery_sub">Prevent Android from sleeping background SIP keepalive</string>
     <string name="bg_step_notifications">Incoming call notifications</string>

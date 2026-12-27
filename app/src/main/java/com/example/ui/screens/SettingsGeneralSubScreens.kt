@@ -588,12 +588,14 @@ internal fun VoipCodecSubScreen(
 
 @Composable
 internal fun PermissionsDisplaySubScreen(
+    hasDisplayOverAppsPermission: Boolean,
     hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
     isBatteryUnrestricted: Boolean,
     hasOpenedBatterySettings: Boolean,
     isDefaultDialer: Boolean,
     onRequestDefaultDialer: () -> Unit,
+    onRequestDisplayOverAppsPermission: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -615,6 +617,14 @@ internal fun PermissionsDisplaySubScreen(
                     "Default",
                     true,
                     onRequestDefaultDialer
+                )
+                PermStatusRow(
+                    "Display over other apps",
+                    if (hasDisplayOverAppsPermission) "Calls can appear on screen" else "Tap to allow overlay",
+                    hasDisplayOverAppsPermission,
+                    "Allowed",
+                    false,
+                    onRequestDisplayOverAppsPermission
                 )
                 PermStatusRow(
                     "Full-screen call alerts",

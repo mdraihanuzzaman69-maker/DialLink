@@ -1380,6 +1380,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         val canShowNotification = notificationHelper.canPostNotifications()
         val canHeadsUp = notificationHelper.canPostIncomingHeadsUp()
         val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
+        val canOverlay = BackgroundPermissionHelper.canDisplayOverOtherApps(appContext)
         val isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(appContext)
         val showFullScreen = lockedOrScreenOff || isAppInForeground || !canHeadsUp
         val attachFullScreen = !isAppInForeground || lockedOrScreenOff
@@ -1444,7 +1445,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (showFullScreen && isInviteStillActive(invite.callId)) {
             wakeScreenAndBringUiToFront(
                 wakeDisplay = lockedOrScreenOff,
-                allowDirectStart = isAppInForeground || canFullScreen || isDefaultDialer || !canHeadsUp
+                allowDirectStart = isAppInForeground || canFullScreen || canOverlay || isDefaultDialer || !canHeadsUp
             )
         }
         if (!isInviteStillActive(invite.callId)) {
@@ -1630,6 +1631,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             val canShowNotification = notificationHelper.canPostNotifications()
             val canHeadsUp = notificationHelper.canPostIncomingHeadsUp()
             val canFullScreen = BackgroundPermissionHelper.canUseFullScreenCalls(appContext)
+            val canOverlay = BackgroundPermissionHelper.canDisplayOverOtherApps(appContext)
             val isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(appContext)
             val showFullScreen = lockedOrScreenOff || isAppInForeground || !canHeadsUp
             val attachFullScreen = !isAppInForeground || lockedOrScreenOff
@@ -1674,7 +1676,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             if (showFullScreen) {
                 wakeScreenAndBringUiToFront(
                     wakeDisplay = lockedOrScreenOff,
-                    allowDirectStart = isAppInForeground || canFullScreen || isDefaultDialer || !canHeadsUp
+                    allowDirectStart = isAppInForeground || canFullScreen || canOverlay || isDefaultDialer || !canHeadsUp
                 )
             }
             tonePlayer.startIncomingRingtone(

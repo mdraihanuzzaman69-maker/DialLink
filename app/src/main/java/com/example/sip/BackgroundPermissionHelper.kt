@@ -38,6 +38,10 @@ object BackgroundPermissionHelper {
         }
     }
 
+    fun canDisplayOverOtherApps(context: Context): Boolean {
+        return Settings.canDrawOverlays(context)
+    }
+
     fun isBatteryUnrestricted(context: Context): Boolean {
         val pm = context.getSystemService(PowerManager::class.java) ?: return true
         return pm.isIgnoringBatteryOptimizations(context.packageName)
@@ -87,6 +91,21 @@ object BackgroundPermissionHelper {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(fallback)
+            }
+        }
+    }
+
+    fun openDisplayOverAppsSettings(context: Context) {
+        val pkgUri = Uri.parse("package:${context.packageName}")
+        val candidates = listOf(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri),
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+        )
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(intent) }.isSuccess) {
+                return
             }
         }
     }

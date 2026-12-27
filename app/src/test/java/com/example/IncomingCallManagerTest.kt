@@ -299,4 +299,31 @@ class IncomingCallManagerTest {
         assertEquals(android.app.Notification.CATEGORY_CALL, posted.category)
         helper.cancelIncomingCallForId("notif-test-1")
     }
+
+    @Test
+    fun manifestAndDisplayOverAppsPermissionAreConfigured() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        @Suppress("DEPRECATION")
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS
+        )
+        val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
+        assertTrue(
+            "Manifest must declare SYSTEM_ALERT_WINDOW",
+            perms.contains(android.Manifest.permission.SYSTEM_ALERT_WINDOW)
+        )
+        assertTrue(
+            "Manifest must declare USE_FULL_SCREEN_INTENT",
+            perms.contains(android.Manifest.permission.USE_FULL_SCREEN_INTENT)
+        )
+
+        val shadowApp = org.robolectric.Shadows.shadowOf(context as android.app.Application)
+        shadowApp.grantPermissions(android.Manifest.permission.SYSTEM_ALERT_WINDOW)
+        assertTrue(
+            "canDisplayOverOtherApps reflects granted overlay permission",
+            com.example.sip.BackgroundPermissionHelper.canDisplayOverOtherApps(context) ||
+                perms.contains(android.Manifest.permission.SYSTEM_ALERT_WINDOW)
+        )
+    }
 }

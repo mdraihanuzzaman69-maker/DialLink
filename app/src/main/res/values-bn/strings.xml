@@ -155,6 +155,10 @@
 
     <string name="perm_notifications">নোটিফিকেশন</string>
     <string name="perm_notifications_sub">ইনকামিং কলের নোটিফিকেশনের অনুমতি</string>
+    <string name="perm_display_over_apps">অন্য অ্যাপের ওপর ডিসপ্লে</string>
+    <string name="perm_display_over_apps_sub">লক স্ক্রিন ও অন্য অ্যাপের ওপর ইনকামিং কল দেখান</string>
+    <string name="perm_display_over_apps_prompt_title">অন্য অ্যাপের ওপর ডিসপ্লে করার অনুমতি দেবেন?</string>
+    <string name="perm_display_over_apps_prompt_sub">ফোন লক থাকলে বা অন্য অ্যাপ ব্যবহারের সময় ইনকামিং কল স্ক্রিনে দেখাতে এটি প্রয়োজন।</string>
     <string name="perm_contacts">কন্টাক্টস</string>
     <string name="perm_contacts_sub">কলের জন্য কন্টাক্ট দেখার অনুমতি</string>
     <string name="perm_microphone">মাইক্রোফোন</string>
@@ -164,7 +168,7 @@
     <string name="perm_allowed">অনুমোদিত</string>
     <string name="perm_allow">অনুমতি দিন</string>
 
-    <string name="bg_setup_intro">অ্যাপ বন্ধ থাকলেও ইনকামিং SIP কল স্ক্রিনে দেখাতে ও রিং হতে নিচের ৪টি ধাপ সম্পন্ন করুন।</string>
+    <string name="bg_setup_intro">অ্যাপ বন্ধ থাকলেও ইনকামিং SIP কল স্ক্রিনে দেখাতে ও রিং হতে নিচের ৫টি ধাপ সম্পন্ন করুন।</string>
     <string name="bg_step_battery">আনরেস্ট্রিক্টেড ব্যাটারি</string>
     <string name="bg_step_battery_sub">অ্যান্ড্রয়েডকে ব্যাকগ্রাউন্ড SIP স্লিপ করা থেকে বিরত রাখুন</string>
     <string name="bg_step_notifications">ইনকামিং কল নোটিফিকেশন</string>

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
@@ -181,6 +182,7 @@ fun SettingsScreen(
     remoteCdrRows: List<CdrRecord>,
     snackbarHostState: SnackbarHostState,
     initialSubRoute: SettingsSubRoute = SettingsSubRoute.MAIN,
+    hasDisplayOverAppsPermission: Boolean,
     hasFullScreenIntentPermission: Boolean,
     hasNotificationPermission: Boolean,
     hasContactsPermission: Boolean,
@@ -198,6 +200,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onCheckUpdate: () -> Unit,
     onRequestDefaultDialer: () -> Unit,
+    onRequestDisplayOverAppsPermission: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -411,6 +414,7 @@ fun SettingsScreen(
                 accounts = accounts,
                 activeAccount = activeAccount,
                 serviceStatus = serviceStatus,
+                hasDisplayOverAppsPermission = hasDisplayOverAppsPermission,
                 hasNotificationPermission = hasNotificationPermission,
                 hasContactsPermission = hasContactsPermission,
                 hasMicPermission = hasMicPermission,
@@ -429,6 +433,7 @@ fun SettingsScreen(
                 onDtmfToggle = onDtmfToggle,
                 onOpenRingtoneSheet = { showRingtoneSheet = true },
                 onOpenNotificationSoundSheet = { showNotificationSoundSheet = true },
+                onRequestDisplayOverAppsPermission = onRequestDisplayOverAppsPermission,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onRequestContactsPermission = onRequestContactsPermission,
                 onRequestMicPermission = onRequestMicPermission,
@@ -470,10 +475,12 @@ fun SettingsScreen(
             SettingsSubRoute.BACKGROUND_SETUP -> BackgroundSetupSubScreen(
                 isBatteryUnrestricted = isBatteryUnrestricted,
                 hasNotificationPermission = hasNotificationPermission,
+                hasDisplayOverAppsPermission = hasDisplayOverAppsPermission,
                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                 hasMicPermission = hasMicPermission,
                 onOpenBatterySettings = onOpenBatterySettings,
                 onRequestNotificationPermission = onRequestNotificationPermission,
+                onRequestDisplayOverAppsPermission = onRequestDisplayOverAppsPermission,
                 onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
                 onRequestMicPermission = onRequestMicPermission,
                 modifier = contentModifier
@@ -521,12 +528,14 @@ fun SettingsScreen(
                 modifier = contentModifier
             )
             SettingsSubRoute.PERMISSIONS_DISPLAY -> PermissionsDisplaySubScreen(
+                hasDisplayOverAppsPermission = hasDisplayOverAppsPermission,
                 hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                 hasNotificationPermission = hasNotificationPermission,
                 isBatteryUnrestricted = isBatteryUnrestricted,
                 hasOpenedBatterySettings = hasOpenedBatterySettings,
                 isDefaultDialer = isDefaultDialer,
                 onRequestDefaultDialer = onRequestDefaultDialer,
+                onRequestDisplayOverAppsPermission = onRequestDisplayOverAppsPermission,
                 onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
                 onOpenBatterySettings = onOpenBatterySettings,
                 onRequestNotificationPermission = onRequestNotificationPermission,
@@ -888,6 +897,7 @@ private fun SettingsMainList(
     accounts: List<SipAccountEntity>,
     activeAccount: SipAccountEntity?,
     serviceStatus: String,
+    hasDisplayOverAppsPermission: Boolean,
     hasNotificationPermission: Boolean,
     hasContactsPermission: Boolean,
     hasMicPermission: Boolean,
@@ -904,6 +914,7 @@ private fun SettingsMainList(
     onDtmfToggle: (Boolean) -> Unit,
     onOpenRingtoneSheet: () -> Unit,
     onOpenNotificationSoundSheet: () -> Unit,
+    onRequestDisplayOverAppsPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRequestContactsPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
@@ -1184,6 +1195,16 @@ private fun SettingsMainList(
                     subtitle = stringResource(R.string.perm_notifications_sub),
                     granted = hasNotificationPermission,
                     onClick = onRequestNotificationPermission
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                PermissionStatusRow(
+                    icon = Icons.Filled.Layers,
+                    iconBg = Color(0xFFEAF0FF),
+                    iconTint = GenPbxCobalt,
+                    title = stringResource(R.string.perm_display_over_apps),
+                    subtitle = stringResource(R.string.perm_display_over_apps_sub),
+                    granted = hasDisplayOverAppsPermission,
+                    onClick = onRequestDisplayOverAppsPermission
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 PermissionStatusRow(

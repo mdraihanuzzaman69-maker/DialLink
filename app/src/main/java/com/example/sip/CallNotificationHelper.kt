@@ -330,6 +330,19 @@ class CallNotificationHelper(private val context: Context) {
                 putExtra(EXTRA_LAUNCHED_FOR_CALL, true)
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && isIncomingCall) {
+            val options = android.app.ActivityOptions.makeBasic()
+                .setPendingIntentCreatorBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                options.toBundle()
+            )
+        }
         return PendingIntent.getActivity(
             context,
             requestCode,

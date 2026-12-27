@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneInTalk
@@ -159,6 +160,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private enum class SpecialPermStep {
+    DISPLAY_OVER_APPS,
     FULL_SCREEN
 }
 
@@ -529,6 +531,9 @@ private fun DialLinkApp(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var hasDisplayOverAppsPermission by remember {
+        mutableStateOf(BackgroundPermissionHelper.canDisplayOverOtherApps(context))
+    }
     var hasFullScreenIntentPermission by remember {
         mutableStateOf(BackgroundPermissionHelper.canUseFullScreenCalls(context))
     }
@@ -577,6 +582,7 @@ private fun DialLinkApp(
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
         } else true
+        hasDisplayOverAppsPermission = BackgroundPermissionHelper.canDisplayOverOtherApps(context)
         hasFullScreenIntentPermission = BackgroundPermissionHelper.canUseFullScreenCalls(context)
         isBatteryUnrestricted = BackgroundPermissionHelper.isBatteryUnrestricted(context)
         hasOpenedBatterySettings = BackgroundPermissionHelper.isBatterySettingsOpened(context)
@@ -590,6 +596,9 @@ private fun DialLinkApp(
             return
         }
         when {
+            !hasDisplayOverAppsPermission && !dismissedSpecialSteps.contains(SpecialPermStep.DISPLAY_OVER_APPS) -> {
+                activeSpecialPermStep = SpecialPermStep.DISPLAY_OVER_APPS
+            }
             !hasFullScreenIntentPermission && !dismissedSpecialSteps.contains(SpecialPermStep.FULL_SCREEN) -> {
                 activeSpecialPermStep = SpecialPermStep.FULL_SCREEN
             }
@@ -1015,6 +1024,7 @@ private fun DialLinkApp(
                             remoteCdrRows = remoteCdrRows,
                             snackbarHostState = snackbarHostState,
                             initialSubRoute = settingsInitialRoute,
+                            hasDisplayOverAppsPermission = hasDisplayOverAppsPermission,
                             hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                             hasNotificationPermission = hasNotificationPermission,
                             hasContactsPermission = hasContactsPermission,
@@ -1035,6 +1045,9 @@ private fun DialLinkApp(
                                 BackgroundPermissionHelper.createDefaultDialerIntent(context)?.let { intent ->
                                     runCatching { defaultDialerLauncher.launch(intent) }
                                 }
+                            },
+                            onRequestDisplayOverAppsPermission = {
+                                BackgroundPermissionHelper.openDisplayOverAppsSettings(context)
                             },
                             onRequestFullScreenIntentPermission = {
                                 BackgroundPermissionHelper.openFullScreenIntentSettings(context)
@@ -1635,6 +1648,19 @@ private fun DialLinkApp(
 
     if (availableUpdate?.isMandatory != true && callPhase == CallPhase.IDLE) {
         when (activeSpecialPermStep) {
+            SpecialPermStep.DISPLAY_OVER_APPS -> SinglePermissionPromptDialog(
+                icon = Icons.Filled.Layers,
+                title = stringResource(R.string.perm_display_over_apps_prompt_title),
+                subtitle = stringResource(R.string.perm_display_over_apps_prompt_sub),
+                onAllow = {
+                    activeSpecialPermStep = null
+                    BackgroundPermissionHelper.openDisplayOverAppsSettings(context)
+                },
+                onDeny = {
+                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.DISPLAY_OVER_APPS
+                    showNextSpecialPermissionStep()
+                }
+            )
             SpecialPermStep.FULL_SCREEN -> SinglePermissionPromptDialog(
                 icon = Icons.Filled.Fullscreen,
                 title = "Allow full-screen call alerts?",

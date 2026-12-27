@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
@@ -775,10 +776,12 @@ internal fun LanguageSubScreen(
 internal fun BackgroundSetupSubScreen(
     isBatteryUnrestricted: Boolean,
     hasNotificationPermission: Boolean,
+    hasDisplayOverAppsPermission: Boolean,
     hasFullScreenIntentPermission: Boolean,
     hasMicPermission: Boolean,
     onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onRequestDisplayOverAppsPermission: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
     modifier: Modifier = Modifier
@@ -786,11 +789,12 @@ internal fun BackgroundSetupSubScreen(
     val completedCount = listOf(
         isBatteryUnrestricted,
         hasNotificationPermission,
+        hasDisplayOverAppsPermission,
         hasFullScreenIntentPermission,
         hasMicPermission
     ).count { it }
     val progress by animateFloatAsState(
-        targetValue = completedCount / 4f,
+        targetValue = completedCount / 5f,
         label = "bg_setup_progress"
     )
 
@@ -822,7 +826,7 @@ internal fun BackgroundSetupSubScreen(
                         .height(7.dp)
                 )
                 Text(
-                    text = "$completedCount / 4",
+                    text = "$completedCount / 5",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -846,6 +850,14 @@ internal fun BackgroundSetupSubScreen(
                     subtitle = stringResource(R.string.bg_step_notifications_sub),
                     done = hasNotificationPermission,
                     onClick = onRequestNotificationPermission
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                BackgroundChecklistRow(
+                    icon = Icons.Filled.Layers,
+                    title = stringResource(R.string.perm_display_over_apps),
+                    subtitle = stringResource(R.string.perm_display_over_apps_sub),
+                    done = hasDisplayOverAppsPermission,
+                    onClick = onRequestDisplayOverAppsPermission
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 BackgroundChecklistRow(
