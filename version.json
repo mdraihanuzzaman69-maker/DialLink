@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 57,
-  "latestVersionName": "1.0.14",
-  "minSupportedVersionCode": 57,
+  "latestVersionCode": 58,
+  "latestVersionName": "1.0.15",
+  "minSupportedVersionCode": 58,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.14: Performance & battery optimization — precompiled SIP parser, lower idle CPU wakeups, cached notification avatars, and snappier tab transitions.",
+  "message": "Dial Sip v1.0.15: Fixed outgoing & incoming call screens not appearing immediately, prevented foreground service early stop, and ensured ringing calls open full-screen when opening the app or when notification banners are muted.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

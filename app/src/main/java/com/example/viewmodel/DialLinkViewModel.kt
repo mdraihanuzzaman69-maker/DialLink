@@ -685,7 +685,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun setAppInForeground(inForeground: Boolean) {
-        callManager.isAppInForeground = inForeground
+        callManager.onAppForegroundChanged(inForeground)
     }
 
     fun ensureBackgroundServiceRunning(hasAccounts: Boolean) {

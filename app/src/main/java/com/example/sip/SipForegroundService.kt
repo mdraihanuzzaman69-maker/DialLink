@@ -38,13 +38,17 @@ class SipForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var isForegroundStarted = false
+    private var sawNonIdleCall = false
 
     override fun onCreate() {
         super.onCreate()
         callManager = SipCallManager.getInstance(applicationContext)
         serviceScope.launch {
             callManager.activeCall.collectLatest { state ->
-                if (isForegroundStarted && state.phase == com.example.viewmodel.CallPhase.IDLE) {
+                if (state.phase != com.example.viewmodel.CallPhase.IDLE) {
+                    sawNonIdleCall = true
+                } else if (isForegroundStarted && sawNonIdleCall && !callManager.isCallInProgress()) {
+                    sawNonIdleCall = false
                     stopCallForegroundAndExit()
                 }
             }
@@ -64,10 +68,14 @@ class SipForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STOP, ACTION_STOP_CALL -> {
+                sawNonIdleCall = false
                 stopCallForegroundAndExit()
                 return START_NOT_STICKY
             }
             ACTION_START_CALL -> {
+                if (callManager.activeCall.value.phase != com.example.viewmodel.CallPhase.IDLE) {
+                    sawNonIdleCall = true
+                }
                 acquireLocks()
                 ensureForeground()
                 return START_NOT_STICKY

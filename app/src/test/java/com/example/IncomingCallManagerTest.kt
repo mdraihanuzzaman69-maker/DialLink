@@ -165,4 +165,109 @@ class IncomingCallManagerTest {
             serverSock.close()
         }
     }
+
+    @Test
+    fun placeSipCallShowsConnectingStateImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = SipCallManager.getInstance(context)
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val account = SipAccountEntity(
+            id = 101L,
+            label = "TestOutgoing",
+            username = "1001",
+            domain = "127.0.0.1",
+            port = serverSock.localPort,
+            password = "secret",
+            transport = "UDP",
+            isActive = true
+        )
+
+        try {
+            manager.placeSipCall(
+                activeAcc = account,
+                phoneNumber = "01712345678",
+                displayName = "Rahim",
+                hasMicPermission = true
+            )
+
+            val immediate = manager.activeCall.value
+            assertEquals("placeSipCall must enter CONNECTING synchronously", CallPhase.CONNECTING, immediate.phase)
+            assertTrue("Outgoing call overlay must be visible immediately", immediate.isVisible)
+            assertEquals("Rahim", immediate.displayName)
+            assertEquals("01712345678", immediate.phoneNumber)
+        } finally {
+            manager.endActiveCall()
+            manager.stopServiceLoops()
+            manager.sipEngine.close()
+            serverSock.close()
+        }
+    }
+
+    @Test
+    fun incomingBackgroundCallShowsFullScreenWhenAppReturnsToForeground() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = SipCallManager.getInstance(context)
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val account = SipAccountEntity(
+            id = 102L,
+            label = "TestIncomingBg",
+            username = "1001",
+            domain = "127.0.0.1",
+            port = serverSock.localPort,
+            password = "secret",
+            transport = "UDP",
+            isActive = true
+        )
+
+        try {
+            manager.onAppForegroundChanged(false)
+            val regJob = async(Dispatchers.IO) { manager.registerAccount(account, silent = true) }
+            val regPkt = recvUdp(serverSock, 3000)
+            val regReq = pktText(regPkt)
+            val regOk = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(regReq, "Via")}\r\n")
+                append("From: ${headerValue(regReq, "From")}\r\n")
+                append("To: ${headerValue(regReq, "To")};tag=reg102\r\n")
+                append("Call-ID: ${headerValue(regReq, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(regReq, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, regOk, regPkt.address, regPkt.port)
+            assertTrue("Registration should succeed", regJob.await().success)
+
+            val callId = "incoming-fg-test-1@127.0.0.1"
+            val sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 42002 RTP/AVP 0 8\r\n"
+            val inviteMsg = buildString {
+                append("INVITE sip:1001@127.0.0.1:${regPkt.port} SIP/2.0\r\n")
+                append("Via: SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=z9hG4bK-fg-1\r\n")
+                append("From: \"Karim\" <sip:3003@127.0.0.1>;tag=karim1\r\n")
+                append("To: <sip:1001@127.0.0.1>\r\n")
+                append("Call-ID: $callId\r\n")
+                append("CSeq: 1 INVITE\r\n")
+                append("Contact: <sip:3003@127.0.0.1:${serverSock.localPort}>\r\n")
+                append("Content-Type: application/sdp\r\n")
+                append("Content-Length: ${sdp.toByteArray().size}\r\n\r\n")
+                append(sdp)
+            }
+            sendUdp(serverSock, inviteMsg, regPkt.address, regPkt.port)
+
+            withTimeout(6000) {
+                while (manager.activeCall.value.phase != CallPhase.INCOMING) {
+                    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+            }
+
+            manager.onAppForegroundChanged(true)
+            val afterResume = manager.activeCall.value
+            assertTrue("Opening app while ringing must show full-screen incoming UI", afterResume.showFullScreenIncoming)
+            assertTrue("Incoming call UI must be visible after foregrounding app", afterResume.isVisible)
+        } finally {
+            manager.declineIncomingCall()
+            manager.stopServiceLoops()
+            manager.sipEngine.close()
+            serverSock.close()
+        }
+    }
 }

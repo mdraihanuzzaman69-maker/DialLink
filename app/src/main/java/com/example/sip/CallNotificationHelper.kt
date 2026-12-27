@@ -279,6 +279,29 @@ class CallNotificationHelper(private val context: Context) {
         return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    /**
+     * Returns true only when incoming calls can actually peek as a high-priority heads-up banner
+     * (notification permission granted, channel not blocked/demoted below IMPORTANCE_HIGH, and
+     * DND not blocking all interruptions).
+     */
+    fun canPostIncomingHeadsUp(): Boolean {
+        if (!canPostNotifications()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+            val channel = nm.getNotificationChannel(CHANNEL_INCOMING_CALLS_ID)
+            if (channel != null && channel.importance < NotificationManager.IMPORTANCE_HIGH) {
+                return false
+            }
+            val filter = nm.currentInterruptionFilter
+            if (filter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+                filter == NotificationManager.INTERRUPTION_FILTER_ALARMS
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     private fun activityPendingIntent(
         action: String? = null,
         requestCode: Int = 0,

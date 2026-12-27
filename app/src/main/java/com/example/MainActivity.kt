@@ -636,22 +636,32 @@ private fun DialLinkApp(
     val currentReturnToBg by rememberUpdatedState(returnToBackgroundAfterCall)
     val currentLaunchedForIncoming by rememberUpdatedState(launchedForIncoming)
     LaunchedEffect(callPhase, returnToBackgroundAfterCall, launchedForIncoming) {
+        val activity = context as? Activity
+        activity?.volumeControlStream = when (callPhase) {
+            CallPhase.INCOMING -> AudioManager.STREAM_RING
+            CallPhase.CONNECTING, CallPhase.RINGING, CallPhase.CONNECTED -> AudioManager.STREAM_VOICE_CALL
+            else -> AudioManager.USE_DEFAULT_STREAM_TYPE
+        }
         if (callPhase != CallPhase.IDLE) {
             sawActiveCall = true
         }
         if (callPhase == CallPhase.IDLE) {
-            if (currentReturnToBg && (sawActiveCall || currentLaunchedForIncoming)) {
+            if (currentReturnToBg && sawActiveCall) {
                 sawActiveCall = false
                 onReturnToBackgroundAfterCall()
-            } else if (currentLaunchedForIncoming) {
-                onConsumeIncomingLaunch()
+            } else if (currentReturnToBg || currentLaunchedForIncoming) {
+                // Grace window so a cold-start / push-wake launch does not kill the Activity
+                // before activeCall finishes transitioning from IDLE to INCOMING.
+                delay(1_200L)
+                if (viewModel.activeCall.value.phase == CallPhase.IDLE) {
+                    if (currentReturnToBg && sawActiveCall) {
+                        sawActiveCall = false
+                        onReturnToBackgroundAfterCall()
+                    } else if (currentLaunchedForIncoming) {
+                        onConsumeIncomingLaunch()
+                    }
+                }
             }
-        }
-        val activity = context as? Activity ?: return@LaunchedEffect
-        activity.volumeControlStream = when (callPhase) {
-            CallPhase.INCOMING -> AudioManager.STREAM_RING
-            CallPhase.CONNECTING, CallPhase.RINGING, CallPhase.CONNECTED -> AudioManager.STREAM_VOICE_CALL
-            else -> AudioManager.USE_DEFAULT_STREAM_TYPE
         }
     }
 
@@ -799,7 +809,7 @@ private fun DialLinkApp(
 
     val showIncomingInstant = (callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)) ||
         (callPhase == CallPhase.ENDING && launchedForIncoming)
-    val exitingToBackground = callPhase == CallPhase.IDLE && (returnToBackgroundAfterCall || launchedForIncoming)
+    val exitingToBackground = callPhase == CallPhase.IDLE && returnToBackgroundAfterCall && sawActiveCall
 
     ModalNavigationDrawer(
         drawerState = drawerState,

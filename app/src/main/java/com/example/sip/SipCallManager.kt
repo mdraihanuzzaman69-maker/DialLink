@@ -626,6 +626,13 @@ class SipCallManager private constructor(private val appContext: Context) {
     @Volatile
     var isAppInForeground: Boolean = false
 
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        isAppInForeground = inForeground
+        if (inForeground && _activeCall.value.phase == CallPhase.INCOMING) {
+            showIncomingCallFullScreen()
+        }
+    }
+
     fun checkForAppUpdate(manual: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!manual && (now - lastUpdateCheckMs) < 10 * 60_000L && _availableUpdate.value == null) {
@@ -1242,8 +1249,9 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         val lockedOrScreenOff = isDeviceLockedOrScreenOff()
         val canShowNotification = notificationHelper.canPostNotifications()
-        val showFullScreen = lockedOrScreenOff || isAppInForeground || !canShowNotification
-        val attachFullScreen = lockedOrScreenOff
+        val canHeadsUp = notificationHelper.canPostIncomingHeadsUp()
+        val showFullScreen = lockedOrScreenOff || isAppInForeground || !canHeadsUp
+        val attachFullScreen = lockedOrScreenOff || !canHeadsUp
         incomingStartedInBackground = !isAppInForeground
 
         if (!isInviteNotCancelled(invite.callId)) {
@@ -1271,13 +1279,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         )
 
         // ALWAYS post the native CallStyle notification FIRST on IMPORTANCE_HIGH when in background:
-        // - Locked / screen off: attaches fullScreenIntent so Android wakes the lock screen natively
-        //   and opens IncomingCallScreen even when background startActivity() is restricted.
+        // - Locked / screen off / demoted channel: attaches fullScreenIntent so Android wakes the screen
+        //   natively and opens IncomingCallScreen even when background startActivity() is restricted.
         //   Once IncomingCallScreen renders, onIncomingFullScreenShown() swaps to silent fullscreen_v3.
-        // - Unlocked & in background: shows Google Phone style floating heads-up banner with
+        // - Unlocked & in background (with healthy HIGH channel): shows floating heads-up banner with
         //   Answer & Decline buttons — zero SYSTEM_ALERT_WINDOW permission needed.
         // - Foreground: uses silent fullscreen_v3 status notification (zero banner over call screen).
-        val useHeadsUpChannel = !isAppInForeground && canShowNotification
+        val useHeadsUpChannel = !showFullScreen && canShowNotification
         lastSwappedCallId = if (useHeadsUpChannel) null else invite.callId
 
         startCallForegroundService()
@@ -1471,6 +1479,8 @@ class SipCallManager private constructor(private val appContext: Context) {
 
             val lockedOrScreenOff = isDeviceLockedOrScreenOff()
             val canShowNotification = notificationHelper.canPostNotifications()
+            val canHeadsUp = notificationHelper.canPostIncomingHeadsUp()
+            val showFullScreen = lockedOrScreenOff || isAppInForeground || !canHeadsUp
             startCallForegroundService()
 
             if (canShowNotification) {
@@ -1478,13 +1488,13 @@ class SipCallManager private constructor(private val appContext: Context) {
                     callerName = resolvedName,
                     callerNumber = cleanNumber,
                     accountLabel = viaLabel,
-                    headsUpWithRingtone = !isAppInForeground,
+                    headsUpWithRingtone = !showFullScreen,
                     isLikelySpam = false,
-                    attachFullScreenIntent = lockedOrScreenOff,
+                    attachFullScreenIntent = lockedOrScreenOff || !canHeadsUp,
                     callId = activePushWakeCallId
                 )
             }
-            if (lockedOrScreenOff || !canShowNotification) {
+            if (showFullScreen) {
                 wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
             }
 
@@ -1559,11 +1569,13 @@ class SipCallManager private constructor(private val appContext: Context) {
      */
     fun showIncomingCallFullScreen() {
         val curr = _activeCall.value
-        if (curr.phase != CallPhase.INCOMING || pendingIncomingInvite == null) return
+        if (curr.phase != CallPhase.INCOMING) return
         if (!curr.showFullScreenIncoming) {
             _activeCall.update { it.copy(showFullScreenIncoming = true) }
         }
-        onIncomingFullScreenShown()
+        if (pendingIncomingInvite != null) {
+            onIncomingFullScreenShown()
+        }
     }
 
     fun onIncomingFullScreenShown() {
@@ -1686,6 +1698,21 @@ class SipCallManager private constructor(private val appContext: Context) {
                     statusText = "Incoming SIM call…",
                     accountLabel = "SIM",
                     showFullScreenIncoming = true
+                )
+                updateTelecomCallDetails(call)
+            }
+            android.telecom.Call.STATE_NEW,
+            android.telecom.Call.STATE_SELECT_PHONE_ACCOUNT -> {
+                currentCallIsIncoming = false
+                currentCallStartedAt = System.currentTimeMillis()
+                _activeCall.value = ActiveCallState(
+                    phase = CallPhase.CONNECTING,
+                    displayName = initialName,
+                    phoneNumber = number,
+                    transportLabel = "SIM",
+                    codecLabel = "Carrier Voice",
+                    statusText = "Connecting…",
+                    accountLabel = "SIM"
                 )
                 updateTelecomCallDetails(call)
             }
@@ -2330,7 +2357,6 @@ class SipCallManager private constructor(private val appContext: Context) {
         activeDialog = null
         currentCallIsIncoming = false
         currentCallStartedAt = System.currentTimeMillis()
-        startCallForegroundService()
 
         val codecHint = if (activeAcc.preferredCodec.equals("AUTO", ignoreCase = true)) {
             lastNegotiatedCodecs[activeAcc.id] ?: "AUTO"
@@ -2344,8 +2370,28 @@ class SipCallManager private constructor(private val appContext: Context) {
         val effectiveTransport = resolvedTransports[activeAcc.id]
             ?: if (activeAcc.transport.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
         val callAccount = activeAcc.copy(transport = effectiveTransport)
+
+        // Publish CONNECTING immediately BEFORE starting SipForegroundService or awaiting I/O so
+        // ActiveCallScreen appears on frame 1 and SipForegroundService never self-stops on IDLE.
+        val initialDisplayName = displayName?.takeIf { it.isNotBlank() } ?: clean
+        _activeCall.value = ActiveCallState(
+            phase = CallPhase.CONNECTING,
+            displayName = initialDisplayName,
+            phoneNumber = clean,
+            transportLabel = effectiveTransport,
+            codecLabel = codec.displayName,
+            statusText = "Calling…",
+            accountId = activeAcc.id,
+            accountLabel = activeAcc.label,
+            ratePerMinute = activeAcc.ratePerMinute,
+            currencySymbol = activeAcc.currencySymbol,
+            isBluetoothConnected = rtpSession.isBluetoothConnected()
+        )
+        startCallForegroundService()
+
         scope.launch {
-            val prefs = prefsRepo.preferences.first()
+            val prefs = runCatching { prefsRepo.preferences.first() }
+                .getOrDefault(com.example.data.local.AppPreferences())
             val formattedNumber = if (
                 prefs.assistedDialingEnabled &&
                 prefs.defaultCountryCode.isNotBlank() &&
@@ -2358,32 +2404,38 @@ class SipCallManager private constructor(private val appContext: Context) {
             } else {
                 clean
             }
-            val contactMatch = repository.findContactByNumber(formattedNumber)
-                ?: repository.findContactByNumber(clean)
+            val contactMatch = runCatching {
+                repository.findContactByNumber(formattedNumber)
+                    ?: repository.findContactByNumber(clean)
+            }.getOrNull()
             val resolvedName = displayName?.takeIf { it.isNotBlank() }
                 ?: contactMatch?.name
                 ?: formattedNumber
 
-            rtpSession.prepareCommunicationMode(useSpeaker = false, autoBluetooth = prefs.autoRouteBluetooth)
-            val route = rtpSession.currentAudioRoute()
-            _activeCall.value = ActiveCallState(
-                phase = CallPhase.CONNECTING,
-                displayName = resolvedName,
-                phoneNumber = formattedNumber,
-                transportLabel = effectiveTransport,
-                codecLabel = codec.displayName,
-                statusText = "Calling…",
-                accountId = activeAcc.id,
-                accountLabel = activeAcc.label,
-                ratePerMinute = activeAcc.ratePerMinute,
-                currencySymbol = activeAcc.currencySymbol,
-                isBluetoothConnected = rtpSession.isBluetoothConnected(),
-                isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
-                isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
-                audioRouteLabel = route.label
-            )
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    rtpSession.prepareCommunicationMode(useSpeaker = false, autoBluetooth = prefs.autoRouteBluetooth)
+                }
+            }
+            if (cancelRequested.get() || _activeCall.value.phase == CallPhase.IDLE) {
+                return@launch
+            }
+            val route = runCatching { rtpSession.currentAudioRoute() }
+                .getOrDefault(RtpAudioSession.AudioRoute.EARPIECE)
+            _activeCall.update { curr ->
+                if (curr.phase == CallPhase.IDLE) curr else curr.copy(
+                    displayName = resolvedName,
+                    phoneNumber = formattedNumber,
+                    isBluetoothConnected = rtpSession.isBluetoothConnected(),
+                    isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
+                    isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
+                    audioRouteLabel = route.label
+                )
+            }
 
-            notificationHelper.showActiveCallNotification(resolvedName, "Calling…", isOutgoingStart = true)
+            runCatching {
+                notificationHelper.showActiveCallNotification(resolvedName, "Calling…", isOutgoingStart = true)
+            }
 
             activeInviteJob = launch {
                 // Note: never run concurrent registerAccount() here because switching UDP/TCP mid-call would kill the socket!
