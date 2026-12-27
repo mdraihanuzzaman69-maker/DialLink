@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 45,
-  "latestVersionName": "1.0.2",
-  "minSupportedVersionCode": 45,
+  "latestVersionCode": 46,
+  "latestVersionName": "1.0.3",
+  "minSupportedVersionCode": 46,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.2: Cleaner interface without registration toast alerts and version-only update naming.",
+  "message": "Dial Sip v1.0.3: Instant missed call termination, busy, waiting and switched off call status modes with bilingual voice prompts.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

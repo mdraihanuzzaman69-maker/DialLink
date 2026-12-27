@@ -51,7 +51,10 @@ data class AppPreferences(
     val missedCallReminderMinutes: Int = 0,
     val missedBadgeSeenAt: Long = 0L,
     val callingCards: Map<String, CallingCard> = emptyMap(),
-    val lowData2gMode: Boolean = false
+    val lowData2gMode: Boolean = false,
+    val switchedOffMode: Boolean = false,
+    val callWaitingEnabled: Boolean = true,
+    val callStatusVoicePromptsEnabled: Boolean = true
 )
 
 val DEFAULT_QUICK_RESPONSES = listOf(
@@ -96,6 +99,9 @@ class PreferencesRepository(private val context: Context) {
         val MISSED_BADGE_SEEN_AT = stringPreferencesKey("missed_badge_seen_at")
         val CALLING_CARDS = stringPreferencesKey("calling_cards_json")
         val LOW_DATA_2G_MODE = booleanPreferencesKey("low_data_2g_mode")
+        val SWITCHED_OFF_MODE = booleanPreferencesKey("switched_off_mode")
+        val CALL_WAITING_ENABLED = booleanPreferencesKey("call_waiting_enabled")
+        val CALL_STATUS_VOICE_PROMPTS = booleanPreferencesKey("call_status_voice_prompts_enabled")
     }
 
     val preferences: Flow<AppPreferences> = context.dialLinkPrefs.data.map { prefs ->
@@ -144,7 +150,10 @@ class PreferencesRepository(private val context: Context) {
             missedCallReminderMinutes = prefs[Keys.MISSED_REMINDER_MIN]?.toIntOrNull() ?: 0,
             missedBadgeSeenAt = prefs[Keys.MISSED_BADGE_SEEN_AT]?.toLongOrNull() ?: 0L,
             callingCards = CallingCardCodec.decode(prefs[Keys.CALLING_CARDS]),
-            lowData2gMode = prefs[Keys.LOW_DATA_2G_MODE] ?: false
+            lowData2gMode = prefs[Keys.LOW_DATA_2G_MODE] ?: false,
+            switchedOffMode = prefs[Keys.SWITCHED_OFF_MODE] ?: false,
+            callWaitingEnabled = prefs[Keys.CALL_WAITING_ENABLED] ?: true,
+            callStatusVoicePromptsEnabled = prefs[Keys.CALL_STATUS_VOICE_PROMPTS] ?: true
         )
     }
 
@@ -166,6 +175,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLowData2gMode(enabled: Boolean) {
         context.dialLinkPrefs.edit { it[Keys.LOW_DATA_2G_MODE] = enabled }
+    }
+
+    suspend fun setSwitchedOffMode(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.SWITCHED_OFF_MODE] = enabled }
+    }
+
+    suspend fun setCallWaitingEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.CALL_WAITING_ENABLED] = enabled }
+    }
+
+    suspend fun setCallStatusVoicePromptsEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.CALL_STATUS_VOICE_PROMPTS] = enabled }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

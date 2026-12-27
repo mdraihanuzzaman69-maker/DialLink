@@ -71,6 +71,7 @@ import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
 import com.example.data.local.ThemeMode
+import com.example.sip.CallStatusPromptType
 import com.example.ui.components.AdvancedCallSettingsCard
 import com.example.ui.components.CdrRecord
 import com.example.ui.components.EmptyStateCard
@@ -156,6 +157,11 @@ fun BalancesScreen(
     onAutoRouteBluetoothToggle: (Boolean) -> Unit = {},
     onLargeCallButtonsToggle: (Boolean) -> Unit = {},
     onMissedReminderMinutesChange: (Int) -> Unit = {},
+    playingStatusPrompt: CallStatusPromptType? = null,
+    onSwitchedOffModeToggle: (Boolean) -> Unit = {},
+    onCallWaitingToggle: (Boolean) -> Unit = {},
+    onCallStatusVoicePromptsToggle: (Boolean) -> Unit = {},
+    onToggleStatusPromptPreview: (CallStatusPromptType) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -354,6 +360,11 @@ fun BalancesScreen(
                 onAutoRouteBluetoothToggle = onAutoRouteBluetoothToggle,
                 onLargeCallButtonsToggle = onLargeCallButtonsToggle,
                 onMissedReminderMinutesChange = onMissedReminderMinutesChange,
+                playingStatusPrompt = playingStatusPrompt,
+                onSwitchedOffModeToggle = onSwitchedOffModeToggle,
+                onCallWaitingToggle = onCallWaitingToggle,
+                onCallStatusVoicePromptsToggle = onCallStatusVoicePromptsToggle,
+                onToggleStatusPromptPreview = onToggleStatusPromptPreview,
                 onNotify = onNotify
             )
         }
@@ -1161,7 +1172,8 @@ private fun CallingPreferencesCard(
                 onClick = onOpenBatterySettings
             )
             val isListenerOnline = serviceStatus.startsWith("Online")
-            val isListenerOffline = serviceStatus.startsWith("Offline") || serviceStatus.startsWith("Auth failed")
+            val isSwitchedOff = serviceStatus.startsWith("Switched off") || preferences.switchedOffMode
+            val isListenerOffline = isSwitchedOff || serviceStatus.startsWith("Offline") || serviceStatus.startsWith("Auth failed")
             val listenerDotColor = when {
                 isListenerOnline -> EmeraldPrimary
                 isListenerOffline -> MissedRed
@@ -1171,7 +1183,7 @@ private fun CallingPreferencesCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onReconnectSip)
+                    .clickable(enabled = !isSwitchedOff, onClick = onReconnectSip)
                     .padding(vertical = 6.dp)
                     .testTag("sip_listener_reconnect_row"),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1198,7 +1210,7 @@ private fun CallingPreferencesCard(
                             color = listenerDotColor.copy(alpha = 0.14f)
                         ) {
                             Text(
-                                text = "Reconnect",
+                                text = if (isSwitchedOff) "Switched off" else "Reconnect",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = listenerDotColor,

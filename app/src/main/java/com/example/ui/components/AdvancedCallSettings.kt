@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.RingVolume
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AppPreferences
 import com.example.sip.AnnounceCallerMode
+import com.example.sip.CallStatusPromptType
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MissedRed
 import java.io.File
@@ -91,6 +94,11 @@ fun AdvancedCallSettingsCard(
     onAutoRouteBluetoothToggle: (Boolean) -> Unit,
     onLargeCallButtonsToggle: (Boolean) -> Unit,
     onMissedReminderMinutesChange: (Int) -> Unit,
+    playingStatusPrompt: CallStatusPromptType? = null,
+    onSwitchedOffModeToggle: (Boolean) -> Unit = {},
+    onCallWaitingToggle: (Boolean) -> Unit = {},
+    onCallStatusVoicePromptsToggle: (Boolean) -> Unit = {},
+    onToggleStatusPromptPreview: (CallStatusPromptType) -> Unit = {},
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -320,6 +328,51 @@ fun AdvancedCallSettingsCard(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
+            // Call Status Responses (Switched Off / Waiting / Busy) & Voice Prompt Cards
+            AdvSwitchRow(
+                icon = Icons.Filled.PowerSettingsNew,
+                title = "Switched off mode",
+                subtitle = "Unregister from SIP server so callers hear your phone is switched off",
+                checked = preferences.switchedOffMode,
+                onCheckedChange = onSwitchedOffModeToggle
+            )
+            AdvSwitchRow(
+                icon = Icons.Filled.CallSplit,
+                title = "Call waiting",
+                subtitle = "Alert you and signal callers you are on another call",
+                checked = preferences.callWaitingEnabled,
+                onCheckedChange = onCallWaitingToggle
+            )
+            AdvSwitchRow(
+                icon = Icons.Filled.RecordVoiceOver,
+                title = "Call status voice prompts",
+                subtitle = "Speak Bengali & English voice notice when busy, waiting or switched off",
+                checked = preferences.callStatusVoicePromptsEnabled,
+                onCheckedChange = onCallStatusVoicePromptsToggle
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Call Status Voice Prompts",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CallStatusPromptType.entries.forEach { promptType ->
+                    CallStatusPromptCard(
+                        promptType = promptType,
+                        isPlaying = playingStatusPrompt == promptType,
+                        onTogglePlay = { onToggleStatusPromptPreview(promptType) }
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
             AdvActionRow(
                 icon = Icons.Filled.FolderOpen,
                 title = "Call recordings & storage",
@@ -450,6 +503,66 @@ private fun AdvActionRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun CallStatusPromptCard(
+    promptType: CallStatusPromptType,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit
+) {
+    Surface(
+        onClick = onTogglePlay,
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF161920),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("status_prompt_card_${promptType.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = promptType.title,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFF1F3F4)
+                )
+                Text(
+                    text = promptType.bengaliText,
+                    fontSize = 13.5.sp,
+                    color = Color(0xFFDDE2E8),
+                    lineHeight = 19.sp
+                )
+                Text(
+                    text = promptType.englishText,
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF9AA3B0),
+                    lineHeight = 17.5.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.testTag("status_prompt_play_${promptType.name.lowercase()}")
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "Stop ${promptType.title}" else "Play ${promptType.title}",
+                    tint = Color(0xFF8AB4F8),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
     }
 }
 

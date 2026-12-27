@@ -1534,6 +1534,7 @@ private fun BalancesTabContent(
     val balanceNeedsVerifyIds by viewModel.balanceNeedsVerifyIds.collectAsStateWithLifecycle()
     val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
     val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
+    val playingStatusPrompt by viewModel.playingStatusPrompt.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
 
     BalancesScreen(
@@ -1634,6 +1635,11 @@ private fun BalancesTabContent(
         onAutoRouteBluetoothToggle = viewModel::setAutoRouteBluetooth,
         onLargeCallButtonsToggle = viewModel::setLargeCallButtons,
         onMissedReminderMinutesChange = viewModel::setMissedCallReminderMinutes,
+        playingStatusPrompt = playingStatusPrompt,
+        onSwitchedOffModeToggle = viewModel::setSwitchedOffMode,
+        onCallWaitingToggle = viewModel::setCallWaitingEnabled,
+        onCallStatusVoicePromptsToggle = viewModel::setCallStatusVoicePromptsEnabled,
+        onToggleStatusPromptPreview = viewModel::toggleStatusPromptPreview,
         onNotify = viewModel::emitMessage
     )
 }

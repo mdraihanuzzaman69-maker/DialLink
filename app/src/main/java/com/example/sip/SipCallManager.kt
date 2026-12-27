@@ -168,21 +168,35 @@ class SipCallManager private constructor(private val appContext: Context) {
     private val _sipTraceLog = MutableStateFlow<List<String>>(emptyList())
     val sipTraceLog: StateFlow<List<String>> = _sipTraceLog.asStateFlow()
 
+    val playingStatusPrompt: StateFlow<CallStatusPromptType?> = callerAnnouncer.playingStatusPrompt
+
     private var networkReconnectJob: Job? = null
     private var lastNetworkHandle: Long = -1L
     @Volatile private var isNetworkAvailable: Boolean = true
     @Volatile private var isLowBandwidthMode: Boolean = false
     @Volatile private var forceLowData2gMode: Boolean = false
+    @Volatile private var isSwitchedOffMode: Boolean = false
     @Volatile private var networkTierLabel: String = ""
     @Volatile private var lastHeartbeatRegisterMs: Long = 0L
+
+    private fun hasActiveOrPendingCall(): Boolean =
+        pendingIncomingInvite != null ||
+            processingIncomingCallId != null ||
+            answeringCallId != null ||
+            activeDialog != null ||
+            activeTelecomCall != null
 
     init {
         refreshNetworkQuality()
         registerNetworkCallback()
         scope.launch {
             runCatching {
-                val initial = prefsRepo.preferences.first().lowData2gMode
-                applyLowDataPreference(initial)
+                val initial = prefsRepo.preferences.first()
+                applyLowDataPreference(initial.lowData2gMode)
+                isSwitchedOffMode = initial.switchedOffMode
+                if (isSwitchedOffMode) {
+                    _serviceStatus.value = "Switched off • Offline mode"
+                }
             }
         }
         sipEngine.onSipTrace = { line -> appendSipTrace(line) }
@@ -239,6 +253,17 @@ class SipCallManager private constructor(private val appContext: Context) {
                 } else if (matchesActive) {
                     scope.launch {
                         handleRemoteHangup("Call Ended")
+                    }
+                } else if (matchesProcessing || matchesAnswering) {
+                    val exitBg = incomingStartedInBackground
+                    incomingStartedInBackground = false
+                    if (_activeCall.value.phase == CallPhase.INCOMING) {
+                        endingAutoCloseJob?.cancel()
+                        endingAutoCloseJob = null
+                        _activeCall.value = ActiveCallState()
+                        if (exitBg) {
+                            _exitToBackgroundEvents.tryEmit(Unit)
+                        }
                     }
                 }
             } else if (matchesWaiting && waiting != null) {
@@ -335,6 +360,10 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun applyLowDataPreference(force2g: Boolean) {
         forceLowData2gMode = force2g
         refreshNetworkQuality()
+        if (isSwitchedOffMode) {
+            _serviceStatus.value = "Switched off • Offline mode"
+            return
+        }
         val acc = registeredAccount
         if (acc != null && _serviceStatus.value.startsWith("Online")) {
             val modeTag = if (acc.transport.equals("AUTO", ignoreCase = true)) "Auto: ${acc.transport}" else acc.transport
@@ -342,8 +371,46 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    fun toggleStatusPromptPreview(type: CallStatusPromptType) {
+        if (callerAnnouncer.playingStatusPrompt.value == type) {
+            callerAnnouncer.stopStatusPrompt()
+        } else {
+            callerAnnouncer.playStatusPrompt(type, inCall = false)
+        }
+    }
+
+    fun setSwitchedOffMode(enabled: Boolean) {
+        isSwitchedOffMode = enabled
+        scope.launch {
+            prefsRepo.setSwitchedOffMode(enabled)
+            if (enabled) {
+                val acc = registeredAccount ?: repository.accounts.first().let { list ->
+                    list.firstOrNull { it.isActive } ?: list.firstOrNull()
+                }
+                if (acc != null && !hasActiveOrPendingCall()) {
+                    sipEngine.unregister(acc)
+                    repository.updateRegistrationStatus(
+                        accountId = acc.id,
+                        status = SipRegistrationStatus.UNREGISTERED.name,
+                        message = "Switched off • Offline mode"
+                    )
+                }
+                _serviceStatus.value = "Switched off • Offline mode"
+                _snackbarMessage.tryEmit("Switched off mode ON")
+            } else {
+                _snackbarMessage.tryEmit("Switched off mode OFF — reconnecting…")
+                ensureActiveAccountListening(forceReregister = true)
+            }
+        }
+    }
+
     fun forceReconnectNow() {
         scope.launch {
+            if (isSwitchedOffMode) {
+                _serviceStatus.value = "Switched off • Offline mode"
+                _snackbarMessage.tryEmit("Switched off mode is active — turn it off in Settings to go online")
+                return@launch
+            }
             refreshNetworkQuality()
             if (!isNetworkAvailable) {
                 _serviceStatus.value = "Offline • Waiting for network…"
@@ -351,7 +418,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 return@launch
             }
             val phase = _activeCall.value.phase
-            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            val hasLiveCall = hasActiveOrPendingCall()
             if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
                 withContext(Dispatchers.IO) { rtpSession.kickNatPunch() }
                 _snackbarMessage.tryEmit("Call audio path refreshed")
@@ -434,13 +501,14 @@ class SipCallManager private constructor(private val appContext: Context) {
         networkReconnectJob?.cancel()
         networkReconnectJob = scope.launch {
             delay(delayMs)
+            if (isSwitchedOffMode) return@launch
             refreshNetworkQuality()
             if (!isNetworkAvailable) {
                 _serviceStatus.value = "Offline • Waiting for network…"
                 return@launch
             }
             val phase = _activeCall.value.phase
-            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            val hasLiveCall = hasActiveOrPendingCall()
             if (!hasLiveCall && (phase == CallPhase.IDLE || phase == CallPhase.ENDING || phase == CallPhase.FAILED)) {
                 appendSipTrace("NET REBIND ($reason • $networkTierLabel)")
                 sipEngine.markNeedsReconnect()
@@ -464,12 +532,17 @@ class SipCallManager private constructor(private val appContext: Context) {
                 return@launch
             }
             SipKeepAliveReceiver.setHasSipAccount(appContext, true)
+            if (isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode) {
+                isSwitchedOffMode = true
+                _serviceStatus.value = "Switched off • Offline mode"
+                return@launch
+            }
             if (!isNetworkAvailable) {
                 _serviceStatus.value = "Offline • Waiting for network…"
                 return@launch
             }
             val phase = _activeCall.value.phase
-            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            val hasLiveCall = hasActiveOrPendingCall()
             if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
                 return@launch
             }
@@ -643,7 +716,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     fun ensureActiveAccountListening(forceReregister: Boolean = false) {
         scope.launch {
             val phase = _activeCall.value.phase
-            val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+            val hasLiveCall = hasActiveOrPendingCall()
             if (hasLiveCall && phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED) {
                 return@launch
             }
@@ -652,6 +725,13 @@ class SipCallManager private constructor(private val appContext: Context) {
             if (active == null) {
                 stopServiceLoops()
                 _serviceStatus.value = "No SIP account configured"
+                return@launch
+            }
+            if (isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode) {
+                isSwitchedOffMode = true
+                registeredAccount = active
+                _serviceStatus.value = "Switched off • Offline mode"
+                startBackgroundLoops(active)
                 return@launch
             }
             val currentReg = registeredAccount
@@ -801,6 +881,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             stopServiceLoops()
             registeredAccount = null
             kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching { sipEngine.unregister(deletedAccount) }
                 sipEngine.close()
             }
         }
@@ -835,7 +916,11 @@ class SipCallManager private constructor(private val appContext: Context) {
                     refreshNetworkQuality()
                     val acc = registeredAccount ?: continue
                     val currentPhase = _activeCall.value.phase
-                    val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+                    val hasLiveCall = hasActiveOrPendingCall()
+                    if (isSwitchedOffMode) {
+                        _serviceStatus.value = "Switched off • Offline mode"
+                        continue
+                    }
                     if (currentPhase == CallPhase.IDLE ||
                         currentPhase == CallPhase.ENDING ||
                         currentPhase == CallPhase.FAILED ||
@@ -899,13 +984,27 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     val isRecentlyDeclined = isRecentId(recentlyDeclinedIds, event.invite.callId)
                                     val isRecentlyCancelled = isRecentId(recentlyCancelledIds, event.invite.callId) ||
                                         sipEngine.isCallCancelled(event.invite.callId)
+                                    val prefsNow = prefsRepo.preferences.first()
+                                    val switchedOff = isSwitchedOffMode || prefsNow.switchedOffMode
                                     val currentPhase = _activeCall.value.phase
-                                    val hasLiveCall = pendingIncomingInvite != null || activeDialog != null || activeTelecomCall != null
+                                    val hasLiveCall = hasActiveOrPendingCall()
                                     val canAcceptIncoming = currentPhase == CallPhase.IDLE ||
                                         currentPhase == CallPhase.ENDING ||
                                         currentPhase == CallPhase.FAILED ||
                                         !hasLiveCall
-                                    if (isRecentlyDeclined || isRecentlyCancelled) {
+                                    val isCallInProgress = activeDialog != null ||
+                                        activeTelecomCall != null ||
+                                        currentPhase == CallPhase.CONNECTING ||
+                                        currentPhase == CallPhase.RINGING ||
+                                        currentPhase == CallPhase.CONNECTED
+                                    if (switchedOff && canAcceptIncoming) {
+                                        appendSipTrace("SWITCHED OFF -> 480 (id=${event.invite.callId.take(8)})")
+                                        sipEngine.declineIncomingInvite(
+                                            event.invite,
+                                            statusCode = 480,
+                                            reasonPhrase = "Temporarily Unavailable"
+                                        )
+                                    } else if (isRecentlyDeclined || isRecentlyCancelled) {
                                         // Server retransmitted INVITE after user declined or caller cancelled — reply cleanly so it stops!
                                         appendSipTrace(
                                             if (isRecentlyDeclined) "IGNORE DECLINED (id=${event.invite.callId.take(8)})"
@@ -928,14 +1027,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         appendSipTrace("DEDUP INVITE (id=${event.invite.callId.take(8)})")
                                     } else if (normId == normalizeCallId(waitingIncomingInvite?.callId) && waitingIncomingInvite != null) {
                                         // Retransmitted INVITE for the currently waiting call
-                                        sipEngine.sendIncomingRinging(event.invite)
+                                        sipEngine.sendIncomingWaiting(event.invite)
                                     } else if (canAcceptIncoming) {
                                         handleIncomingInvite(acc, event.invite)
-                                    } else if (activeDialog != null && waitingIncomingInvite == null && normId != normalizeCallId(activeDialog?.callId)) {
-                                        // Real Google Phone-style Call Waiting for a 2nd concurrent incoming SIP call
+                                    } else if (isCallInProgress && prefsNow.callWaitingEnabled && waitingIncomingInvite == null && normId != normalizeCallId(activeDialog?.callId)) {
+                                        // Call Waiting for a 2nd concurrent incoming SIP call (while on SIP or SIM call)
                                         handleCallWaitingInvite(acc, event.invite)
                                     } else if (normId != normalizeCallId(activeDialog?.callId)) {
-                                        // Busy on 2 live calls already
+                                        // Busy
                                         appendSipTrace("BUSY 486 (phase=$currentPhase, id=${event.invite.callId.take(8)})")
                                         sipEngine.declineIncomingInvite(event.invite, statusCode = 486, reasonPhrase = "Busy Here")
                                     }
@@ -1060,6 +1159,15 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     private suspend fun handleIncomingInviteInternal(account: SipAccountEntity, invite: IncomingSipInvite) {
         val prefs = prefsRepo.preferences.first()
+        if (isSwitchedOffMode || prefs.switchedOffMode) {
+            appendSipTrace("SWITCHED OFF -> 480 (id=${invite.callId.take(8)})")
+            sipEngine.declineIncomingInvite(
+                invite,
+                statusCode = 480,
+                reasonPhrase = "Temporarily Unavailable"
+            )
+            return
+        }
         val contact = repository.findContactByNumber(invite.callerNumber)
         val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
 
@@ -1103,6 +1211,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (sipEngine.isCallCancelled(invite.callId) || isRecentId(recentlyCancelledIds, invite.callId)) {
             appendSipTrace("CANCELLED PRE-RING (id=${invite.callId.take(8)})")
             markRecentId(recentlyCancelledIds, invite.callId)
+            sipEngine.send487ForInvite(invite)
             sipEngine.clearIncomingInvite(invite.callId)
             recordQuickMissedCall(account, invite, resolvedName)
             return
@@ -1133,6 +1242,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         val attachFullScreen = lockedOrScreenOff && !canDirectLaunchFullScreen
         incomingStartedInBackground = !isAppInForeground
 
+        if (!isInviteStillActive(invite.callId)) {
+            handleRemoteCancel(invite, reason = "CANCEL (pre-ui)")
+            return
+        }
+
         val btConnected = rtpSession.isBluetoothConnected()
         _activeCall.value = ActiveCallState(
             phase = CallPhase.INCOMING,
@@ -1152,14 +1266,12 @@ class SipCallManager private constructor(private val appContext: Context) {
             audioRouteLabel = if (prefs.autoRouteBluetooth && btConnected) "Bluetooth" else "Earpiece"
         )
 
-        if (showFullScreen) {
+        if (showFullScreen && isInviteStillActive(invite.callId)) {
             popupOverlay.dismiss()
             wakeScreenAndBringUiToFront(wakeDisplay = lockedOrScreenOff)
         }
         if (!isInviteStillActive(invite.callId)) {
-            tonePlayer.cancelRingForCall(invite.callId)
-            notificationHelper.cancelIncomingCallForId(invite.callId)
-            popupOverlay.cancelForCall(invite.callId)
+            handleRemoteCancel(invite, reason = "CANCEL (post-wake)")
             return
         }
         val overlayShown = if (tryCustomPopupOverlay) {
@@ -1706,8 +1818,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
 
         waitingIncomingInvite = invite
-        sipEngine.sendIncomingRinging(invite)
-        appendSipTrace("CALL WAITING ${invite.callerNumber} (id=${invite.callId.take(8)})")
+        sipEngine.sendIncomingWaiting(invite)
+        appendSipTrace("CALL WAITING 182 ${invite.callerNumber} (id=${invite.callId.take(8)})")
 
         _activeCall.update {
             it.copy(
@@ -2116,6 +2228,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         endingAutoCloseJob = null
         callTimerJob?.cancel()
         tonePlayer.stopAllCallTones()
+        callerAnnouncer.stopStatusPrompt()
         cancelRequested.set(false)
         activeDialog = null
         currentCallIsIncoming = false
@@ -2186,6 +2299,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
 
                 var earlyMediaStarted = false
+                var announcedWaitingHint = false
                 val result = sipEngine.placeInvite(
                     account = callAccount,
                     destination = formattedNumber,
@@ -2196,6 +2310,21 @@ class SipCallManager private constructor(private val appContext: Context) {
                         activeDialog = dialog
                     },
                     shouldCancel = { cancelRequested.get() },
+                    onStatusHint = { hint ->
+                        if (!cancelRequested.get() &&
+                            hint == SipCallStatusHint.WAITING &&
+                            !announcedWaitingHint
+                        ) {
+                            announcedWaitingHint = true
+                            tonePlayer.stopRingback()
+                            if (prefs.callStatusVoicePromptsEnabled) {
+                                callerAnnouncer.playStatusPrompt(
+                                    CallStatusPromptType.ON_ANOTHER_CALL,
+                                    inCall = true
+                                )
+                            }
+                        }
+                    },
                     onProgress = { progress, isRinging, earlySdp ->
                         if (cancelRequested.get()) return@placeInvite
                         _activeCall.update {
@@ -2206,7 +2335,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                             notificationHelper.showActiveCallNotification(resolvedName, progress)
                             if (earlySdp != null && !earlyMediaStarted) {
                                 earlyMediaStarted = true
-                                tonePlayer.startRingback(scope)
+                                if (!announcedWaitingHint) tonePlayer.startRingback(scope)
                                 scope.launch(Dispatchers.IO) {
                                     rtpSession.start(
                                         scope = scope,
@@ -2217,7 +2346,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         onFirstAudioPacket = { tonePlayer.stopRingback() }
                                     )
                                 }
-                            } else if (!earlyMediaStarted) {
+                            } else if (!earlyMediaStarted && !announcedWaitingHint) {
                                 tonePlayer.startRingback(scope)
                             }
                         }
@@ -2231,6 +2360,7 @@ class SipCallManager private constructor(private val appContext: Context) {
 
                 result.fold(
                     onSuccess = { dialog ->
+                        callerAnnouncer.stopStatusPrompt()
                         activeDialog = dialog
                         tonePlayer.playConnectedChime()
                         val negotiatedCodec = dialog.remoteSdp?.codec ?: codec
@@ -2275,10 +2405,19 @@ class SipCallManager private constructor(private val appContext: Context) {
                     },
                     onFailure = { error ->
                         tonePlayer.stopRingback()
+                        callerAnnouncer.stopStatusPrompt()
                         if (!cancelRequested.get()) {
+                            val sipEx = error as? SipCallException
                             val msg = error.localizedMessage ?: "SIP server unreachable"
-                            val isBusy = msg.contains("486") || msg.contains("603") || msg.contains("busy", ignoreCase = true)
-                            if (isBusy && prefs.autoRedialOnBusy && !autoRedialAttempted) {
+                            val hint = sipEx?.hint ?: when {
+                                msg.contains("486") || msg.contains("600") || msg.contains("603") || msg.contains("busy", ignoreCase = true) ->
+                                    SipCallStatusHint.BUSY
+                                msg.contains("480") || msg.contains("404") || msg.contains("410") ||
+                                    msg.contains("switched off", ignoreCase = true) || msg.contains("unavailable", ignoreCase = true) ->
+                                    SipCallStatusHint.SWITCHED_OFF
+                                else -> SipCallStatusHint.NONE
+                            }
+                            if (hint == SipCallStatusHint.BUSY && prefs.autoRedialOnBusy && !autoRedialAttempted) {
                                 autoRedialAttempted = true
                                 rtpSession.stop()
                                 _snackbarMessage.tryEmit("Line busy — auto-redialing in 3 seconds…")
@@ -2290,9 +2429,38 @@ class SipCallManager private constructor(private val appContext: Context) {
                                 }
                             }
                             autoRedialAttempted = false
-                            tonePlayer.playBusyTone(scope)
                             rtpSession.stop()
-                            finishCallWithError(if (isBusy) "User is busy" else msg)
+                            when (hint) {
+                                SipCallStatusHint.BUSY -> {
+                                    tonePlayer.playBusyTone(scope)
+                                    val playPrompt = prefs.callStatusVoicePromptsEnabled
+                                    if (playPrompt) {
+                                        callerAnnouncer.playStatusPrompt(CallStatusPromptType.BUSY_NOW, inCall = true)
+                                    }
+                                    finishCallWithError(
+                                        message = "Busy now",
+                                        shortStatusOverride = "Busy now",
+                                        endingDelayMs = if (playPrompt) 3_400L else 1_400L
+                                    )
+                                }
+                                SipCallStatusHint.SWITCHED_OFF -> {
+                                    val playPrompt = prefs.callStatusVoicePromptsEnabled
+                                    if (playPrompt) {
+                                        callerAnnouncer.playStatusPrompt(CallStatusPromptType.SWITCHED_OFF, inCall = true)
+                                    } else {
+                                        tonePlayer.playBusyTone(scope)
+                                    }
+                                    finishCallWithError(
+                                        message = "Currently switched off",
+                                        shortStatusOverride = "Currently switched off",
+                                        endingDelayMs = if (playPrompt) 3_600L else 1_400L
+                                    )
+                                }
+                                else -> {
+                                    tonePlayer.playBusyTone(scope)
+                                    finishCallWithError(msg)
+                                }
+                            }
                         }
                     }
                 )
@@ -2306,6 +2474,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (current.phase == CallPhase.ENDING) {
             endingAutoCloseJob?.cancel()
             endingAutoCloseJob = null
+            tonePlayer.stopAllCallTones()
+            callerAnnouncer.stopStatusPrompt()
             _activeCall.value = ActiveCallState()
             return
         }
@@ -2404,13 +2574,17 @@ class SipCallManager private constructor(private val appContext: Context) {
         )
     }
 
-    private suspend fun finishCallWithError(message: String) {
+    private suspend fun finishCallWithError(
+        message: String,
+        shortStatusOverride: String? = null,
+        endingDelayMs: Long = 1150L
+    ) {
         val current = _activeCall.value
         activeDialog = null
         notificationHelper.cancelActiveCallNotification()
-        val shortStatus = when {
-            message.contains("486") || message.contains("busy", ignoreCase = true) -> "Line busy"
-            message.contains("480") || message.contains("unavailable", ignoreCase = true) -> "Unavailable"
+        val shortStatus = shortStatusOverride ?: when {
+            message.contains("486") || message.contains("600") || message.contains("603") || message.contains("busy", ignoreCase = true) -> "Busy now"
+            message.contains("480") || message.contains("switched off", ignoreCase = true) || message.contains("unavailable", ignoreCase = true) -> "Currently switched off"
             message.contains("404") || message.contains("not found", ignoreCase = true) -> "Number not found"
             message.contains("403") || message.contains("forbidden", ignoreCase = true) -> "Call rejected"
             message.contains("408") || message.contains("timeout", ignoreCase = true) -> "No response"
@@ -2418,7 +2592,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             else -> "Call ended"
         }
         _snackbarMessage.tryEmit(message)
-        showEndingState(shortStatus, delayMs = 1150L)
+        showEndingState(shortStatus, delayMs = endingDelayMs)
         notificationHelper.showCallFailedNotification(
             current.displayName.ifBlank { current.phoneNumber },
             message

@@ -18,6 +18,7 @@ import com.example.data.local.normalizePortalUrl
 import com.example.data.remote.AmarIpBalanceFetcher
 import com.example.data.remote.AppUpdateInfo
 import com.example.data.remote.BalanceSyncResult
+import com.example.sip.CallStatusPromptType
 import com.example.sip.SipCallManager
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
@@ -220,6 +221,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     val exitToBackgroundEvents: SharedFlow<Unit> = callManager.exitToBackgroundEvents
     val serviceStatus: StateFlow<String> = callManager.serviceStatus
     val sipTraceLog: StateFlow<List<String>> = callManager.sipTraceLog
+    val playingStatusPrompt: StateFlow<CallStatusPromptType?> = callManager.playingStatusPrompt
     val availableUpdate: StateFlow<AppUpdateInfo?> = callManager.availableUpdate
     val isCheckingUpdate: StateFlow<Boolean> = callManager.isCheckingUpdate
 
@@ -1128,6 +1130,22 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun setMissedCallReminderMinutes(minutes: Int) {
         viewModelScope.launch { prefsRepo.setMissedCallReminderMinutes(minutes) }
+    }
+
+    fun setSwitchedOffMode(enabled: Boolean) {
+        callManager.setSwitchedOffMode(enabled)
+    }
+
+    fun setCallWaitingEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCallWaitingEnabled(enabled) }
+    }
+
+    fun setCallStatusVoicePromptsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCallStatusVoicePromptsEnabled(enabled) }
+    }
+
+    fun toggleStatusPromptPreview(type: CallStatusPromptType) {
+        callManager.toggleStatusPromptPreview(type)
     }
 
     fun saveCallingCard(card: com.example.data.local.CallingCard) {
