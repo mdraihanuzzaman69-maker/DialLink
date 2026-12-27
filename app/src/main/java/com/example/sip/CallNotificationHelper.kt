@@ -42,9 +42,10 @@ class CallNotificationHelper(private val context: Context) {
         private const val OLD_CHANNEL_INCOMING_CALLS_V5_ID = "diallink_incoming_calls_v5"
         private const val OLD_CHANNEL_INCOMING_CALLS_V6_ID = "diallink_incoming_calls_v6"
         private const val OLD_CHANNEL_INCOMING_CALLS_V7_ID = "diallink_incoming_calls_v7"
+        private const val OLD_CHANNEL_INCOMING_CALLS_V8_ID = "diallink_incoming_calls_v8"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID = "diallink_incoming_fullscreen_v1"
         private const val OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID = "diallink_incoming_fullscreen_v2"
-        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v8"
+        const val CHANNEL_INCOMING_CALLS_ID = "diallink_incoming_calls_v9"
         const val CHANNEL_INCOMING_FULLSCREEN_ID = "diallink_incoming_fullscreen_v3"
         const val CHANNEL_MISSED_CALLS_ID = "diallink_missed_calls_v1"
         const val CHANNEL_BLOCKED_CALLS_ID = "diallink_blocked_calls_v1"
@@ -115,6 +116,7 @@ class CallNotificationHelper(private val context: Context) {
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V5_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V6_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V7_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V8_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID)
 
@@ -289,11 +291,11 @@ class CallNotificationHelper(private val context: Context) {
         )
     }
 
-    private fun serviceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(context, SipForegroundService::class.java).apply {
+    private fun receiverActionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, SipKeepAliveReceiver::class.java).apply {
             this.action = action
         }
-        return PendingIntent.getService(
+        return PendingIntent.getBroadcast(
             context,
             requestCode,
             intent,
@@ -394,8 +396,12 @@ class CallNotificationHelper(private val context: Context) {
             requestCode = 15,
             isIncomingCall = true
         )
-        val answerIntent = activityPendingIntent(ACTION_ANSWER_CALL, requestCode = 11)
-        val declineIntent = serviceActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
+        val answerIntent = activityPendingIntent(
+            action = ACTION_ANSWER_CALL,
+            requestCode = 11,
+            isIncomingCall = true
+        )
+        val declineIntent = receiverActionPendingIntent(SipForegroundService.ACTION_DECLINE_CALL, requestCode = 12)
         val callerPerson = buildCallerPerson(displayTitle)
 
         val channelId = if (headsUpWithRingtone) CHANNEL_INCOMING_CALLS_ID else CHANNEL_INCOMING_FULLSCREEN_ID
@@ -656,7 +662,7 @@ class CallNotificationHelper(private val context: Context) {
     fun showActiveCallNotification(title: String, statusText: String, isOutgoingStart: Boolean = false) {
         if (!canPostNotifications()) return
         val channelId = if (isOutgoingStart) CHANNEL_OUTGOING_ALERTS_ID else CHANNEL_ACTIVE_CALLS_ID
-        val hangupIntent = serviceActionPendingIntent(SipForegroundService.ACTION_HANGUP_CALL, requestCode = 21)
+        val hangupIntent = receiverActionPendingIntent(SipForegroundService.ACTION_HANGUP_CALL, requestCode = 21)
         val callerPerson = buildCallerPerson(title)
 
         val notification = NotificationCompat.Builder(context, channelId)

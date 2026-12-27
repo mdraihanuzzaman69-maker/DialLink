@@ -96,6 +96,14 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == SipForegroundService.ACTION_DECLINE_CALL) {
+            SipCallManager.getInstance(context.applicationContext).declineIncomingCall()
+            return
+        }
+        if (action == SipForegroundService.ACTION_HANGUP_CALL) {
+            SipCallManager.getInstance(context.applicationContext).endActiveCall()
+            return
+        }
         val allowed = action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == ACTION_KEEPALIVE_TICK ||

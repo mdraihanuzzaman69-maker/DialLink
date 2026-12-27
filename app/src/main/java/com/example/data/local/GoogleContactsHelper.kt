@@ -1,7 +1,6 @@
 package com.example.data.local
 
 import android.Manifest
-import android.content.ContentProviderOperation
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,10 +13,6 @@ import androidx.core.content.ContextCompat
  */
 object GoogleContactsHelper {
     const val GOOGLE_ACCOUNT_TYPE = "com.google"
-
-    fun hasWriteContactsPermission(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CONTACTS) ==
-            PackageManager.PERMISSION_GRANTED
 
     fun hasReadContactsPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
@@ -57,80 +52,6 @@ object GoogleContactsHelper {
         return accounts.toList().sorted()
     }
 
-    /**
-     * Inserts a new contact directly into the chosen Gmail / Google account via ContentProviderOperation.
-     * If [accountName] is blank, saves as a device-default contact.
-     */
-    fun insertContact(
-        context: Context,
-        name: String,
-        phoneNumber: String,
-        email: String = "",
-        accountName: String? = null
-    ): Result<Unit> = runCatching {
-        check(hasWriteContactsPermission(context)) { "Contacts write permission required" }
-        val cleanName = name.trim().ifBlank { phoneNumber.trim() }
-        val cleanPhone = phoneNumber.trim()
-        val cleanEmail = email.trim()
-        require(cleanPhone.isNotBlank()) { "Phone number is required" }
-
-        val ops = ArrayList<ContentProviderOperation>()
-        val rawInsert = ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
-        if (!accountName.isNullOrBlank()) {
-            rawInsert.withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, GOOGLE_ACCOUNT_TYPE)
-            rawInsert.withValue(ContactsContract.RawContacts.ACCOUNT_NAME, accountName.trim())
-        } else {
-            rawInsert.withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
-            rawInsert.withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
-        }
-        ops.add(rawInsert.build())
-
-        ops.add(
-            ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
-                .withValue(
-                    ContactsContract.Data.MIMETYPE,
-                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
-                )
-                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, cleanName)
-                .build()
-        )
-
-        ops.add(
-            ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
-                .withValue(
-                    ContactsContract.Data.MIMETYPE,
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
-                )
-                .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, cleanPhone)
-                .withValue(
-                    ContactsContract.CommonDataKinds.Phone.TYPE,
-                    ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
-                )
-                .build()
-        )
-
-        if (cleanEmail.isNotBlank()) {
-            ops.add(
-                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
-                    .withValue(
-                        ContactsContract.Data.MIMETYPE,
-                        ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE
-                    )
-                    .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, cleanEmail)
-                    .withValue(
-                        ContactsContract.CommonDataKinds.Email.TYPE,
-                        ContactsContract.CommonDataKinds.Email.TYPE_OTHER
-                    )
-                    .build()
-            )
-        }
-
-        context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-        Unit
-    }
 
     /**
      * Zero-permission fallback: opens the system Google Contacts "Create Contact" screen

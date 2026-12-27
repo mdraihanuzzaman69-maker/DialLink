@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 50,
-  "latestVersionName": "1.0.7",
-  "minSupportedVersionCode": 50,
+  "latestVersionCode": 53,
+  "latestVersionName": "1.0.10",
+  "minSupportedVersionCode": 53,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.7: Google Phone light theme UI, clean Settings without Calling accounts, Live CDR moved to Profile, and call-only background service.",
+  "message": "Dial Sip v1.0.10: Automatically shows the native 1-tap Unrestricted battery popup when opening the app if not already allowed.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

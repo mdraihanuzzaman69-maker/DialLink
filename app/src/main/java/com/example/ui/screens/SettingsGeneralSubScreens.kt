@@ -430,11 +430,9 @@ internal fun PermissionsDisplaySubScreen(
     hasNotificationPermission: Boolean,
     isBatteryUnrestricted: Boolean,
     hasOpenedBatterySettings: Boolean,
-    hasConfirmedBackgroundPopup: Boolean,
     isDefaultDialer: Boolean,
     onRequestDefaultDialer: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
-    onOpenBackgroundPopupSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     modifier: Modifier = Modifier
@@ -458,23 +456,15 @@ internal fun PermissionsDisplaySubScreen(
                 )
                 PermStatusRow(
                     "Full-screen call alerts",
-                    if (hasFullScreenIntentPermission) "Alerts wake screen" else "Tap to allow full-screen",
+                    if (hasFullScreenIntentPermission) "Alerts wake lock screen" else "Tap to allow full-screen",
                     hasFullScreenIntentPermission,
                     "Allowed",
                     false,
                     onRequestFullScreenIntentPermission
                 )
                 PermStatusRow(
-                    "Display over other apps",
-                    if (hasConfirmedBackgroundPopup) "Popup over background active" else "Tap to enable overlay",
-                    hasConfirmedBackgroundPopup,
-                    "Allowed",
-                    false,
-                    onOpenBackgroundPopupSettings
-                )
-                PermStatusRow(
                     "Call notifications",
-                    if (hasNotificationPermission) "Notifications allowed" else "Tap to enable alerts",
+                    if (hasNotificationPermission) "Heads-up popup allowed" else "Tap to enable alerts",
                     hasNotificationPermission,
                     "Allowed",
                     false,

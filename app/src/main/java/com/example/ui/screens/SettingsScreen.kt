@@ -114,7 +114,6 @@ fun SettingsScreen(
     hasNotificationPermission: Boolean,
     isBatteryUnrestricted: Boolean,
     hasOpenedBatterySettings: Boolean,
-    hasConfirmedBackgroundPopup: Boolean,
     isDefaultDialer: Boolean,
     serviceStatus: String,
     sipTraceLog: List<String>,
@@ -125,7 +124,6 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onRequestDefaultDialer: () -> Unit,
     onRequestFullScreenIntentPermission: () -> Unit,
-    onOpenBackgroundPopupSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onReconnectSip: () -> Unit,
@@ -280,11 +278,9 @@ fun SettingsScreen(
                 hasNotificationPermission = hasNotificationPermission,
                 isBatteryUnrestricted = isBatteryUnrestricted,
                 hasOpenedBatterySettings = hasOpenedBatterySettings,
-                hasConfirmedBackgroundPopup = hasConfirmedBackgroundPopup,
                 isDefaultDialer = isDefaultDialer,
                 onRequestDefaultDialer = onRequestDefaultDialer,
                 onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
-                onOpenBackgroundPopupSettings = onOpenBackgroundPopupSettings,
                 onOpenBatterySettings = onOpenBatterySettings,
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 modifier = contentModifier
@@ -464,7 +460,7 @@ private fun SettingsMainList(
             SettingsMainRow(
                 icon = Icons.Filled.AdminPanelSettings,
                 title = "Background & Call Display",
-                subtitle = "Default phone, alerts, overlay & battery",
+                subtitle = "Default phone, full-screen alerts & battery",
                 onClick = { onSelectRoute(SettingsSubRoute.PERMISSIONS_DISPLAY) },
                 testTag = "settings_row_permissions_display"
             )

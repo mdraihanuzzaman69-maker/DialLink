@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,26 +92,13 @@ fun NewContactSheet(
     var selectedCardTheme by remember { mutableIntStateOf(-1) } // -1 = none
     var cardSubtitle by remember { mutableStateOf("") }
 
-    fun finishDirectSave(hasWritePerm: Boolean) {
+    fun finishSave() {
         val cleanName = name.trim().ifBlank { phone.trim() }
         val cleanPhone = phone.trim()
         if (cleanPhone.isEmpty()) return
 
         var savedLabel = "Dial Sip"
-        if (saveToGoogle && hasWritePerm) {
-            val result = GoogleContactsHelper.insertContact(
-                context = context,
-                name = cleanName,
-                phoneNumber = cleanPhone,
-                email = email.trim(),
-                accountName = selectedAccount.takeIf { it.isNotBlank() }
-            )
-            savedLabel = if (result.isSuccess) {
-                if (selectedAccount.isNotBlank()) selectedAccount else "Google Contacts"
-            } else {
-                "Dial Sip"
-            }
-        } else if (saveToGoogle && !hasWritePerm) {
+        if (saveToGoogle) {
             GoogleContactsHelper.openSystemInsertContact(
                 context = context,
                 name = cleanName,
@@ -136,15 +120,6 @@ fun NewContactSheet(
 
         onSave(cleanName, cleanPhone, isFavorite, card, savedLabel)
         onDismiss()
-    }
-
-    val writeContactsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted && saveToGoogle) {
-            onNotify("Opening Google Contacts so you can save directly to your Gmail account")
-        }
-        finishDirectSave(hasWritePerm = granted)
     }
 
     ModalBottomSheet(
@@ -406,13 +381,7 @@ fun NewContactSheet(
                     Text("Contacts app", fontSize = 13.sp, maxLines = 1)
                 }
                 Button(
-                    onClick = {
-                        if (saveToGoogle && !GoogleContactsHelper.hasWriteContactsPermission(context)) {
-                            writeContactsLauncher.launch(Manifest.permission.WRITE_CONTACTS)
-                        } else {
-                            finishDirectSave(GoogleContactsHelper.hasWriteContactsPermission(context))
-                        }
-                    },
+                    onClick = { finishSave() },
                     enabled = phone.isNotBlank(),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
