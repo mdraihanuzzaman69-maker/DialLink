@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import java.io.BufferedInputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -35,6 +36,19 @@ data class SipRegistrationResult(
     val latencyMs: Long? = null,
     val resolvedTransport: String = ""
 )
+
+data class NatProbeResult(
+    val reachable: Boolean,
+    val natBindingChanged: Boolean = false,
+    val statusCode: Int = 0
+)
+
+private enum class PumpStatus {
+    READ,
+    TIMEOUT,
+    CONTENDED,
+    ERROR
+}
 
 enum class SipCallStatusHint {
     NONE,
@@ -190,11 +204,14 @@ class SipEngine {
     private val tcpPendingBuffer = java.io.ByteArrayOutputStream()
 
     private val writeLock = Any()
+    private val readerLock = Any()
     private val readInProgress = AtomicBoolean(false)
+    @Volatile private var lastReadTimedOut: Boolean = false
     private val readerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var readerJob: Job? = null
     private val incomingSignal = Channel<Unit>(Channel.CONFLATED)
     private val responseQueues = ConcurrentHashMap<String, ConcurrentLinkedQueue<RawSipPacket>>()
+    private val responseSignals = ConcurrentHashMap<String, Channel<Unit>>()
     private val incomingRequestQueue = ConcurrentLinkedQueue<RawSipPacket>()
     private val activeIncomingToTags = ConcurrentHashMap<String, String>()
     private val activeIncomingInvites = ConcurrentHashMap<String, IncomingSipInvite>()
@@ -250,6 +267,8 @@ class SipEngine {
     @Volatile var registerContactParamsProvider: ((SipAccountEntity) -> String)? = null
     /** Fired directly from the socket reader thread the millisecond a CANCEL or BYE packet arrives. */
     @Volatile var onInstantCallTermination: ((callId: String, method: String, fromHeader: String, toHeader: String) -> Unit)? = null
+    /** Fired when the active transport socket encounters an unexpected drop/EOF so recovery can run immediately. */
+    @Volatile var onTransportDisconnected: (() -> Unit)? = null
 
     private fun trace(msg: String) {
         onSipTrace?.invoke(msg)
@@ -259,6 +278,26 @@ class SipEngine {
     private fun contactHost(): String = publicIpCache.ifBlank { localIpCache }
     private fun contactPort(): Int = if (publicPortCache > 0) publicPortCache else localSipPort
     private fun shortId(callId: String): String = callId.trim().take(8)
+
+    fun hasOpenSocket(): Boolean = if (activeTransport == "TCP") {
+        tcpSocket?.let { !it.isClosed && it.isConnected } == true
+    } else {
+        udpSocket?.let { !it.isClosed } == true
+    }
+
+    fun isIncomingQueueEmpty(): Boolean = incomingRequestQueue.isEmpty()
+
+    private fun registerResponseWaiter(normId: String): ConcurrentLinkedQueue<RawSipPacket> {
+        responseSignals.putIfAbsent(normId, Channel(Channel.CONFLATED))
+        return responseQueues.getOrPut(normId) { ConcurrentLinkedQueue() }
+    }
+
+    private fun cleanupResponseWaiter(callId: String) {
+        if (callId.isEmpty()) return
+        val norm = normalizeCallId(callId)
+        responseQueues.remove(norm)
+        responseSignals.remove(norm)?.close()
+    }
 
     private fun normalizeTransport(raw: String): String =
         if (raw.equals("TCP", ignoreCase = true)) "TCP" else "UDP"
@@ -282,7 +321,12 @@ class SipEngine {
         transport: String,
         totalTimeoutMs: Long = 4500L
     ): RawSipPacket? {
-        val queue = responseQueues.getOrPut(normalizeCallId(callId)) { ConcurrentLinkedQueue() }
+        val normId = normalizeCallId(callId)
+        val queue = registerResponseWaiter(normId)
+        val signal = responseSignals[normId]
+        if (hasOpenSocket() && readerJob?.isActive != true) {
+            startReaderLoop()
+        }
         val start = System.currentTimeMillis()
         val effectiveTimeoutMs = if (lowBandwidthMode) totalTimeoutMs.coerceAtLeast(8500L) else totalTimeoutMs
         val deadline = start + effectiveTimeoutMs
@@ -299,10 +343,22 @@ class SipEngine {
                 nextRetryIdx++
                 runCatching { sendRaw(request, remote, port, transport) }
             }
-            val pumped = pumpOnce()
-            if (!pumped) {
-                queue.poll()?.let { return it }
-                delay(20L)
+            val now = System.currentTimeMillis()
+            val remaining = (deadline - now).coerceAtLeast(1L)
+            val untilRetry = if (nextRetryIdx < retryDelays.size) {
+                (start + retryDelays[nextRetryIdx] - now).coerceAtLeast(1L)
+            } else {
+                remaining
+            }
+            val stepMs = minOf(remaining, untilRetry, 200L)
+            if (readerJob?.isActive == true && signal != null) {
+                withTimeoutOrNull(stepMs) { signal.receive() }
+            } else {
+                val status = pumpOnceInternal()
+                if (status != PumpStatus.READ) {
+                    queue.poll()?.let { return it }
+                    delay(12L)
+                }
             }
         }
         return queue.poll()
@@ -381,18 +437,38 @@ class SipEngine {
     }
 
     private fun startReaderLoop() {
-        if (readerJob?.isActive == true) return
-        readerJob = readerScope.launch {
-            while (isActive) {
-                val socketAlive = if (activeTransport == "TCP") {
-                    tcpSocket?.let { !it.isClosed && it.isConnected } == true
-                } else {
-                    udpSocket?.let { !it.isClosed } == true
-                }
-                if (!socketAlive || needsReconnect.get()) break
-                val pumped = runCatching { pumpOnce() }.getOrDefault(false)
-                if (!pumped) {
-                    delay(20L)
+        synchronized(readerLock) {
+            if (readerJob?.isActive == true) return
+            val targetTransport = activeTransport
+            val targetUdp = udpSocket
+            val targetTcp = tcpSocket
+            val socketValidAtStart = if (targetTransport == "TCP") {
+                targetTcp != null && !targetTcp.isClosed && targetTcp.isConnected
+            } else {
+                targetUdp != null && !targetUdp.isClosed
+            }
+            if (!socketValidAtStart) return
+            readerJob = readerScope.launch {
+                while (isActive) {
+                    val sameSocket = if (targetTransport == "TCP") {
+                        activeTransport == "TCP" &&
+                            targetTcp != null &&
+                            tcpSocket === targetTcp &&
+                            !targetTcp.isClosed &&
+                            targetTcp.isConnected
+                    } else {
+                        activeTransport == "UDP" &&
+                            targetUdp != null &&
+                            udpSocket === targetUdp &&
+                            !targetUdp.isClosed
+                    }
+                    if (!sameSocket) break
+                    val status = runCatching { pumpOnceInternal() }.getOrElse { PumpStatus.ERROR }
+                    when (status) {
+                        PumpStatus.READ -> Unit
+                        PumpStatus.TIMEOUT -> yield()
+                        PumpStatus.CONTENDED, PumpStatus.ERROR -> delay(15L)
+                    }
                 }
             }
         }
@@ -464,13 +540,18 @@ class SipEngine {
      * at a time) and dispatches it strictly into either [responseQueues] (by Call-ID) or
      * [incomingRequestQueue]. Returns true if a message was read.
      */
-    private fun pumpOnce(): Boolean {
-        if (!readInProgress.compareAndSet(false, true)) return false
+    private fun pumpOnce(): Boolean = pumpOnceInternal() == PumpStatus.READ
+
+    private fun pumpOnceInternal(): PumpStatus {
+        if (!readInProgress.compareAndSet(false, true)) return PumpStatus.CONTENDED
         try {
-            val packet = (if (activeTransport == "TCP") readTcpPacket() else readUdpPacket())
-                ?: return false
+            lastReadTimedOut = false
+            val packet = if (activeTransport == "TCP") readTcpPacket() else readUdpPacket()
+            if (packet == null) {
+                return if (lastReadTimedOut) PumpStatus.TIMEOUT else PumpStatus.ERROR
+            }
             val msg = packet.message.trimStart('\u0000', '\r', '\n', ' ', '\t')
-            if (msg.isBlank()) return false
+            if (msg.isBlank()) return PumpStatus.READ
 
             val firstLine = msg.lineSequence().firstOrNull().orEmpty().trim()
             if (firstLine.startsWith("SIP/2.0 ")) {
@@ -480,6 +561,7 @@ class SipEngine {
                     val queue = responseQueues[normId]
                     if (queue != null) {
                         queue.offer(packet)
+                        responseSignals[normId]?.trySend(Unit)
                     } else {
                         // Glare safety: if a late 200 OK to INVITE arrives AFTER sendCancel() exited,
                         // immediately send ACK + BYE so the remote phone NEVER stays connected on dead air!
@@ -515,7 +597,7 @@ class SipEngine {
                     trace("RX $method (id=${shortId(callId)})")
                 }
             }
-            return true
+            return PumpStatus.READ
         } finally {
             readInProgress.set(false)
         }
@@ -673,7 +755,9 @@ class SipEngine {
     private fun readUdpPacket(): RawSipPacket? {
         val udp = udpSocket ?: return null
         if (udp.isClosed) {
-            needsReconnect.set(true)
+            if (needsReconnect.compareAndSet(false, true)) {
+                onTransportDisconnected?.invoke()
+            }
             return null
         }
         val buffer = ByteArray(16_384)
@@ -683,9 +767,12 @@ class SipEngine {
             val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
             RawSipPacket(msg, packet.address, packet.port)
         } catch (_: SocketTimeoutException) {
+            lastReadTimedOut = true
             null
         } catch (_: java.net.SocketException) {
-            needsReconnect.set(true)
+            if (!udp.isClosed && needsReconnect.compareAndSet(false, true)) {
+                onTransportDisconnected?.invoke()
+            }
             null
         } catch (_: Exception) {
             null
@@ -700,7 +787,9 @@ class SipEngine {
         val sock = tcpSocket ?: return null
         val input = tcpInput ?: return null
         if (sock.isClosed || !sock.isConnected) {
-            needsReconnect.set(true)
+            if (needsReconnect.compareAndSet(false, true)) {
+                onTransportDisconnected?.invoke()
+            }
             return null
         }
         return try {
@@ -710,6 +799,7 @@ class SipEngine {
             if (n == -1) {
                 needsReconnect.set(true)
                 closeSocketsOnly()
+                onTransportDisconnected?.invoke()
                 return null
             }
             if (n > 0) {
@@ -719,16 +809,20 @@ class SipEngine {
                         tcpPendingBuffer.reset()
                         needsReconnect.set(true)
                         closeSocketsOnly()
+                        onTransportDisconnected?.invoke()
                         return null
                     }
                 }
             }
             extractBufferedTcpPacket(sock)
         } catch (_: SocketTimeoutException) {
+            lastReadTimedOut = true
             null
         } catch (_: java.io.IOException) {
+            val wasOpen = !sock.isClosed
             needsReconnect.set(true)
             closeSocketsOnly()
+            if (wasOpen) onTransportDisconnected?.invoke()
             null
         } catch (_: Exception) {
             null
@@ -796,14 +890,24 @@ class SipEngine {
     }
 
     private suspend fun awaitResponse(callId: String, timeoutMs: Long): RawSipPacket? {
-        val queue = responseQueues.getOrPut(normalizeCallId(callId)) { ConcurrentLinkedQueue() }
+        val normId = normalizeCallId(callId)
+        val queue = registerResponseWaiter(normId)
+        val signal = responseSignals[normId]
+        if (hasOpenSocket() && readerJob?.isActive != true) {
+            startReaderLoop()
+        }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             queue.poll()?.let { return it }
-            val pumped = pumpOnce()
-            if (!pumped) {
-                queue.poll()?.let { return it }
-                delay(15L)
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+            if (readerJob?.isActive == true && signal != null) {
+                withTimeoutOrNull(minOf(remaining, 150L)) { signal.receive() }
+            } else {
+                val status = pumpOnceInternal()
+                if (status != PumpStatus.READ) {
+                    queue.poll()?.let { return it }
+                    delay(12L)
+                }
             }
         }
         return queue.poll()
@@ -841,6 +945,61 @@ class SipEngine {
         }
     }
 
+    /**
+     * Lightweight bidirectional SIP OPTIONS probe on the existing socket to verify live path
+     * reachability and detect silent CGNAT external IP/rport remapping immediately.
+     */
+    suspend fun probeNatBinding(account: SipAccountEntity): NatProbeResult = withContext(Dispatchers.IO) {
+        val tr = if (account.transport.equals("AUTO", ignoreCase = true) || account.transport.isBlank()) {
+            activeTransport
+        } else {
+            normalizeTransport(account.transport)
+        }
+        if (!hasOpenSocket() || needsReconnect.get()) {
+            return@withContext NatProbeResult(reachable = false)
+        }
+        var callId = ""
+        val beforeContact = "${contactHost()}:${contactPort()}"
+        try {
+            runCatching {
+                val domain = account.domain.trim()
+                val user = account.username.trim()
+                val remote = resolveRemoteAddress(domain)
+                callId = "${UUID.randomUUID()}@$localIpCache"
+                registerResponseWaiter(normalizeCallId(callId))
+                val branch = newBranch()
+                val tag = UUID.randomUUID().toString().take(8)
+                val request = buildString {
+                    append("OPTIONS sip:$domain:${account.port} SIP/2.0\r\n")
+                    append("Via: SIP/2.0/$tr $localIpCache:$localSipPort;rport;branch=$branch\r\n")
+                    append("Max-Forwards: 70\r\n")
+                    append("From: <sip:$user@$domain>;tag=$tag\r\n")
+                    append("To: <sip:$domain>\r\n")
+                    append("Call-ID: $callId\r\n")
+                    append("CSeq: 1 OPTIONS\r\n")
+                    append("User-Agent: DialLink/1.3\r\n")
+                    append("Content-Length: 0\r\n\r\n")
+                }
+                sendRaw(request, remote, account.port, tr)
+                val resp = awaitResponseWithRetransmit(callId, request, remote, account.port, tr, 2500L)?.message
+                    ?: return@withContext NatProbeResult(reachable = false)
+                updateLocalHintFromVia(resp)
+                val afterContact = "${contactHost()}:${contactPort()}"
+                val natChanged = (afterContact != beforeContact) && (publicIpCache.isNotBlank() || publicPortCache > 0)
+                val code = parseStatusCode(resp)
+                NatProbeResult(
+                    reachable = code in 100..599,
+                    natBindingChanged = natChanged,
+                    statusCode = code
+                )
+            }.getOrElse {
+                NatProbeResult(reachable = false)
+            }
+        } finally {
+            cleanupResponseWaiter(callId)
+        }
+    }
+
     /** Keeps the NAT pinhole open directly to the active signaling proxy IP/port while ringing. */
     suspend fun sendNatKeepAliveTo(remoteAddress: InetAddress, remotePort: Int, transport: String) =
         withContext(Dispatchers.IO) {
@@ -869,9 +1028,9 @@ class SipEngine {
                 ensureTransport(tr, account.domain, account.port)
                 val domain = account.domain.trim()
                 val user = account.username.trim()
-                val remote = InetAddress.getByName(domain)
+                val remote = resolveRemoteAddress(domain)
                 callId = "${UUID.randomUUID()}@$localIpCache"
-                responseQueues[normalizeCallId(callId)] = ConcurrentLinkedQueue()
+                registerResponseWaiter(normalizeCallId(callId))
                 val branch = newBranch()
                 val tag = UUID.randomUUID().toString().take(8)
                 val request = buildString {
@@ -907,6 +1066,7 @@ class SipEngine {
                     )
                 }
             }.getOrElse { e ->
+                cachedRemoteAddress = null
                 SipRegistrationResult(
                     success = false,
                     message = e.localizedMessage ?: "Network error reaching SIP server ($tr)",
@@ -914,7 +1074,7 @@ class SipEngine {
                 )
             }
         } finally {
-            if (callId.isNotEmpty()) responseQueues.remove(normalizeCallId(callId))
+            cleanupResponseWaiter(callId)
         }
     }
 
@@ -927,7 +1087,7 @@ class SipEngine {
                     ensureTransport(tr, account.domain, account.port)
                     val domain = account.domain.trim()
                     val user = account.username.trim()
-                    val remote = InetAddress.getByName(domain)
+                    val remote = resolveRemoteAddress(domain)
                     // RFC 3261 §10.2: Reuse Call-ID + increment CSeq across registration refreshes
                     // so the registrar updates the single binding immediately with zero ghost bindings.
                     if (regAccountId != account.id || regCallId.isBlank()) {
@@ -938,12 +1098,14 @@ class SipEngine {
                     }
                     callId = regCallId
                     val tag = regTag
-                    responseQueues[normalizeCallId(callId)] = ConcurrentLinkedQueue()
+                    registerResponseWaiter(normalizeCallId(callId))
                     val uri = if (account.port != 5060) "sip:$domain:${account.port}" else "sip:$domain"
 
                     val startMs = System.currentTimeMillis()
                     val firstCSeq = regCSeq.incrementAndGet()
                     val pushContactParams = runCatching { registerContactParamsProvider?.invoke(account).orEmpty() }.getOrDefault("")
+                    var lastSentContact = "${contactHost()}:${contactPort()}"
+                    var lastAuthHeader: Pair<String, String>? = null
                     val firstReq = buildRegisterRequest(
                         uri = uri,
                         user = user,
@@ -989,7 +1151,10 @@ class SipEngine {
                             method = "REGISTER",
                             uri = uri
                         )
+                        val authHeaderName = if (isProxy) "Proxy-Authorization" else "Authorization"
+                        lastAuthHeader = authHeaderName to authVal
                         val authCSeq = regCSeq.incrementAndGet()
+                        lastSentContact = "${contactHost()}:${contactPort()}"
                         val authReq = buildRegisterRequest(
                             uri = uri,
                             user = user,
@@ -999,7 +1164,7 @@ class SipEngine {
                             cseq = authCSeq,
                             expires = expires,
                             transport = tr,
-                            authHeaderName = if (isProxy) "Proxy-Authorization" else "Authorization",
+                            authHeaderName = authHeaderName,
                             authHeaderValue = authVal,
                             contactParams = pushContactParams
                         )
@@ -1013,6 +1178,71 @@ class SipEngine {
                             )
                         updateLocalHintFromVia(resp)
                         code = parseStatusCode(resp)
+                    }
+
+                    // If the response's Via received/rport discovered or updated our public NAT IP:port
+                    // after we built the REGISTER Contact header, immediately re-REGISTER once with the
+                    // verified public Contact so the PBX registrar can reach us on the very first call.
+                    val verifiedContact = "${contactHost()}:${contactPort()}"
+                    if (code in 200..299 &&
+                        verifiedContact != lastSentContact &&
+                        (publicIpCache.isNotBlank() || publicPortCache > 0)
+                    ) {
+                        val fixCSeq = regCSeq.incrementAndGet()
+                        val fixReq = buildRegisterRequest(
+                            uri = uri,
+                            user = user,
+                            domain = domain,
+                            callId = callId,
+                            tag = tag,
+                            cseq = fixCSeq,
+                            expires = expires,
+                            transport = tr,
+                            authHeaderName = lastAuthHeader?.first,
+                            authHeaderValue = lastAuthHeader?.second,
+                            contactParams = pushContactParams
+                        )
+                        sendRaw(fixReq, remote, account.port, tr)
+                        val fixResp = awaitResponseWithRetransmit(callId, fixReq, remote, account.port, tr, 3500L)?.message
+                        if (fixResp != null) {
+                            updateLocalHintFromVia(fixResp)
+                            val fixCode = parseStatusCode(fixResp)
+                            if (fixCode == 401 || fixCode == 407) {
+                                val isProxyFix = fixCode == 407
+                                val fixChallenge = parseHeader(fixResp, if (isProxyFix) "Proxy-Authenticate" else "WWW-Authenticate")
+                                if (fixChallenge != null) {
+                                    val fixAuthVal = buildDigestHeader(
+                                        challenge = fixChallenge,
+                                        username = user,
+                                        password = account.password,
+                                        method = "REGISTER",
+                                        uri = uri
+                                    )
+                                    val fixAuthReq = buildRegisterRequest(
+                                        uri = uri,
+                                        user = user,
+                                        domain = domain,
+                                        callId = callId,
+                                        tag = tag,
+                                        cseq = regCSeq.incrementAndGet(),
+                                        expires = expires,
+                                        transport = tr,
+                                        authHeaderName = if (isProxyFix) "Proxy-Authorization" else "Authorization",
+                                        authHeaderValue = fixAuthVal,
+                                        contactParams = pushContactParams
+                                    )
+                                    sendRaw(fixAuthReq, remote, account.port, tr)
+                                    awaitResponseWithRetransmit(callId, fixAuthReq, remote, account.port, tr, 3500L)?.message?.let {
+                                        resp = it
+                                        updateLocalHintFromVia(it)
+                                        code = parseStatusCode(it)
+                                    }
+                                }
+                            } else if (fixCode in 200..299) {
+                                resp = fixResp
+                                code = fixCode
+                            }
+                        }
                     }
 
                     val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -1043,6 +1273,7 @@ class SipEngine {
                         )
                     }
                 }.getOrElse { e ->
+                    cachedRemoteAddress = null
                     SipRegistrationResult(
                         success = false,
                         message = if (tr == "TCP") {
@@ -1054,7 +1285,7 @@ class SipEngine {
                     )
                 }
             } finally {
-                if (callId.isNotEmpty()) responseQueues.remove(normalizeCallId(callId))
+                cleanupResponseWaiter(callId)
             }
         }
 
@@ -1070,7 +1301,7 @@ class SipEngine {
                 ensureTransport(tr, account.domain, account.port)
                 val domain = account.domain.trim()
                 val user = account.username.trim()
-                val remote = InetAddress.getByName(domain)
+                val remote = resolveRemoteAddress(domain)
                 if (regAccountId != account.id || regCallId.isBlank()) {
                     regAccountId = account.id
                     regCallId = "${UUID.randomUUID()}@$localIpCache"
@@ -1079,7 +1310,7 @@ class SipEngine {
                 }
                 callId = regCallId
                 val tag = regTag
-                responseQueues[normalizeCallId(callId)] = ConcurrentLinkedQueue()
+                registerResponseWaiter(normalizeCallId(callId))
                 val uri = if (account.port != 5060) "sip:$domain:${account.port}" else "sip:$domain"
 
                 var req = buildRegisterRequest(
@@ -1135,7 +1366,7 @@ class SipEngine {
                 SipRegistrationResult(success = true, message = "Switched off", resolvedTransport = tr)
             }
         } finally {
-            if (callId.isNotEmpty()) responseQueues.remove(normalizeCallId(callId))
+            cleanupResponseWaiter(callId)
         }
     }
 
@@ -1158,7 +1389,7 @@ class SipEngine {
                 ensureTransport(tr, account.domain, account.port)
                 val domain = account.domain.trim()
                 val user = account.username.trim()
-                val remote = InetAddress.getByName(domain)
+                val remote = resolveRemoteAddress(domain)
 
                 val rawDest = destination.trim().removePrefix("sip:")
                 val cleanDest = if (rawDest.contains("@")) {
@@ -1172,7 +1403,7 @@ class SipEngine {
                 val callerUri = "sip:$user@$domain"
 
                 callId = "${UUID.randomUUID()}@$localIpCache"
-                responseQueues[normalizeCallId(callId)] = ConcurrentLinkedQueue()
+                registerResponseWaiter(normalizeCallId(callId))
                 val fromTag = UUID.randomUUID().toString().take(8)
                 val firstBranch = newBranch()
 
@@ -1355,7 +1586,7 @@ class SipEngine {
                 val norm = normalizeCallId(callId)
                 // Only remove when no active cancel coroutine owns it (sendCancel cleans up on completion)
                 if (!cancelledCallIds.containsKey(norm)) {
-                    responseQueues.remove(norm)
+                    cleanupResponseWaiter(norm)
                 }
             }
         }
@@ -1382,7 +1613,8 @@ class SipEngine {
         if (!dialog.cancelInFlight.compareAndSet(false, true)) return@withContext
 
         try {
-            val queue = responseQueues.getOrPut(normId) { ConcurrentLinkedQueue() }
+            val queue = registerResponseWaiter(normId)
+            val signal = responseSignals[normId]
             var gotCancelOk = false
             var gotInviteFinal = false
             val start = System.currentTimeMillis()
@@ -1441,12 +1673,16 @@ class SipEngine {
                     trace("TX CANCEL #$nextRetryIdx cseq=${dialog.lastCSeq.get()} (id=${shortId(dialog.callId)})")
                 }
                 if (!handledAny) {
-                    if (!pumpOnce()) delay(20L)
+                    if (readerJob?.isActive == true && signal != null) {
+                        withTimeoutOrNull(120L) { signal.receive() }
+                    } else if (!pumpOnce()) {
+                        delay(15L)
+                    }
                 }
             }
         } finally {
             dialog.cancelInFlight.set(false)
-            responseQueues.remove(normId)
+            cleanupResponseWaiter(normId)
         }
     }
 
@@ -1454,7 +1690,8 @@ class SipEngine {
         runCatching {
             dialog.terminated.set(true)
             val normId = normalizeCallId(dialog.callId)
-            val queue = responseQueues.getOrPut(normId) { ConcurrentLinkedQueue() }
+            val queue = registerResponseWaiter(normId)
+            val signal = responseSignals[normId]
             val maxAttempts = if (dialog.transport == "TCP") 1 else 4
             val delays = longArrayOf(180L, 400L, 750L)
             var byeCSeq = 0
@@ -1476,13 +1713,16 @@ class SipEngine {
                             trace("RX $code BYE (id=${shortId(dialog.callId)})")
                             break
                         }
-                    } else {
-                        if (!pumpOnce()) delay(25L)
+                    } else if (readerJob?.isActive == true && signal != null) {
+                        val rem = (waitUntil - System.currentTimeMillis()).coerceAtLeast(1L)
+                        withTimeoutOrNull(minOf(rem, 120L)) { signal.receive() }
+                    } else if (!pumpOnce()) {
+                        delay(15L)
                     }
                 }
                 if (gotByeOk) break
             }
-            responseQueues.remove(normId)
+            cleanupResponseWaiter(normId)
         }
         Unit
     }
@@ -1572,6 +1812,9 @@ class SipEngine {
     suspend fun pollIncomingSipEvent(): SipIncomingEvent? = withContext(Dispatchers.IO) {
         var queued = incomingRequestQueue.poll()
         if (queued == null) {
+            if (hasOpenSocket() && readerJob?.isActive != true) {
+                startReaderLoop()
+            }
             if (readerJob?.isActive != true) {
                 pumpOnce()
                 queued = incomingRequestQueue.poll()
@@ -2229,6 +2472,8 @@ class SipEngine {
         needsReconnect.set(false)
         resetRegistrationIdentity()
         responseQueues.clear()
+        responseSignals.values.forEach { runCatching { it.close() } }
+        responseSignals.clear()
         incomingRequestQueue.clear()
         activeIncomingToTags.clear()
         activeIncomingInvites.clear()

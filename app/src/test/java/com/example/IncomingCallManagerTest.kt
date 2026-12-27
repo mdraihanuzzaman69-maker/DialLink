@@ -326,4 +326,81 @@ class IncomingCallManagerTest {
                 perms.contains(android.Manifest.permission.SYSTEM_ALERT_WINDOW)
         )
     }
+
+    @Test
+    fun registerImmediatelyUpdatesContactWhenViaRevealsPublicNatPort() = runBlocking {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val engine = com.example.sip.SipEngine()
+        val account = SipAccountEntity(
+            id = 205L,
+            label = "NatTest",
+            username = "1001",
+            domain = "127.0.0.1",
+            port = serverSock.localPort,
+            password = "secret",
+            transport = "UDP",
+            isActive = true
+        )
+
+        try {
+            val regJob = async(Dispatchers.IO) { engine.register(account, expires = 120) }
+
+            val firstPkt = recvUdp(serverSock, 3000)
+            val firstReq = pktText(firstPkt)
+            assertTrue("Expected initial REGISTER", firstReq.startsWith("REGISTER "))
+            val okWithNat = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(firstReq, "Via")};received=198.51.100.7;rport=55432\r\n")
+                append("From: ${headerValue(firstReq, "From")}\r\n")
+                append("To: ${headerValue(firstReq, "To")};tag=nat1\r\n")
+                append("Call-ID: ${headerValue(firstReq, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(firstReq, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, okWithNat, firstPkt.address, firstPkt.port)
+
+            // Engine must immediately send a corrective REGISTER carrying 198.51.100.7:55432 in Contact
+            val fixPkt = recvUdp(serverSock, 3000)
+            val fixReq = pktText(fixPkt)
+            assertTrue("Expected follow-up NAT-corrected REGISTER", fixReq.startsWith("REGISTER "))
+            val contact = headerValue(fixReq, "Contact")
+            assertTrue(
+                "Corrected REGISTER Contact must contain discovered public NAT IP:port (got: $contact)",
+                contact.contains("198.51.100.7:55432")
+            )
+            val fixOk = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(fixReq, "Via")};received=198.51.100.7;rport=55432\r\n")
+                append("From: ${headerValue(fixReq, "From")}\r\n")
+                append("To: ${headerValue(fixReq, "To")};tag=nat1\r\n")
+                append("Call-ID: ${headerValue(fixReq, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(fixReq, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, fixOk, fixPkt.address, fixPkt.port)
+            assertTrue("Registration should succeed after NAT correction", regJob.await().success)
+
+            // Now simulate NAT port remapping and verify probeNatBinding detects the shift
+            val probeJob = async(Dispatchers.IO) { engine.probeNatBinding(account) }
+            val optPkt = recvUdp(serverSock, 3000)
+            val optReq = pktText(optPkt)
+            assertTrue("Expected OPTIONS NAT probe", optReq.startsWith("OPTIONS "))
+            val optOk = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(optReq, "Via")};received=198.51.100.7;rport=55999\r\n")
+                append("From: ${headerValue(optReq, "From")}\r\n")
+                append("To: ${headerValue(optReq, "To")};tag=opt1\r\n")
+                append("Call-ID: ${headerValue(optReq, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(optReq, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, optOk, optPkt.address, optPkt.port)
+            val probeRes = probeJob.await()
+            assertTrue("OPTIONS probe should succeed", probeRes.reachable)
+            assertTrue("OPTIONS probe must report natBindingChanged when rport shifts", probeRes.natBindingChanged)
+        } finally {
+            engine.close()
+            serverSock.close()
+        }
+    }
 }

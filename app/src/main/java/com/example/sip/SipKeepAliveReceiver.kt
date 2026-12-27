@@ -12,7 +12,7 @@ import androidx.core.content.ContextCompat
 /**
  * Keeps Dial Sip registered and reachable even when the app is swiped away, killed by OEM memory
  * savers, sleeping in Android Doze mode, or after a device reboot / app update.
- * Uses only normal install-time permissions and policy-compliant inexact idle alarms.
+ * Uses only normal install-time permissions and policy-compliant Doze-safe alarms.
  */
 class SipKeepAliveReceiver : BroadcastReceiver() {
     companion object {
@@ -21,10 +21,11 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
 
         private const val PREFS_NAME = "diallink_bg_prefs"
         private const val KEY_HAS_SIP_ACCOUNT = "has_sip_account"
+        private const val KEY_SWITCHED_OFF = "switched_off_mode"
         private const val REQ_KEEPALIVE_ALARM = 4201
         private const val REQ_RESTART_ALARM = 4202
-        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 55_000L // 55s (keeps mobile CGNAT UDP pinhole alive)
-        const val OPTIMIZED_HEARTBEAT_INTERVAL_MS = 2 * 60_000L // 2m fallback when battery is optimized
+        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000L // 30s (keeps mobile CGNAT UDP pinhole alive)
+        const val OPTIMIZED_HEARTBEAT_INTERVAL_MS = 60_000L // 60s fallback when battery is optimized
 
         fun setHasSipAccount(context: Context, hasAccount: Boolean) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -38,8 +39,20 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
                 .getBoolean(KEY_HAS_SIP_ACCOUNT, false)
         }
 
+        fun setSwitchedOff(context: Context, switchedOff: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SWITCHED_OFF, switchedOff)
+                .apply()
+        }
+
+        fun isSwitchedOff(context: Context): Boolean {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_SWITCHED_OFF, false)
+        }
+
         fun scheduleNextHeartbeat(context: Context, delayMs: Long? = null) {
-            if (!hasSipAccount(context)) {
+            if (!hasSipAccount(context) || isSwitchedOff(context)) {
                 cancelHeartbeat(context)
                 return
             }
@@ -50,7 +63,7 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
             }
             val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val pi = keepAlivePendingIntent(context)
-            val triggerAt = SystemClock.elapsedRealtime() + effectiveDelay.coerceAtLeast(30_000L)
+            val triggerAt = SystemClock.elapsedRealtime() + effectiveDelay.coerceAtLeast(25_000L)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
@@ -66,7 +79,7 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
         }
 
         fun scheduleServiceRestart(context: Context, delayMs: Long = 1_200L) {
-            if (!hasSipAccount(context)) return
+            if (!hasSipAccount(context) || isSwitchedOff(context)) return
             val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val intent = Intent(context, SipKeepAliveReceiver::class.java).apply {
                 action = ACTION_RESTART_SERVICE
@@ -115,14 +128,18 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
             action == ACTION_KEEPALIVE_TICK ||
             action == ACTION_RESTART_SERVICE
         if (!allowed) return
-        if (!hasSipAccount(context)) {
+        if (!hasSipAccount(context) || isSwitchedOff(context)) {
             cancelHeartbeat(context)
             return
         }
 
-        // Schedule next Doze-safe tick and refresh SIP registration directly WITHOUT starting a
-        // persistent foreground service so Dial Sip stays out of Android's "Active apps" list.
         scheduleNextHeartbeat(context)
+        runCatching {
+            val svcIntent = Intent(context.applicationContext, SipForegroundService::class.java).apply {
+                this.action = SipForegroundService.ACTION_START
+            }
+            ContextCompat.startForegroundService(context.applicationContext, svcIntent)
+        }
         val pendingResult = goAsync()
         val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val wakeLock = runCatching {

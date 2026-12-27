@@ -160,7 +160,10 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var autoRedialAttempted: Boolean = false
     @Volatile
     private var lastSwappedCallId: String? = null
+    @Volatile
     private var registeredAccount: SipAccountEntity? = null
+    @Volatile
+    private var cachedActiveAccount: SipAccountEntity? = null
     private var currentCallStartedAt: Long = 0L
     private val resolvedTransports = java.util.concurrent.ConcurrentHashMap<Long, String>()
     private val lastNegotiatedCodecs = java.util.concurrent.ConcurrentHashMap<Long, String>()
@@ -209,12 +212,18 @@ class SipCallManager private constructor(private val appContext: Context) {
                 val initial = prefsRepo.preferences.first()
                 applyLowDataPreference(initial.lowData2gMode)
                 isSwitchedOffMode = initial.switchedOffMode
+                SipKeepAliveReceiver.setSwitchedOff(appContext, initial.switchedOffMode)
                 if (isSwitchedOffMode) {
                     _serviceStatus.value = "Switched off • Offline mode"
                 }
             }
         }
         sipEngine.onSipTrace = { line -> appendSipTrace(line) }
+        sipEngine.onTransportDisconnected = {
+            if (isNetworkAvailable && !isSwitchedOffMode && !hasActiveOrPendingCall()) {
+                scheduleNetworkReregister("Socket dropped", delayMs = 300L)
+            }
+        }
         sipEngine.registerContactParamsProvider = { SipPushManager.buildRfc8599ContactParams(appContext) }
         SipPushManager.ensureLoaded(appContext)
         SipPushManager.refreshToken(appContext) { token -> onFcmTokenUpdated(token) }
@@ -353,9 +362,14 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     fun setSwitchedOffMode(enabled: Boolean) {
         isSwitchedOffMode = enabled
+        SipKeepAliveReceiver.setSwitchedOff(appContext, enabled)
         scope.launch {
             prefsRepo.setSwitchedOffMode(enabled)
             if (enabled) {
+                SipKeepAliveReceiver.cancelHeartbeat(appContext)
+                if (!isCallInProgress()) {
+                    stopCallForegroundService()
+                }
                 val acc = registeredAccount ?: repository.accounts.first().let { list ->
                     list.firstOrNull { it.isActive } ?: list.firstOrNull()
                 }
@@ -370,6 +384,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                 _serviceStatus.value = "Switched off • Offline mode"
                 _snackbarMessage.tryEmit("Switched off mode ON")
             } else {
+                SipKeepAliveReceiver.scheduleNextHeartbeat(appContext)
+                startStandbyForegroundService()
                 _snackbarMessage.tryEmit("Switched off mode OFF — reconnecting…")
                 ensureActiveAccountListening(forceReregister = true)
             }
@@ -494,9 +510,12 @@ class SipCallManager private constructor(private val appContext: Context) {
         return hasActiveOrPendingCall() || (phase != CallPhase.IDLE && phase != CallPhase.ENDING && phase != CallPhase.FAILED)
     }
 
+    fun shouldRunBackgroundService(): Boolean =
+        !isSwitchedOffMode && SipKeepAliveReceiver.hasSipAccount(appContext)
+
     /**
      * Called by SipKeepAliveReceiver on Doze-safe AlarmManager ticks so SIP registration & NAT
-     * bindings stay fresh WITHOUT running a permanent foreground service in "Active apps".
+     * bindings stay fresh even across Doze sleep or aggressive OEM memory savers.
      */
     fun performBackgroundHeartbeat(onComplete: (() -> Unit)? = null) {
         scope.launch {
@@ -509,9 +528,13 @@ class SipCallManager private constructor(private val appContext: Context) {
                     SipKeepAliveReceiver.cancelHeartbeat(appContext)
                     return@launch
                 }
+                cachedActiveAccount = active
                 SipKeepAliveReceiver.setHasSipAccount(appContext, true)
-                if (isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode) {
-                    isSwitchedOffMode = true
+                val switchedOff = isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode
+                isSwitchedOffMode = switchedOff
+                SipKeepAliveReceiver.setSwitchedOff(appContext, switchedOff)
+                if (switchedOff) {
+                    SipKeepAliveReceiver.cancelHeartbeat(appContext)
                     _serviceStatus.value = "Switched off • Offline mode"
                     return@launch
                 }
@@ -526,9 +549,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
                 val reg = registeredAccount ?: active
                 val now = System.currentTimeMillis()
-                // Force a lightweight REGISTER every heartbeat (>45s) so BOTH the mobile carrier CGNAT
-                // pinhole AND the amarip.net registrar binding stay fresh across Doze sleep windows.
-                val refreshAgeMs = if (isLowBandwidthMode) 75_000L else 45_000L
+                val refreshAgeMs = if (isLowBandwidthMode) 55_000L else 35_000L
                 val needsFullReg = sipEngine.needsReconnect.get() ||
                     !_serviceStatus.value.startsWith("Online") ||
                     (now - lastHeartbeatRegisterMs) > refreshAgeMs ||
@@ -537,10 +558,15 @@ class SipCallManager private constructor(private val appContext: Context) {
                     appendSipTrace("HEARTBEAT re-REGISTER ($networkTierLabel)")
                     registerAccount(active, silent = true)
                 } else {
-                    val ok = sipEngine.sendNatKeepAlive(reg)
-                    if (!ok) {
-                        appendSipTrace("HEARTBEAT FAIL -> re-REGISTER")
+                    val probe = sipEngine.probeNatBinding(reg)
+                    if (!probe.reachable || probe.natBindingChanged) {
+                        appendSipTrace(
+                            if (probe.natBindingChanged) "HEARTBEAT NAT shift -> re-REGISTER"
+                            else "HEARTBEAT FAIL -> re-REGISTER"
+                        )
                         registerAccount(active, silent = true)
+                    } else {
+                        startBackgroundLoops(reg)
                     }
                 }
             } finally {
@@ -756,14 +782,33 @@ class SipCallManager private constructor(private val appContext: Context) {
             stopCallForegroundService()
             return
         }
+        if (isSwitchedOffMode) {
+            SipKeepAliveReceiver.setSwitchedOff(appContext, true)
+            SipKeepAliveReceiver.cancelHeartbeat(appContext)
+            if (!isCallInProgress()) {
+                stopCallForegroundService()
+            }
+            ensureActiveAccountListening()
+            return
+        }
+        SipKeepAliveReceiver.setSwitchedOff(appContext, false)
         SipKeepAliveReceiver.scheduleNextHeartbeat(appContext)
-        // Do NOT keep SipForegroundService permanently running while idle (prevents appearing in
-        // Android's "Active apps" list). Instead, run the in-process listener + AlarmManager ticks
-        // and only start the foreground phoneCall service while a call is actually ringing/active.
+        // Keep the discreet phoneCall foreground service running in standby whenever an active
+        // SIP account is online so Android / OEM cached-app freezers cannot suspend our SIP socket.
         if (!isCallInProgress()) {
-            stopCallForegroundService()
+            startStandbyForegroundService()
         }
         ensureActiveAccountListening()
+    }
+
+    private fun startStandbyForegroundService() {
+        if (!shouldRunBackgroundService()) return
+        runCatching {
+            val intent = Intent(appContext, SipForegroundService::class.java).apply {
+                action = SipForegroundService.ACTION_START
+            }
+            androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+        }
     }
 
     private fun startCallForegroundService() {
@@ -795,13 +840,16 @@ class SipCallManager private constructor(private val appContext: Context) {
                 _serviceStatus.value = "No SIP account configured"
                 return@launch
             }
+            cachedActiveAccount = active
             if (isSwitchedOffMode || prefsRepo.preferences.first().switchedOffMode) {
                 isSwitchedOffMode = true
+                SipKeepAliveReceiver.setSwitchedOff(appContext, true)
                 registeredAccount = active
                 _serviceStatus.value = "Switched off • Offline mode"
                 startBackgroundLoops(active)
                 return@launch
             }
+            SipKeepAliveReceiver.setSwitchedOff(appContext, false)
             val currentReg = registeredAccount
             val expectedTransport = resolvedTransports[active.id]
                 ?: if (active.transport.equals("AUTO", ignoreCase = true)) null else active.transport
@@ -815,7 +863,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 currentReg.port != active.port ||
                 transportChanged ||
                 currentReg.username != active.username ||
-                !sipEngine.isRecentlyRegistered(active.id, expectedTransport, maxAgeMs = 65_000L)
+                !sipEngine.isRecentlyRegistered(active.id, expectedTransport, maxAgeMs = 45_000L)
             ) {
                 registerAccount(active, silent = true)
             } else {
@@ -852,7 +900,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         _serviceStatus.value = "Connecting to ${account.label}…"
 
         refreshNetworkQuality()
-        val regExpires = if (isLowBandwidthMode) 360 else 300
+        val regExpires = if (isLowBandwidthMode) 180 else 120
         val candidates = sipEngine.resolveTransportCandidates(account.transport, resolvedTransports[account.id])
         var workingAcc = account.copy(transport = candidates.first())
         var result = sipEngine.register(workingAcc, expires = regExpires)
@@ -903,9 +951,13 @@ class SipCallManager private constructor(private val appContext: Context) {
             registeredAt = if (result.success) System.currentTimeMillis() else account.lastRegisteredAt
         )
         registeredAccount = account.copy(transport = usedTransport)
+        cachedActiveAccount = registeredAccount
         if (result.success) {
             val modeTag = if (isAutoTransport) "Auto: $usedTransport" else usedTransport
             _serviceStatus.value = formatOnlineStatus(account.label, modeTag)
+            if (isAppInForeground && !isCallInProgress() && shouldRunBackgroundService()) {
+                startStandbyForegroundService()
+            }
         } else {
             _serviceStatus.value = if (!isNetworkAvailable) {
                 "Offline • Waiting for network…"
@@ -1005,9 +1057,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         scope.launch {
             val all = repository.accounts.first()
             stopServiceLoops()
-            stopCallForegroundService()
+            SipKeepAliveReceiver.setHasSipAccount(appContext, false)
             SipKeepAliveReceiver.cancelHeartbeat(appContext)
+            stopCallForegroundService()
             registeredAccount = null
+            cachedActiveAccount = null
             withContext(Dispatchers.IO) {
                 all.forEach { runCatching { sipEngine.unregister(it) } }
                 sipEngine.close()
@@ -1027,24 +1081,25 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     private fun startBackgroundLoops(account: SipAccountEntity) {
         registeredAccount = account
+        cachedActiveAccount = account
         if (keepAliveJob?.isActive != true) {
             keepAliveJob = scope.launch {
                 var ticks = 0
-                var reconnectBackoffSec = 3L
+                var reconnectBackoffSec = 2L
                 while (isActive) {
                     val waitMs = if (!isNetworkAvailable) {
                         5_000L
                     } else if (!_serviceStatus.value.startsWith("Online") && !_serviceStatus.value.startsWith("Auth failed")) {
-                        (reconnectBackoffSec * 1000L).coerceAtMost(30_000L)
+                        (reconnectBackoffSec * 1000L).coerceAtMost(20_000L)
                     } else if (isLowBandwidthMode) {
-                        15_000L
+                        14_000L
                     } else {
                         10_000L
                     }
                     delay(waitMs)
                     ticks++
                     refreshNetworkQuality()
-                    val acc = registeredAccount ?: continue
+                    val acc = registeredAccount ?: cachedActiveAccount ?: continue
                     val currentPhase = _activeCall.value.phase
                     val hasLiveCall = hasActiveOrPendingCall()
                     if (isSwitchedOffMode) {
@@ -1058,42 +1113,59 @@ class SipCallManager private constructor(private val appContext: Context) {
                     ) {
                         if (!isNetworkAvailable) {
                             _serviceStatus.value = "Offline • Waiting for network…"
-                            reconnectBackoffSec = 3L
+                            reconnectBackoffSec = 2L
                             continue
                         }
-                        val isOnline = _serviceStatus.value.startsWith("Online") && !sipEngine.needsReconnect.get()
+                        val isOnline = _serviceStatus.value.startsWith("Online") &&
+                            !sipEngine.needsReconnect.get() &&
+                            sipEngine.hasOpenSocket()
                         if (!isOnline) {
                             val isAuthFail = _serviceStatus.value.startsWith("Auth failed")
                             if (!isAuthFail || ticks % 8 == 0) {
                                 val retryRes = registerAccount(acc, silent = true)
                                 reconnectBackoffSec = if (retryRes.success) {
-                                    3L
+                                    2L
                                 } else {
-                                    (reconnectBackoffSec * 2L).coerceAtMost(30L)
+                                    (reconnectBackoffSec * 2L).coerceAtMost(20L)
                                 }
                             }
                         } else {
-                            reconnectBackoffSec = 3L
-                            val refreshTicks = if (isLowBandwidthMode) 4 else 4 // ~60s on 2G, ~40s on Wi-Fi/4G
-                            if (ticks % refreshTicks == 0) {
-                                val regExpires = if (isLowBandwidthMode) 360 else 300
-                                val r = sipEngine.register(acc, expires = regExpires)
-                                if (!r.success) {
-                                    val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc
-                                    registerAccount(dbAcc, silent = true)
-                                } else {
-                                    lastHeartbeatRegisterMs = System.currentTimeMillis()
-                                    resolvedTransports[acc.id] = r.resolvedTransport.ifBlank { acc.transport }
-                                    val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id }
-                                    val isAuto = dbAcc?.transport.equals("AUTO", ignoreCase = true)
-                                    val modeTag = if (isAuto) "Auto: ${acc.transport}" else acc.transport
-                                    _serviceStatus.value = formatOnlineStatus(acc.label, modeTag)
+                            reconnectBackoffSec = 2L
+                            when {
+                                // Every ~40s (or ~56s on 2G): refresh SIP REGISTER binding
+                                ticks % 4 == 0 -> {
+                                    val regExpires = if (isLowBandwidthMode) 180 else 120
+                                    val r = sipEngine.register(acc, expires = regExpires)
+                                    if (!r.success) {
+                                        val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc
+                                        registerAccount(dbAcc, silent = true)
+                                    } else {
+                                        lastHeartbeatRegisterMs = System.currentTimeMillis()
+                                        resolvedTransports[acc.id] = r.resolvedTransport.ifBlank { acc.transport }
+                                        val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id }
+                                        val isAuto = dbAcc?.transport.equals("AUTO", ignoreCase = true)
+                                        val modeTag = if (isAuto) "Auto: ${acc.transport}" else acc.transport
+                                        _serviceStatus.value = formatOnlineStatus(acc.label, modeTag)
+                                    }
                                 }
-                            } else {
-                                val ok = sipEngine.sendNatKeepAlive(acc)
-                                if (!ok) {
-                                    appendSipTrace("KEEPALIVE FAIL -> re-REGISTER")
-                                    registerAccount(acc, silent = true)
+                                // Every ~20s (or ~28s on 2G): bidirectional OPTIONS probe detects dead paths & NAT rport shifts immediately
+                                ticks % 4 == 2 -> {
+                                    val probe = sipEngine.probeNatBinding(acc)
+                                    if (!probe.reachable || probe.natBindingChanged) {
+                                        appendSipTrace(
+                                            if (probe.natBindingChanged) "NAT rport shifted -> re-REGISTER"
+                                            else "PROBE FAIL -> re-REGISTER"
+                                        )
+                                        registerAccount(acc, silent = true)
+                                    }
+                                }
+                                // Every 10s / 30s: lightweight CRLF NAT pinhole keepalive
+                                else -> {
+                                    val ok = sipEngine.sendNatKeepAlive(acc)
+                                    if (!ok) {
+                                        appendSipTrace("KEEPALIVE FAIL -> re-REGISTER")
+                                        registerAccount(acc, silent = true)
+                                    }
                                 }
                             }
                         }
@@ -1105,8 +1177,8 @@ class SipCallManager private constructor(private val appContext: Context) {
             incomingListenJob = scope.launch {
                 while (isActive) {
                     try {
-                        val acc = registeredAccount
-                        if (acc != null) {
+                        val acc = registeredAccount ?: cachedActiveAccount
+                        if (acc != null && (sipEngine.hasOpenSocket() || !sipEngine.isIncomingQueueEmpty())) {
                             val event = sipEngine.pollIncomingSipEvent()
                             when (event) {
                                 is SipIncomingEvent.Invite -> {
@@ -1246,7 +1318,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                                 null -> Unit
                             }
                         } else {
-                            delay(500L)
+                            delay(250L)
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e

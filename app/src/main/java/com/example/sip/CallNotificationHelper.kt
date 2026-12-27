@@ -370,6 +370,7 @@ class CallNotificationHelper(private val context: Context) {
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(activityPendingIntent(requestCode = 5))

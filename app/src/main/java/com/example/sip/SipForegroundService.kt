@@ -1,6 +1,7 @@
 package com.example.sip
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -17,10 +18,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Call-only foreground service (phoneCall type).
- * Runs ONLY while an incoming call is ringing or an active/outgoing call is in progress,
- * and stops immediately when the call ends so Dial Sip does NOT appear in Android's
- * system "Active apps" panel when idle.
+ * Persistent phoneCall foreground service that keeps the SIP socket reader and NAT keepalive alive
+ * while an active SIP account is online (without holding WakeLock/WifiLock when idle), and
+ * acquires CPU + low-latency Wi-Fi locks when ringing or in an active call.
  */
 class SipForegroundService : Service() {
     companion object {
@@ -39,6 +39,7 @@ class SipForegroundService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var isForegroundStarted = false
     private var sawNonIdleCall = false
+    private var lastNotificationStatus: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -47,9 +48,15 @@ class SipForegroundService : Service() {
             callManager.activeCall.collectLatest { state ->
                 if (state.phase != com.example.viewmodel.CallPhase.IDLE) {
                     sawNonIdleCall = true
-                } else if (isForegroundStarted && sawNonIdleCall && !callManager.isCallInProgress()) {
+                    ensureForeground(state.statusText.ifBlank { "Call in progress" })
+                } else if (sawNonIdleCall && !callManager.isCallInProgress()) {
                     sawNonIdleCall = false
-                    stopCallForegroundAndExit()
+                    releaseLocks()
+                    if (callManager.shouldRunBackgroundService()) {
+                        ensureForeground(standbyStatusText())
+                    } else {
+                        stopCallForegroundAndExit()
+                    }
                 }
             }
         }
@@ -59,16 +66,36 @@ class SipForegroundService : Service() {
         when (intent?.action) {
             ACTION_DECLINE_CALL -> {
                 callManager.declineIncomingCall()
+                releaseLocks()
+                if (callManager.shouldRunBackgroundService()) {
+                    ensureForeground(standbyStatusText())
+                    return START_STICKY
+                }
                 stopCallForegroundAndExit()
                 return START_NOT_STICKY
             }
             ACTION_HANGUP_CALL -> {
                 callManager.endActiveCall()
+                releaseLocks()
+                if (callManager.shouldRunBackgroundService()) {
+                    ensureForeground(standbyStatusText())
+                    return START_STICKY
+                }
                 stopCallForegroundAndExit()
                 return START_NOT_STICKY
             }
-            ACTION_STOP, ACTION_STOP_CALL -> {
+            ACTION_STOP -> {
                 sawNonIdleCall = false
+                stopCallForegroundAndExit()
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_CALL -> {
+                sawNonIdleCall = false
+                releaseLocks()
+                if (callManager.shouldRunBackgroundService()) {
+                    ensureForeground(standbyStatusText())
+                    return START_STICKY
+                }
                 stopCallForegroundAndExit()
                 return START_NOT_STICKY
             }
@@ -77,38 +104,63 @@ class SipForegroundService : Service() {
                     sawNonIdleCall = true
                 }
                 acquireLocks()
-                ensureForeground()
-                return START_NOT_STICKY
+                ensureForeground(callManager.activeCall.value.statusText.ifBlank { "Call in progress" })
+                return START_STICKY
             }
             ACTION_KEEPALIVE_TICK -> {
-                // Lightweight one-shot heartbeat without keeping a permanent foreground service alive
                 val wake = pulseWakeLock(12_000L)
+                if (callManager.shouldRunBackgroundService() || callManager.isCallInProgress()) {
+                    val status = if (callManager.isCallInProgress()) {
+                        callManager.activeCall.value.statusText.ifBlank { "Call in progress" }
+                    } else {
+                        standbyStatusText()
+                    }
+                    ensureForeground(status)
+                }
                 callManager.performBackgroundHeartbeat {
                     runCatching { if (wake?.isHeld == true) wake.release() }
-                    if (!callManager.isCallInProgress()) {
+                    if (!callManager.isCallInProgress() && !callManager.shouldRunBackgroundService()) {
                         stopCallForegroundAndExit()
                     }
                 }
                 SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
-                return START_NOT_STICKY
+                return if (callManager.shouldRunBackgroundService() || callManager.isCallInProgress()) {
+                    START_STICKY
+                } else {
+                    START_NOT_STICKY
+                }
             }
             else -> {
-                // Only stay foreground if a call is actually in progress
                 if (callManager.isCallInProgress()) {
                     acquireLocks()
-                    ensureForeground()
-                } else {
+                    ensureForeground(callManager.activeCall.value.statusText.ifBlank { "Call in progress" })
+                    return START_STICKY
+                } else if (callManager.shouldRunBackgroundService()) {
+                    releaseLocks()
+                    ensureForeground(standbyStatusText())
                     callManager.ensureActiveAccountListening()
                     SipKeepAliveReceiver.scheduleNextHeartbeat(applicationContext)
+                    return START_STICKY
+                } else {
                     stopCallForegroundAndExit()
+                    return START_NOT_STICKY
                 }
-                return START_NOT_STICKY
             }
+        }
+    }
+
+    private fun standbyStatusText(): String {
+        val status = callManager.serviceStatus.value
+        return when {
+            status.startsWith("Online") -> "Connected • Ready for incoming calls"
+            status.startsWith("Offline") -> "Waiting for network…"
+            else -> "SIP standby • Ready for calls"
         }
     }
 
     private fun stopCallForegroundAndExit() {
         releaseLocks()
+        lastNotificationStatus = ""
         if (isForegroundStarted) {
             isForegroundStarted = false
             runCatching {
@@ -133,10 +185,20 @@ class SipForegroundService : Service() {
         }.getOrNull()
     }
 
-    private fun ensureForeground() {
-        if (isForegroundStarted) return
-        val status = callManager.activeCall.value.statusText.ifBlank { "Call in progress" }
-        val notification = callManager.notificationHelper.buildServiceNotification(status)
+    private fun ensureForeground(statusText: String) {
+        val cleanStatus = statusText.ifBlank { "Ready for calls" }
+        val notification = callManager.notificationHelper.buildServiceNotification(cleanStatus)
+        if (isForegroundStarted) {
+            if (cleanStatus != lastNotificationStatus) {
+                lastNotificationStatus = cleanStatus
+                runCatching {
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm?.notify(CallNotificationHelper.SERVICE_NOTIFICATION_ID, notification)
+                }
+            }
+            return
+        }
+        lastNotificationStatus = cleanStatus
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -192,10 +254,20 @@ class SipForegroundService : Service() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (::callManager.isInitialized && callManager.shouldRunBackgroundService()) {
+            SipKeepAliveReceiver.scheduleServiceRestart(applicationContext, 600L)
+        }
+    }
+
     override fun onDestroy() {
         releaseLocks()
         isForegroundStarted = false
         serviceScope.cancel()
+        if (::callManager.isInitialized && callManager.shouldRunBackgroundService()) {
+            SipKeepAliveReceiver.scheduleServiceRestart(applicationContext, 1_000L)
+        }
         super.onDestroy()
     }
 
