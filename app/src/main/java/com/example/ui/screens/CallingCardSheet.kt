@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,12 +25,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,7 +58,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.CallingCard
 import com.example.data.local.CallingCardCodec
 import com.example.data.local.CallingCardThemes
-import com.example.ui.components.ContactAvatar
+import com.example.ui.components.CallingCardImageHelper
+import com.example.ui.components.CallingCardPhotoAvatar
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MissedRed
 import com.example.ui.theme.PlusJakartaSansFamily
@@ -68,6 +75,7 @@ fun CallingCardSheet(
     onSave: (CallingCard) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     var displayName by remember(cardKey) {
         mutableStateOf(existingCard?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName)
     }
@@ -79,6 +87,18 @@ fun CallingCardSheet(
     }
     var fontStyle by remember(cardKey) {
         mutableIntStateOf(existingCard?.fontStyle ?: 0)
+    }
+    var photoUri by remember(cardKey) {
+        mutableStateOf(existingCard?.photoUri.orEmpty())
+    }
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { picked ->
+        if (picked != null) {
+            CallingCardImageHelper.copyPickedPhotoToInternal(context, picked)?.let { path ->
+                photoUri = path
+            }
+        }
     }
 
     val previewTheme = CallingCardThemes.getOrElse(themeId) { CallingCardThemes.first() }
@@ -154,8 +174,9 @@ fun CallingCardSheet(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    ContactAvatar(
-                        name = displayName.ifBlank { "D" },
+                    CallingCardPhotoAvatar(
+                        photoPath = photoUri,
+                        fallbackName = displayName.ifBlank { "D" },
                         size = 56.dp
                     )
                     Spacer(Modifier.weight(1f))
@@ -264,6 +285,29 @@ fun CallingCardSheet(
             }
 
             Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = CircleShape
+                ) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (photoUri.isBlank()) "Choose photo" else "Change photo")
+                }
+                if (photoUri.isNotBlank()) {
+                    TextButton(onClick = { photoUri = "" }) {
+                        Text("Remove photo", color = MissedRed)
+                    }
+                }
+            }
+
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -288,7 +332,8 @@ fun CallingCardSheet(
                                 displayName = displayName.trim().ifBlank { defaultDisplayName },
                                 subtitle = subtitle.trim(),
                                 themeId = themeId,
-                                fontStyle = fontStyle
+                                fontStyle = fontStyle,
+                                photoUri = photoUri
                             )
                         )
                         onDismiss()

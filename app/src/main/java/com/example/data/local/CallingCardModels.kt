@@ -32,7 +32,8 @@ data class CallingCard(
     val displayName: String,
     val subtitle: String = "",
     val themeId: Int = 0,
-    val fontStyle: Int = 0 // 0 = Clean Sans, 1 = Bold Display, 2 = Mono
+    val fontStyle: Int = 0, // 0 = Clean Sans, 1 = Bold Display, 2 = Mono
+    val photoUri: String = ""
 ) {
     val theme: CallingCardTheme
         get() = CallingCardThemes.getOrElse(themeId) { CallingCardThemes.first() }
@@ -57,6 +58,7 @@ object CallingCardCodec {
                 .put("s", card.subtitle)
                 .put("t", card.themeId)
                 .put("f", card.fontStyle)
+                .put("p", card.photoUri)
             arr.put(obj)
         }
         return arr.toString()
@@ -76,7 +78,8 @@ object CallingCardCodec {
                     displayName = obj.optString("n"),
                     subtitle = obj.optString("s"),
                     themeId = obj.optInt("t", 0).coerceIn(0, CallingCardThemes.lastIndex),
-                    fontStyle = obj.optInt("f", 0).coerceIn(0, 2)
+                    fontStyle = obj.optInt("f", 0).coerceIn(0, 2),
+                    photoUri = obj.optString("p")
                 )
             }
             result

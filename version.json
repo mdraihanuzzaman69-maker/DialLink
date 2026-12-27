@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 47,
-  "latestVersionName": "1.0.4",
-  "minSupportedVersionCode": 47,
+  "latestVersionCode": 48,
+  "latestVersionName": "1.0.5",
+  "minSupportedVersionCode": 48,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.4: Fixed incoming SIP calls so calls arrive and ring reliably in foreground, popup, and lock screen.",
+  "message": "Dial Sip v1.0.5: Complete Google Phone Settings, Calling Card photos, Flip To Silence, upgraded Recents & Contacts UI, and contact+number search.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

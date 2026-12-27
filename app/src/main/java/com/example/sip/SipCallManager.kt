@@ -13,9 +13,11 @@ import android.os.Build
 import android.os.PowerManager
 import com.example.MainActivity
 import com.example.data.DialLinkRepository
+import com.example.data.local.AppPreferences
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallTransportType
+import com.example.data.local.CallingCardCodec
 import com.example.data.local.DialLinkDatabase
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SipAccountEntity
@@ -72,6 +74,13 @@ class SipCallManager private constructor(private val appContext: Context) {
     val callerAnnouncer = CallerAnnouncer(appContext)
     val flashHelper = FlashAlertHelper(appContext)
     val popupOverlay = IncomingCallPopupOverlay(appContext)
+    private val flipToSilenceDetector = FlipToSilenceDetector(appContext)
+
+    private fun resolveIncomingRingtoneUri(prefs: AppPreferences, callerNumber: String): String? {
+        val key = CallingCardCodec.normalizeCardKey(callerNumber)
+        val perContact = prefs.contactRingtones[key]?.uri?.takeIf { it.isNotBlank() }
+        return perContact ?: prefs.customRingtoneUri.takeIf { it.isNotBlank() }
+    }
 
     private var activeDialog: SipCallDialog? = null
     @Volatile
@@ -229,6 +238,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                     popupOverlay.cancelForCall(pending.callId)
                 }
                 tonePlayer.stopAllCallTones()
+                flipToSilenceDetector.stop()
                 callerAnnouncer.stop()
                 flashHelper.stopFlashing()
                 popupOverlay.dismiss()
@@ -1357,8 +1367,19 @@ class SipCallManager private constructor(private val appContext: Context) {
         // Always drive looping ringtone & vibration via PhoneTonePlayer (even for unlocked heads-up banner)
         // so incoming CANCEL stops sound & vibration in <5ms with zero stuck SystemUI ringing!
         if (isInviteStillActive(invite.callId)) {
-            tonePlayer.startIncomingRingtone(vibrateEnabled = prefs.vibrateOnRing, callId = invite.callId)
+            tonePlayer.startIncomingRingtone(
+                vibrateEnabled = prefs.vibrateOnRing,
+                callId = invite.callId,
+                customRingtoneUri = resolveIncomingRingtoneUri(prefs, invite.callerNumber)
+            )
+            if (prefs.flipToSilenceEnabled) {
+                flipToSilenceDetector.start {
+                    tonePlayer.stopIncomingRingtone()
+                    flashHelper.stopFlashing()
+                }
+            }
         } else {
+            flipToSilenceDetector.stop()
             tonePlayer.cancelRingForCall(invite.callId)
             notificationHelper.cancelIncomingCallForId(invite.callId)
             popupOverlay.cancelForCall(invite.callId)
@@ -1485,9 +1506,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
         val targetCallId = pending.callId
         scope.launch {
-            val vibrate = prefsRepo.preferences.first().vibrateOnRing
+            val prefs = prefsRepo.preferences.first()
             if (isInviteStillActive(targetCallId)) {
-                tonePlayer.startIncomingRingtone(vibrateEnabled = vibrate, callId = targetCallId)
+                tonePlayer.startIncomingRingtone(
+                    vibrateEnabled = prefs.vibrateOnRing,
+                    callId = targetCallId,
+                    customRingtoneUri = resolveIncomingRingtoneUri(prefs, pending.callerNumber)
+                )
             }
         }
     }
@@ -1716,6 +1741,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         sipEngine.clearIncomingInvite(pending.callId)
         tonePlayer.cancelRingForCall(pending.callId)
         tonePlayer.stopAllCallTones()
+        flipToSilenceDetector.stop()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         popupOverlay.cancelForCall(pending.callId)
@@ -1989,6 +2015,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (current.phase == CallPhase.IDLE || current.phase == CallPhase.ENDING) return
         callTimerJob?.cancel()
         tonePlayer.stopAllCallTones()
+        flipToSilenceDetector.stop()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         notificationHelper.cancelActiveCallNotification()
@@ -2031,6 +2058,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         pendingIncomingInvite = null
         currentCallIsIncoming = true
         tonePlayer.stopIncomingRingtone()
+        flipToSilenceDetector.stop()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         popupOverlay.dismiss()
@@ -2121,7 +2149,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                         remoteHost = remoteSdp.host,
                         remotePort = remoteSdp.port,
                         codec = remoteSdp.codec,
-                        hasMicPermission = hasMicPermission
+                        hasMicPermission = hasMicPermission,
+                        noiseReductionEnabled = prefs.noiseReductionEnabled,
+                        hearingAidsEnabled = prefs.hearingAidsEnabled
                     )
                 }
             }
@@ -2180,6 +2210,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             notificationHelper.cancelIncomingCallForId(invite.callId)
         }
         tonePlayer.stopAllCallTones()
+        flipToSilenceDetector.stop()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         popupOverlay.dismiss()
@@ -2347,6 +2378,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         remotePort = earlySdp.port,
                                         codec = earlySdp.codec,
                                         hasMicPermission = hasMicPermission,
+                                        noiseReductionEnabled = prefs.noiseReductionEnabled,
+                                        hearingAidsEnabled = prefs.hearingAidsEnabled,
                                         onFirstAudioPacket = { tonePlayer.stopRingback() }
                                     )
                                 }
@@ -2390,7 +2423,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     remoteHost = remoteSdp.host,
                                     remotePort = remoteSdp.port,
                                     codec = negotiatedCodec,
-                                    hasMicPermission = hasMicPermission
+                                    hasMicPermission = hasMicPermission,
+                                    noiseReductionEnabled = prefs.noiseReductionEnabled,
+                                    hearingAidsEnabled = prefs.hearingAidsEnabled
                                 )
                             }
                         }
@@ -2508,6 +2543,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         autoAnswerJob = null
         callTimerJob?.cancel()
         tonePlayer.stopAllCallTones()
+        flipToSilenceDetector.stop()
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         popupOverlay.dismiss()

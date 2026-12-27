@@ -5,17 +5,17 @@
     <string name="nav_recents">Home</string>
     <string name="nav_contacts">Contacts</string>
     <string name="nav_dialpad">Keypad</string>
-    <string name="nav_balances">Settings</string>
+    <string name="nav_balances">Profile</string>
 
     <!-- Recents -->
-    <string name="search_history_hint">Search contacts</string>
+    <string name="search_history_hint">Search contacts &amp; numbers</string>
     <string name="filter_all">All</string>
     <string name="filter_missed">Missed</string>
     <string name="filter_sip">SIP</string>
     <string name="filter_sim">SIM</string>
     <string name="filter_favorites">Favorites</string>
     <string name="action_clear_all">Clear all</string>
-    <string name="recents_hint">Tap for details • Long-press to delete</string>
+    <string name="recents_hint">Tap for actions • Long-press for call details</string>
     <string name="section_favorites">Favorites</string>
     <string name="section_today">Today</string>
     <string name="section_yesterday">Yesterday</string>
@@ -23,7 +23,7 @@
     <string name="empty_recents_subtitle">Start a crystal-clear SIP call or dial via SIM to see your call history here.</string>
 
     <!-- Contacts -->
-    <string name="search_contacts_hint">Search contacts…</string>
+    <string name="search_contacts_hint">Search contacts</string>
     <string name="contacts_favorite_note">Tap the star beside a name to add/remove a favorite in Dial Sip — phone contacts stay unchanged.</string>
     <string name="contacts_permission_title">Import phone contacts</string>
     <string name="contacts_permission_desc">Allow contacts access to view your phone book with one-tap SIP calling and local favorites.</string>

@@ -169,6 +169,8 @@ enum class AudioRoute(val label: String) {
         remotePort: Int,
         codec: SipCodec,
         hasMicPermission: Boolean,
+        noiseReductionEnabled: Boolean = true,
+        hearingAidsEnabled: Boolean = false,
         onFirstAudioPacket: (() -> Unit)? = null
     ) {
         if (isRunning.getAndSet(true)) return
@@ -179,6 +181,9 @@ enum class AudioRoute(val label: String) {
         configureVoipSocket(socket)
 
         prepareCommunicationMode(speakerPreferred, autoRouteBluetooth)
+        runCatching {
+            audioManager.setParameters(if (hearingAidsEnabled) "HACSetting=ON" else "HACSetting=OFF")
+        }
 
         // Tight low-latency AudioTrack buffer (40ms–60ms) + hardware low-latency path avoids deep-buffer voice delay
         val minBufTrack = AudioTrack.getMinBufferSize(
@@ -226,7 +231,7 @@ enum class AudioRoute(val label: String) {
                 )
                 if (rec.state == AudioRecord.STATE_INITIALIZED) {
                     audioRecord = rec
-                    attachVoiceEffects(rec.audioSessionId)
+                    attachVoiceEffects(rec.audioSessionId, noiseReductionEnabled)
                     rec.startRecording()
                 } else {
                     rec.release()
@@ -470,7 +475,7 @@ enum class AudioRoute(val label: String) {
         }
     }
 
-    private fun attachVoiceEffects(audioSessionId: Int) {
+    private fun attachVoiceEffects(audioSessionId: Int, noiseReductionEnabled: Boolean) {
         releaseVoiceEffects()
         runCatching {
             if (AcousticEchoCanceler.isAvailable()) {
@@ -479,10 +484,12 @@ enum class AudioRoute(val label: String) {
                 }
             }
         }
-        runCatching {
-            if (NoiseSuppressor.isAvailable()) {
-                noiseSuppressor = NoiseSuppressor.create(audioSessionId)?.apply {
-                    enabled = true
+        if (noiseReductionEnabled) {
+            runCatching {
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(audioSessionId)?.apply {
+                        enabled = true
+                    }
                 }
             }
         }

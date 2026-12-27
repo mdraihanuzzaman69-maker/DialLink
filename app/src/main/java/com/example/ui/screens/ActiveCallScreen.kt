@@ -99,6 +99,7 @@ private val GoogleAnswerGreen = Color(0xFF1A7F3C)
 fun ActiveCallScreen(
     callState: ActiveCallState,
     largeButtons: Boolean = false,
+    rttEnabled: Boolean = false,
     onToggleMute: () -> Unit,
     onToggleKeypad: () -> Unit,
     onToggleSpeaker: () -> Unit,
@@ -209,7 +210,11 @@ fun ActiveCallScreen(
                 }
             ) {
                 Text(
-                    text = "SIP • ${callState.transportLabel} (${callState.codecLabel}) • ${stringResource(R.string.status_unencrypted)}",
+                    text = buildString {
+                        append("SIP • ${callState.transportLabel} (${callState.codecLabel}) • ")
+                        append(stringResource(R.string.status_unencrypted))
+                        if (rttEnabled) append(" • RTT")
+                    },
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = if (callState.phase == CallPhase.FAILED) {

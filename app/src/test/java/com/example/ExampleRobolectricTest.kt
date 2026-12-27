@@ -2,6 +2,12 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppPreferences
+import com.example.data.local.CallingCard
+import com.example.data.local.CallingCardCodec
+import com.example.data.local.ThemeMode
+import com.example.viewmodel.HistoryFilter
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,5 +23,29 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertTrue("Expected non-blank app_name", appName.isNotBlank())
+    assertEquals("Profile", context.getString(R.string.nav_balances))
+  }
+
+  @Test
+  fun `calling card codec preserves photoUri and defaults`() {
+    val card = CallingCard(
+      key = CallingCardCodec.normalizeCardKey("+8801742685319"),
+      displayName = "Test Caller",
+      subtitle = "VIP",
+      themeId = 2,
+      fontStyle = 1,
+      photoUri = "/data/user/0/com.example/files/calling_cards/card_1.jpg"
+    )
+    val encoded = CallingCardCodec.encode(mapOf(card.key to card))
+    val decoded = CallingCardCodec.decode(encoded)
+    val parsed = decoded[card.key]
+    assertEquals("Test Caller", parsed?.displayName)
+    assertEquals(card.photoUri, parsed?.photoUri)
+
+    val defaults = AppPreferences()
+    assertEquals(ThemeMode.SYSTEM, defaults.themeMode)
+    assertEquals("SWIPE", defaults.incomingCallGesture)
+    assertTrue(defaults.noiseReductionEnabled)
+    assertTrue(HistoryFilter.entries.contains(HistoryFilter.RECORDINGS))
   }
 }

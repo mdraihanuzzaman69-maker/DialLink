@@ -18,12 +18,18 @@ enum class ThemeMode {
     DARK
 }
 
+data class ContactRingtone(
+    val phoneKey: String,
+    val uri: String,
+    val title: String
+)
+
 data class AppPreferences(
     val currencySymbol: String = "৳",
     val defaultCodec: String = "PCMU",
     val dtmfTonesEnabled: Boolean = true,
     val autoRecordCalls: Boolean = false,
-    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentPreset: Int = 0,
     val callerIdEnabled: Boolean = true,
     val spamProtectionEnabled: Boolean = true,
@@ -33,6 +39,16 @@ data class AppPreferences(
     val defaultCountryCode: String = "+880",
     val voicemailNumber: String = "*97",
     val lastNameFirst: Boolean = false,
+    val sortByLastName: Boolean = false,
+    val incomingCallGesture: String = "SWIPE", // "SWIPE" or "TAP"
+    val customRingtoneUri: String = "",
+    val customRingtoneTitle: String = "System default",
+    val ttyMode: String = "OFF", // "OFF", "FULL", "HCO", "VCO"
+    val hearingAidsEnabled: Boolean = false,
+    val rttEnabled: Boolean = false,
+    val noiseReductionEnabled: Boolean = true,
+    val flipToSilenceEnabled: Boolean = false,
+    val contactRingtones: Map<String, ContactRingtone> = emptyMap(),
     val blockedNumbers: Set<String> = emptySet(),
     val spamNumbers: Set<String> = emptySet(),
     val quickResponses: List<String> = DEFAULT_QUICK_RESPONSES,
@@ -80,6 +96,16 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_COUNTRY_CODE = stringPreferencesKey("default_country_code")
         val VOICEMAIL_NUMBER = stringPreferencesKey("voicemail_number")
         val LAST_NAME_FIRST = booleanPreferencesKey("last_name_first")
+        val SORT_BY_LAST_NAME = booleanPreferencesKey("sort_by_last_name")
+        val INCOMING_CALL_GESTURE = stringPreferencesKey("incoming_call_gesture")
+        val CUSTOM_RINGTONE_URI = stringPreferencesKey("custom_ringtone_uri")
+        val CUSTOM_RINGTONE_TITLE = stringPreferencesKey("custom_ringtone_title")
+        val TTY_MODE = stringPreferencesKey("tty_mode")
+        val HEARING_AIDS_ENABLED = booleanPreferencesKey("hearing_aids_enabled")
+        val RTT_ENABLED = booleanPreferencesKey("rtt_enabled")
+        val NOISE_REDUCTION_ENABLED = booleanPreferencesKey("noise_reduction_enabled")
+        val FLIP_TO_SILENCE_ENABLED = booleanPreferencesKey("flip_to_silence_enabled")
+        val CONTACT_RINGTONES = stringPreferencesKey("contact_ringtones_json")
         val BLOCKED_NUMBERS = stringPreferencesKey("blocked_numbers")
         val SPAM_NUMBERS = stringPreferencesKey("spam_numbers")
         val QUICK_RESPONSES = stringPreferencesKey("quick_responses")
@@ -105,8 +131,8 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val preferences: Flow<AppPreferences> = context.dialLinkPrefs.data.map { prefs ->
-        val themeStr = prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name
-        val theme = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.LIGHT)
+        val themeStr = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
+        val theme = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.SYSTEM)
         val preset = prefs[Keys.ACCENT_PRESET]?.toIntOrNull() ?: 0
         val blocked = decodeSet(prefs[Keys.BLOCKED_NUMBERS])
         val spam = decodeSet(prefs[Keys.SPAM_NUMBERS])
@@ -132,6 +158,16 @@ class PreferencesRepository(private val context: Context) {
             defaultCountryCode = prefs[Keys.DEFAULT_COUNTRY_CODE] ?: "+880",
             voicemailNumber = prefs[Keys.VOICEMAIL_NUMBER] ?: "*97",
             lastNameFirst = prefs[Keys.LAST_NAME_FIRST] ?: false,
+            sortByLastName = prefs[Keys.SORT_BY_LAST_NAME] ?: false,
+            incomingCallGesture = prefs[Keys.INCOMING_CALL_GESTURE] ?: "SWIPE",
+            customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
+            customRingtoneTitle = prefs[Keys.CUSTOM_RINGTONE_TITLE] ?: "System default",
+            ttyMode = prefs[Keys.TTY_MODE] ?: "OFF",
+            hearingAidsEnabled = prefs[Keys.HEARING_AIDS_ENABLED] ?: false,
+            rttEnabled = prefs[Keys.RTT_ENABLED] ?: false,
+            noiseReductionEnabled = prefs[Keys.NOISE_REDUCTION_ENABLED] ?: true,
+            flipToSilenceEnabled = prefs[Keys.FLIP_TO_SILENCE_ENABLED] ?: false,
+            contactRingtones = decodeContactRingtones(prefs[Keys.CONTACT_RINGTONES]),
             blockedNumbers = blocked,
             spamNumbers = spam,
             quickResponses = quick,
@@ -228,6 +264,55 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLastNameFirst(enabled: Boolean) {
         context.dialLinkPrefs.edit { it[Keys.LAST_NAME_FIRST] = enabled }
+    }
+
+    suspend fun setSortByLastName(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.SORT_BY_LAST_NAME] = enabled }
+    }
+
+    suspend fun setIncomingCallGesture(gesture: String) {
+        context.dialLinkPrefs.edit { it[Keys.INCOMING_CALL_GESTURE] = gesture }
+    }
+
+    suspend fun setCustomRingtone(uri: String, title: String) {
+        context.dialLinkPrefs.edit {
+            it[Keys.CUSTOM_RINGTONE_URI] = uri
+            it[Keys.CUSTOM_RINGTONE_TITLE] = title.ifBlank { "System default" }
+        }
+    }
+
+    suspend fun setTtyMode(mode: String) {
+        context.dialLinkPrefs.edit { it[Keys.TTY_MODE] = mode }
+    }
+
+    suspend fun setHearingAidsEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.HEARING_AIDS_ENABLED] = enabled }
+    }
+
+    suspend fun setRttEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.RTT_ENABLED] = enabled }
+    }
+
+    suspend fun setNoiseReductionEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.NOISE_REDUCTION_ENABLED] = enabled }
+    }
+
+    suspend fun setFlipToSilenceEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.FLIP_TO_SILENCE_ENABLED] = enabled }
+    }
+
+    suspend fun setContactRingtone(phoneNumber: String, uri: String, title: String) {
+        val key = CallingCardCodec.normalizeCardKey(phoneNumber)
+        if (key.isBlank()) return
+        context.dialLinkPrefs.edit { prefs ->
+            val current = decodeContactRingtones(prefs[Keys.CONTACT_RINGTONES]).toMutableMap()
+            if (uri.isBlank()) {
+                current.remove(key)
+            } else {
+                current[key] = ContactRingtone(key, uri, title.ifBlank { "Custom ringtone" })
+            }
+            prefs[Keys.CONTACT_RINGTONES] = encodeContactRingtones(current)
+        }
     }
 
     suspend fun blockNumber(rawNumber: String) {
@@ -370,6 +455,36 @@ class PreferencesRepository(private val context: Context) {
             if (k != null && k in 2..9 && v.isNotBlank()) map[k] = v
         }
         return map
+    }
+
+    private fun decodeContactRingtones(raw: String?): Map<String, ContactRingtone> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val result = LinkedHashMap<String, ContactRingtone>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val key = obj.optString("k").trim()
+                val uri = obj.optString("u").trim()
+                if (key.isNotEmpty() && uri.isNotEmpty()) {
+                    result[key] = ContactRingtone(key, uri, obj.optString("t", "Custom"))
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeContactRingtones(map: Map<String, ContactRingtone>): String {
+        val arr = org.json.JSONArray()
+        map.values.forEach { entry ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("k", entry.phoneKey)
+                    .put("u", entry.uri)
+                    .put("t", entry.title)
+            )
+        }
+        return arr.toString()
     }
 
     companion object {

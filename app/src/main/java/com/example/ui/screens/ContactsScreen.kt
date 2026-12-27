@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,37 +25,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,12 +51,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.ContactEntity
 import com.example.ui.components.ContactAvatar
-import com.example.ui.components.DialLinkFilterChip
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.theme.GoldFavorite
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.viewmodel.ContactRowUi
-import com.example.viewmodel.ContactsFilter
 import com.example.viewmodel.ContactsListItem
 import com.example.viewmodel.ContactsListState
 import kotlinx.coroutines.launch
@@ -78,26 +63,23 @@ private val AlphabetLetters = ('A'..'Z').map { it.toString() }
 fun ContactsScreen(
     listStateModel: ContactsListState,
     searchQuery: String,
-    activeFilter: ContactsFilter,
     hasContactsPermission: Boolean,
     showPermissionBanner: Boolean,
     onSearchChange: (String) -> Unit,
-    onFilterChange: (ContactsFilter) -> Unit,
-    onToggleFavorite: (ContactEntity) -> Unit,
     onCallClick: (String, String?) -> Unit,
     onContactClick: (ContactEntity) -> Unit = { onCallClick(it.phoneNumber, it.name) },
     onRequestContactsPermission: () -> Unit,
     onSyncContacts: () -> Unit,
-    onAddContact: (String, String, Boolean) -> Unit,
     onOpenDrawer: () -> Unit = {},
     onOpenNewContact: () -> Unit = {},
-    onOpenMyCallingCard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val items = listStateModel.items
     val sectionIndexMap = listStateModel.sectionIndexMap
+    val bannerVisible = !hasContactsPermission && showPermissionBanner
+    val bannerOffset = if (bannerVisible) 1 else 0
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -107,7 +89,6 @@ fun ContactsScreen(
                 .padding(end = if (items.isNotEmpty()) 22.dp else 0.dp),
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
-            // Google Phone pill search bar with inline sync action
             item(key = "contacts_search", contentType = "search") {
                 Surface(
                     shape = CircleShape,
@@ -184,116 +165,42 @@ fun ContactsScreen(
                 }
             }
 
-            // Filter Chips
-            item(key = "contacts_filters", contentType = "filters") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DialLinkFilterChip(
-                        label = stringResource(R.string.filter_all),
-                        selected = activeFilter == ContactsFilter.ALL,
-                        onClick = { onFilterChange(ContactsFilter.ALL) },
-                        testTag = "contacts_filter_all"
-                    )
-                    DialLinkFilterChip(
-                        label = stringResource(R.string.filter_favorites),
-                        selected = activeFilter == ContactsFilter.FAVORITES,
-                        onClick = { onFilterChange(ContactsFilter.FAVORITES) },
-                        leadingIcon = Icons.Filled.Star,
-                        testTag = "contacts_filter_favorites"
-                    )
-                }
-            }
-
-            // Authentic Phone by Google "Create new contact" + "My Calling Card" rows
+            // Full-width pill "Create new contact" button (matching reference)
             item(key = "create_new_contact_row", contentType = "action") {
-                Column(
+                Surface(
+                    onClick = onOpenNewContact,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .height(48.dp)
+                        .testTag("add_contact_button")
                 ) {
-                    Surface(
-                        onClick = onOpenNewContact,
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("add_contact_button")
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PersonAdd,
-                                contentDescription = stringResource(R.string.action_add_contact),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
+                        Icon(
+                            imageVector = Icons.Outlined.PersonAdd,
+                            contentDescription = stringResource(R.string.action_add_contact),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Create new contact",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.5.sp
                             )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Create new contact",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 15.5.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Save to Gmail / Google Account",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        onClick = onOpenMyCallingCard,
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("my_calling_card_row")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Style,
-                                contentDescription = "My Calling Card",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "My Calling Card",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 15.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Customize caller theme & name style",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             }
 
-            // Optional permission banner
-            if (!hasContactsPermission && showPermissionBanner) {
+            if (bannerVisible) {
                 item(key = "contacts_permission_banner", contentType = "banner") {
                     Surface(
                         modifier = Modifier
@@ -357,32 +264,35 @@ fun ContactsScreen(
                     )
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = items,
-                    key = { it.stableKey },
-                    contentType = { if (it is ContactsListItem.Header) "header" else "contact" }
-                ) { entry ->
+                    key = { _, it -> it.stableKey },
+                    contentType = { _, it -> if (it is ContactsListItem.Header) "header" else "contact" }
+                ) { idx, entry ->
                     when (entry) {
                         is ContactsListItem.Header -> Text(
                             text = entry.letter,
                             style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
-                            modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 4.dp)
+                            modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 6.dp)
                         )
-                        is ContactsListItem.Row -> ContactListRow(
-                            row = entry.model,
-                            onToggleFavorite = onToggleFavorite,
-                            onContactClick = onContactClick,
-                            onCallClick = onCallClick
-                        )
+                        is ContactsListItem.Row -> {
+                            val isFirst = idx == 0 || items[idx - 1] !is ContactsListItem.Row
+                            val isLast = idx == items.lastIndex || items[idx + 1] !is ContactsListItem.Row
+                            ContactListRow(
+                                row = entry.model,
+                                isFirstInGroup = isFirst,
+                                isLastInGroup = isLast,
+                                onContactClick = onContactClick
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Right-edge A–Z fast alphabet scroller
         if (items.isNotEmpty()) {
             Column(
                 modifier = Modifier
@@ -407,7 +317,7 @@ fun ContactsScreen(
                         modifier = Modifier
                             .clickable(enabled = available) {
                                 if (targetIdx != null) {
-                                    scope.launch { listState.scrollToItem(targetIdx) }
+                                    scope.launch { listState.scrollToItem(targetIdx + bannerOffset) }
                                 }
                             }
                             .padding(horizontal = 4.dp)
@@ -421,132 +331,60 @@ fun ContactsScreen(
 @Composable
 private fun ContactListRow(
     row: ContactRowUi,
-    onToggleFavorite: (ContactEntity) -> Unit,
-    onContactClick: (ContactEntity) -> Unit,
-    onCallClick: (String, String?) -> Unit
+    isFirstInGroup: Boolean,
+    isLastInGroup: Boolean,
+    onContactClick: (ContactEntity) -> Unit
 ) {
     val contact = row.entity
+    val topCorner = if (isFirstInGroup) 20.dp else 4.dp
+    val bottomCorner = if (isLastInGroup) 20.dp else 4.dp
+    val shape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = bottomCorner, bottomEnd = bottomCorner)
+    val startsWithLetter = row.displayName.trim().firstOrNull()?.isLetter() == true
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainer, shape)
             .clickable { onContactClick(contact) }
-            .padding(start = 20.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)
+            .padding(horizontal = 16.dp, vertical = 11.dp)
             .testTag("contact_row_${contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ContactAvatar(
-            name = contact.name,
-            size = 44.dp,
-            precomputedInitial = row.avatarInitial,
-            precomputedColor = row.avatarColor
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = row.displayName,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 16.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        if (startsWithLetter) {
+            ContactAvatar(
+                name = contact.name,
+                size = 40.dp,
+                precomputedInitial = row.avatarInitial,
+                precomputedColor = row.avatarColor
             )
-            Text(
-                text = contact.phoneNumber,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clickable(role = Role.Button) { onToggleFavorite(contact) }
-                .testTag("contact_star_${contact.id}"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (contact.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                contentDescription = stringResource(R.string.cd_toggle_favorite),
-                tint = if (contact.isFavorite) GoldFavorite else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clickable(role = Role.Button) { onCallClick(contact.phoneNumber, contact.name) }
-                .testTag("contact_call_${contact.id}"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Call,
-                contentDescription = "Call ${contact.name}",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun AddContactDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, String, Boolean) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var isFavorite by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.action_add_contact)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Phone number or SIP extension") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { isFavorite = !isFavorite }
-                ) {
-                    Checkbox(
-                        checked = isFavorite,
-                        onCheckedChange = { isFavorite = it }
-                    )
-                    Text("Add to Dial Sip favorites")
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(name.trim(), phone.trim(), isFavorite) },
-                enabled = phone.isNotBlank(),
-                shape = CircleShape
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
-    )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = row.displayName,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Normal,
+                fontSize = 15.5.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }

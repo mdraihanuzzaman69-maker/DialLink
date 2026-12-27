@@ -131,8 +131,11 @@ class PhoneTonePlayer(private val context: Context? = null) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-    private fun candidateRingtoneUris(ctx: Context): List<Uri> {
+    private fun candidateRingtoneUris(ctx: Context, customRingtoneUri: String? = null): List<Uri> {
         val out = LinkedHashSet<Uri>()
+        if (!customRingtoneUri.isNullOrBlank()) {
+            runCatching { Uri.parse(customRingtoneUri) }.getOrNull()?.let { out.add(it) }
+        }
         runCatching {
             RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_RINGTONE)
         }.getOrNull()?.let { out.add(it) }
@@ -146,12 +149,16 @@ class PhoneTonePlayer(private val context: Context? = null) {
     }
 
     /**
-     * Plays the device's actual default ringtone in a continuous loop on the Main thread
-     * (so MediaPlayer listeners & callbacks always fire) with Partial WakeLock, AudioFocus,
-     * 450ms playback watchdogs, Ringtone fallback, and synthesized AudioTrack classic bell fallback.
+     * Plays the device's actual default ringtone (or user-selected custom ringtone) in a continuous
+     * loop on the Main thread with Partial WakeLock, AudioFocus, 450ms playback watchdogs,
+     * Ringtone fallback, and synthesized AudioTrack classic bell fallback.
      * Strictly respects ringer mode (Silent/Vibrate) and refuses to start for cancelled calls.
      */
-    fun startIncomingRingtone(vibrateEnabled: Boolean = true, callId: String? = null) {
+    fun startIncomingRingtone(
+        vibrateEnabled: Boolean = true,
+        callId: String? = null,
+        customRingtoneUri: String? = null
+    ) {
         val ctx = context ?: return
         val normId = normalizeRingCallId(callId)
         val sessionId: Long
@@ -206,7 +213,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
                     isIncomingRinging && sessionId == ringSessionId && !isRingCallCancelled(normId)
                 }
                 if (!shouldRun) return@post
-                val uris = candidateRingtoneUris(ctx)
+                val uris = candidateRingtoneUris(ctx, customRingtoneUri)
                 tryStartMediaPlayer(ctx, uris, 0, ringAttrs, sessionId)
             }
         }

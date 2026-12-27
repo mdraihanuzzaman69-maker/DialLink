@@ -57,6 +57,7 @@ enum class HistoryFilter(val label: String) {
     CONTACTS("Contacts"),
     NON_SPAM("Non-spam"),
     SPAM("Spam"),
+    RECORDINGS("Recordings"),
     SIP("SIP"),
     SIM("SIM"),
     BLOCKED("Blocked")
@@ -151,6 +152,10 @@ sealed interface RecentsListItem {
         override val stableKey: String = "hdr_$label"
     }
     @Immutable
+    data class ContactMatch(val model: ContactRowUi) : RecentsListItem {
+        override val stableKey: String = "search_c_${model.entity.id}"
+    }
+    @Immutable
     data class Row(val model: CallLogRowUi) : RecentsListItem {
         override val stableKey: String = "log_${model.log.id}"
     }
@@ -189,6 +194,31 @@ private fun formatContactDisplayName(name: String, lastNameFirst: Boolean): Stri
     if (!lastNameFirst) return name
     val parts = name.trim().split(ContactsWhitespaceRegex).filter { it.isNotEmpty() }
     return if (parts.size >= 2) "${parts.last()}, ${parts.dropLast(1).joinToString(" ")}" else name
+}
+
+private fun contactSortKey(name: String, sortByLastName: Boolean): String {
+    val trimmed = name.trim()
+    if (!sortByLastName) return trimmed.lowercase()
+    val parts = trimmed.split(ContactsWhitespaceRegex).filter { it.isNotEmpty() }
+    return if (parts.size >= 2) "${parts.last().lowercase()} ${trimmed.lowercase()}" else trimmed.lowercase()
+}
+
+private fun matchesSearchQuery(
+    displayName: String,
+    phoneNumber: String,
+    normalizedNumber: String,
+    queryLower: String,
+    queryDigits: String
+): Boolean {
+    if (queryLower.isEmpty()) return true
+    if (displayName.lowercase().contains(queryLower)) return true
+    if (phoneNumber.lowercase().contains(queryLower)) return true
+    if (normalizedNumber.isNotEmpty() && normalizedNumber.contains(queryLower)) return true
+    if (queryDigits.isNotEmpty()) {
+        val phoneDigits = phoneNumber.filter { it.isDigit() }
+        if (phoneDigits.contains(queryDigits)) return true
+    }
+    return false
 }
 
 class DialLinkViewModel(application: Application) : AndroidViewModel(application) {
@@ -273,6 +303,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         val (spamSet, blockedSet) = spamAndBlocked
         val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
         val trimmed = query.trim().lowercase()
+        val queryDigits = trimmed.filter { it.isDigit() }
         logs.filter { log ->
             val normTail = log.phoneNumber.filter { it.isDigit() }.takeLast(10)
             val isSaved = (normTail.isNotEmpty() && savedKeys.contains(normTail)) ||
@@ -287,13 +318,18 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 HistoryFilter.CONTACTS -> isSaved
                 HistoryFilter.NON_SPAM -> !isSpam && !isBlocked
                 HistoryFilter.SPAM -> isSpam
+                HistoryFilter.RECORDINGS -> !log.recordingPath.isNullOrBlank()
                 HistoryFilter.BLOCKED -> isBlocked
                 HistoryFilter.SIP -> log.callTypeEnum == CallTransportType.SIP
                 HistoryFilter.SIM -> log.callTypeEnum == CallTransportType.SIM
             }
-            val matchesQuery = trimmed.isEmpty() ||
-                log.displayName.lowercase().contains(trimmed) ||
-                log.phoneNumber.lowercase().contains(trimmed)
+            val matchesQuery = matchesSearchQuery(
+                displayName = log.displayName,
+                phoneNumber = log.phoneNumber,
+                normalizedNumber = normTail,
+                queryLower = trimmed,
+                queryDigits = queryDigits
+            )
             matchesFilter && matchesQuery
         }
     }
@@ -312,10 +348,42 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     val recentsListItems: StateFlow<List<RecentsListItem>> = combine(
         filteredCallLogs,
         contacts,
-        preferences.map { it.spamNumbers to it.blockedNumbers }.distinctUntilChanged()
-    ) { logs, contactList, spamAndBlocked ->
-        if (logs.isEmpty()) return@combine emptyList()
-        val (spamSet, blockedSet) = spamAndBlocked
+        historySearch,
+        historyFilter,
+        preferences.map { Triple(it.spamNumbers, it.blockedNumbers, it.lastNameFirst) }.distinctUntilChanged()
+    ) { logs, contactList, query, filter, prefTriple ->
+        val (spamSet, blockedSet, lastNameFirst) = prefTriple
+        val trimmed = query.trim().lowercase()
+        val queryDigits = trimmed.filter { it.isDigit() }
+        val matchingContacts = if (trimmed.isNotEmpty() && filter != HistoryFilter.SPAM && filter != HistoryFilter.BLOCKED && filter != HistoryFilter.RECORDINGS) {
+            contactList.asSequence()
+                .filter { c ->
+                    matchesSearchQuery(
+                        displayName = c.name,
+                        phoneNumber = c.phoneNumber,
+                        normalizedNumber = c.normalizedNumber,
+                        queryLower = trimmed,
+                        queryDigits = queryDigits
+                    )
+                }
+                .sortedBy { it.name.lowercase() }
+                .take(15)
+                .map { c ->
+                    val dName = formatContactDisplayName(c.name, lastNameFirst)
+                    ContactRowUi(
+                        entity = c,
+                        displayName = dName,
+                        avatarInitial = avatarInitialFor(c.name),
+                        avatarColor = avatarColorFor(c.name)
+                    )
+                }
+                .toList()
+        } else {
+            emptyList()
+        }
+
+        if (logs.isEmpty() && matchingContacts.isEmpty()) return@combine emptyList()
+
         val savedKeys = contactList.map { it.normalizedNumber.takeLast(10) }.filter { it.isNotEmpty() }.toSet()
         val todayStart = currentDayStartMs()
         val yesterdayStart = todayStart - 86_400_000L
@@ -323,7 +391,13 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         val keys = Array(logs.size) { i ->
             logs[i].phoneNumber.filter { it.isDigit() }.takeLast(10).ifEmpty { logs[i].phoneNumber }
         }
-        val out = ArrayList<RecentsListItem>(logs.size + 8)
+        val out = ArrayList<RecentsListItem>(logs.size + matchingContacts.size + 10)
+        if (matchingContacts.isNotEmpty()) {
+            out.add(RecentsListItem.Header("Contacts"))
+            matchingContacts.forEach { contactRow ->
+                out.add(RecentsListItem.ContactMatch(contactRow))
+            }
+        }
         var lastHeader: String? = null
         var idx = 0
         while (idx < logs.size) {
@@ -400,15 +474,19 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         contactsSearch
     ) { list, filter, query ->
         val trimmed = query.trim().lowercase()
+        val queryDigits = trimmed.filter { it.isDigit() }
         list.filter { c ->
             val matchesFilter = when (filter) {
                 ContactsFilter.ALL -> true
                 ContactsFilter.FAVORITES -> c.isFavorite
             }
-            val matchesQuery = trimmed.isEmpty() ||
-                c.name.lowercase().contains(trimmed) ||
-                c.phoneNumber.lowercase().contains(trimmed) ||
-                c.normalizedNumber.contains(trimmed)
+            val matchesQuery = matchesSearchQuery(
+                displayName = c.name,
+                phoneNumber = c.phoneNumber,
+                normalizedNumber = c.normalizedNumber,
+                queryLower = trimmed,
+                queryDigits = queryDigits
+            )
             matchesFilter && matchesQuery
         }
     }
@@ -417,8 +495,9 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     val contactsListState: StateFlow<ContactsListState> = combine(
         filteredContacts,
-        preferences.map { it.lastNameFirst }.distinctUntilChanged()
-    ) { list, lastNameFirst ->
+        preferences.map { it.lastNameFirst to it.sortByLastName }.distinctUntilChanged()
+    ) { list, namePrefs ->
+        val (lastNameFirst, sortByLastName) = namePrefs
         if (list.isEmpty()) return@combine ContactsListState()
         val displayRows = list
             .map { c ->
@@ -430,16 +509,20 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                     avatarColor = avatarColorFor(c.name)
                 )
             }
-            .sortedBy { it.displayName.lowercase() }
+            .sortedBy { contactSortKey(it.entity.name, sortByLastName) }
 
         val out = ArrayList<ContactsListItem>(displayRows.size + 26)
         val indexMap = HashMap<String, Int>(28)
         var lastLetter: String? = null
-        val headerOffset = 3 // Search, Filters, Note items before grouped sections
+        val headerOffset = 2 // Search bar + Create new contact button before grouped sections
         for (row in displayRows) {
-            val trimmed = row.displayName.trim()
-            val first = if (trimmed.isEmpty()) '#' else trimmed[0].uppercaseChar()
-            val letter = if (first.isLetter()) first.toString() else "#"
+            val keyStr = if (sortByLastName) {
+                row.entity.name.trim().split(ContactsWhitespaceRegex).lastOrNull().orEmpty()
+            } else {
+                row.displayName.trim()
+            }
+            val first = if (keyStr.isEmpty()) '#' else keyStr[0].uppercaseChar()
+            val letter = if (first.isLetter()) first.toString() else "..."
             if (letter != lastLetter) {
                 indexMap[letter] = headerOffset + out.size
                 out.add(ContactsListItem.Header(letter))
@@ -1045,6 +1128,50 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun setLastNameFirst(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setLastNameFirst(enabled) }
+    }
+
+    fun setSortByLastName(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSortByLastName(enabled) }
+    }
+
+    fun setIncomingCallGesture(gesture: String) {
+        viewModelScope.launch { prefsRepo.setIncomingCallGesture(gesture) }
+    }
+
+    fun setCustomRingtone(uri: String, title: String) {
+        viewModelScope.launch { prefsRepo.setCustomRingtone(uri, title) }
+    }
+
+    fun setTtyMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setTtyMode(mode) }
+    }
+
+    fun setHearingAidsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setHearingAidsEnabled(enabled) }
+    }
+
+    fun setRttEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setRttEnabled(enabled) }
+    }
+
+    fun setNoiseReductionEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setNoiseReductionEnabled(enabled) }
+    }
+
+    fun setFlipToSilenceEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setFlipToSilenceEnabled(enabled) }
+    }
+
+    fun setContactRingtone(phoneNumber: String, uri: String, title: String) {
+        viewModelScope.launch {
+            prefsRepo.setContactRingtone(phoneNumber, uri, title)
+            callManager.emitMessage(if (uri.isBlank()) "Reset contact ringtone" else "Contact ringtone updated")
+        }
+    }
+
+    fun editNumberBeforeCall(number: String) {
+        setDialedNumber(number)
+        _selectedTab.value = MainTab.DIALPAD
     }
 
     fun blockNumber(number: String) {

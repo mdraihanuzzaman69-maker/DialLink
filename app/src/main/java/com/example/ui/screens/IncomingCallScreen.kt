@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.CallingCardPhotoAvatar
 import com.example.ui.components.ContactAvatar
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -123,6 +124,7 @@ fun IncomingCallScreen(
     callState: ActiveCallState,
     @Suppress("UNUSED_PARAMETER") quickResponses: List<String> = emptyList(),
     callingCard: com.example.data.local.CallingCard? = null,
+    incomingCallGesture: String = "SWIPE",
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSendQuickResponse: (String) -> Unit = {}
@@ -318,14 +320,15 @@ fun IncomingCallScreen(
                 }
             }
 
-            // Spacious middle canvas with clean breathing rings for saved callers
+            // Spacious middle canvas with clean breathing rings for saved callers or calling card photo
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                if (hasSavedName) {
+                val cardPhoto = callingCard?.photoUri.orEmpty()
+                if (hasSavedName || cardPhoto.isNotBlank()) {
                     Canvas(modifier = Modifier.size(210.dp)) {
                         val c = Offset(size.width / 2f, size.height / 2f)
                         val baseR = 52.dp.toPx()
@@ -341,24 +344,113 @@ fun IncomingCallScreen(
                             )
                         }
                     }
-                    ContactAvatar(
-                        name = callState.displayName,
-                        size = 104.dp
-                    )
+                    if (cardPhoto.isNotBlank()) {
+                        CallingCardPhotoAvatar(
+                            photoPath = cardPhoto,
+                            fallbackName = callingCard?.displayName?.ifBlank { headlineText } ?: headlineText,
+                            size = 112.dp
+                        )
+                    } else {
+                        ContactAvatar(
+                            name = callState.displayName,
+                            size = 104.dp
+                        )
+                    }
                 }
             }
 
-            // Clean Google Phone-style animated pill slider (Message button removed per request)
-            IncomingSwipePillControl(
-                wave1 = wave1,
-                wave2 = wave2,
-                knobBreathe = knobBreathe,
-                shimmerSweep = shimmerSweep,
-                onDecline = onDecline,
-                onAnswer = onAnswer
-            )
+            if (incomingCallGesture.equals("TAP", ignoreCase = true)) {
+                IncomingTapControls(
+                    onDecline = onDecline,
+                    onAnswer = onAnswer
+                )
+            } else {
+                IncomingSwipePillControl(
+                    wave1 = wave1,
+                    wave2 = wave2,
+                    knobBreathe = knobBreathe,
+                    shimmerSweep = shimmerSweep,
+                    onDecline = onDecline,
+                    onAnswer = onAnswer
+                )
+            }
 
             Spacer(modifier = Modifier.height(64.dp))
+        }
+    }
+}
+
+@Composable
+private fun IncomingTapControls(
+    onDecline: () -> Unit,
+    onAnswer: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 280.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = onDecline,
+                shape = CircleShape,
+                color = Color(0xFFD93025),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(72.dp)
+                    .testTag("incoming_decline_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.CallEnd,
+                        contentDescription = "Decline call",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+            Text(
+                text = "Decline",
+                fontFamily = PlusJakartaSansFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = Color.White.copy(alpha = 0.9f)
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = onAnswer,
+                shape = CircleShape,
+                color = Color(0xFF1E8E3E),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(72.dp)
+                    .testTag("incoming_answer_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = "Answer call",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+            Text(
+                text = "Answer",
+                fontFamily = PlusJakartaSansFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = Color.White.copy(alpha = 0.9f)
+            )
         }
     }
 }
