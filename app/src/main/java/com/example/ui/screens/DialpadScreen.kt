@@ -28,10 +28,10 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Voicemail
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +78,10 @@ private val DialKeys = listOf(
 )
 
 private val GoogleCallGreen = Color(0xFF1A7F3C)
+private val DarkCallGreen = Color(0xFF4BB66D)
+private val DarkCallContent = Color(0xFF111C14)
+private val DarkDialpadSheet = Color(0xFF2B2D2B)
+private val DarkDialpadKey = Color(0xFF161716)
 
 @Composable
 fun DialpadScreen(
@@ -134,25 +138,18 @@ fun DialpadScreen(
         )
 
         val isLight = MaterialTheme.colorScheme.background.red > 0.5f
-        val sheetBg = if (isLight) com.example.ui.theme.LightKeypadSheet else MaterialTheme.colorScheme.background
+        val sheetBg = if (isLight) com.example.ui.theme.LightKeypadSheet else DarkDialpadSheet
 
-        if (!isLight) {
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                thickness = 1.dp
-            )
-        }
-
-        // Google Phone Material 3 Expressive Dialpad bottom area
+        // Material 3 Expressive Dialpad bottom area (preserves dialer box & SIM options)
         Surface(
-            shape = if (isLight) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else RoundedCornerShape(0.dp),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = sheetBg,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (isLight) 10.dp else 6.dp, bottom = 14.dp),
+                    .padding(top = 10.dp, bottom = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 DialpadDisplayRow(
@@ -166,29 +163,29 @@ fun DialpadScreen(
                     onOpenAddAccount = onOpenAddAccount
                 )
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-            // Horizontal pill keys with digit + letters side-by-side
-            DialpadKeysGrid(
-                hapticEnabled = hapticEnabled,
-                speedDialMap = speedDialMap,
-                onDigitPress = onDigitPress,
-                onVoicemailCall = {
-                    val vm = voicemailNumber.trim().ifEmpty { "*97" }
-                    onSipCall(vm, "Voicemail")
-                },
-                onSpeedDialCall = { digit ->
-                    val assigned = speedDialMap[digit]
-                    if (!assigned.isNullOrBlank()) {
-                        onSipCall(assigned, "Speed Dial #$digit")
-                    } else {
-                        onSpeedDialUnassigned(digit)
-                    }
-                },
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+                // Oval pill keys with stacked digit + letters / voicemail / + underneath
+                DialpadKeysGrid(
+                    hapticEnabled = hapticEnabled,
+                    speedDialMap = speedDialMap,
+                    onDigitPress = onDigitPress,
+                    onVoicemailCall = {
+                        val vm = voicemailNumber.trim().ifEmpty { "*97" }
+                        onSipCall(vm, "Voicemail")
+                    },
+                    onSpeedDialCall = { digit ->
+                        val assigned = speedDialMap[digit]
+                        if (!assigned.isNullOrBlank()) {
+                            onSipCall(assigned, "Speed Dial #$digit")
+                        } else {
+                            onSpeedDialUnassigned(digit)
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
 
-            Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 DialpadCallRow(
                     hasNumber = dialedNumber.isNotBlank(),
@@ -569,9 +566,9 @@ private fun DialpadKeysGrid(
 ) {
     val haptic = LocalHapticFeedback.current
     val isLight = MaterialTheme.colorScheme.background.red > 0.5f
-    val keyBg = if (isLight) Color.White else MaterialTheme.colorScheme.surfaceContainerHigh
-    val keyText = MaterialTheme.colorScheme.onSurface
-    val subText = MaterialTheme.colorScheme.onSurfaceVariant
+    val keyBg = if (isLight) Color.White else DarkDialpadKey
+    val keyText = if (isLight) MaterialTheme.colorScheme.onSurface else Color.White
+    val subText = if (isLight) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFD2D4D0)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -622,39 +619,48 @@ private fun DialpadKeysGrid(
                         else -> key.letters
                     }
 
-                    // Google Phone M3 Expressive horizontal pill key (digit + side letters)
+                    // Oval pill key with digit stacked centered above letters / voicemail / +
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(58.dp)
+                            .height(60.dp)
                             .clip(CircleShape)
                             .background(keyBg)
                             .then(clickMod)
                             .testTag("dial_key_${key.digit}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Text(
                                 text = key.digit.toString(),
                                 fontFamily = PlusJakartaSansFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 27.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = if (key.digit == '*') 30.sp else 27.sp,
                                 lineHeight = 28.sp,
                                 color = keyText
                             )
-                            if (subLabel.isNotEmpty()) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = subLabel,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    letterSpacing = 0.7.sp,
-                                    color = if (hasSpeedDial) MaterialTheme.colorScheme.primary else subText,
-                                    modifier = Modifier.padding(top = 3.dp)
-                                )
+                            when {
+                                key.digit == '1' -> {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Voicemail,
+                                        contentDescription = "Voicemail",
+                                        tint = subText,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                subLabel.isNotEmpty() -> {
+                                    Text(
+                                        text = subLabel,
+                                        fontSize = if (key.digit == '0') 13.sp else 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 0.7.sp,
+                                        color = if (hasSpeedDial) MaterialTheme.colorScheme.primary else subText
+                                    )
+                                }
                             }
                         }
                     }
@@ -681,15 +687,17 @@ private fun DialpadCallRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Compact centered Call pill (emerald green on light theme / active number)
+        // Compact centered Call pill (matches green Call pill in Dark & Light themes)
+        val callContainer = if (isLight) GoogleCallGreen else DarkCallGreen
+        val callContent = if (isLight) Color.White else DarkCallContent
         Surface(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onSipCall()
             },
             shape = CircleShape,
-            color = if (hasNumber || isLight) GoogleCallGreen else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (hasNumber || isLight) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = callContainer,
+            contentColor = callContent,
             modifier = Modifier
                 .widthIn(min = 132.dp)
                 .height(54.dp)

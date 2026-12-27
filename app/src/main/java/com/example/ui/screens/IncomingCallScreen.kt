@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -38,8 +39,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -81,18 +85,28 @@ import com.example.ui.theme.MissedRed
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.viewmodel.ActiveCallState
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
-private val IncomingCobaltTop = Color(0xFF1F44AD)
-private val IncomingCobaltMid = Color(0xFF1A3A9C)
-private val IncomingCobaltBottom = Color(0xFF142D7A)
-private val IncomingBgTop = Color(0xFF282A29)
-private val IncomingBgMid = Color(0xFF222423)
-private val IncomingBgBottom = Color(0xFF1C1E1D)
-private val IncomingTrackBase = Color(0xFF3E403E)
-private val IncomingMint = Color(0xFF4ADE80)
+private val IncomingDarkBgTop = Color(0xFF282A29)
+private val IncomingDarkBgMid = Color(0xFF232524)
+private val IncomingDarkBgBottom = Color(0xFF1C1E1D)
+private val IncomingDarkTrackBase = Color(0xFF3E403E)
+
+private val IncomingLightBgTop = Color(0xFFE6E8E5)
+private val IncomingLightBgMid = Color(0xFFE1E3E0)
+private val IncomingLightBgBottom = Color(0xFFDCDDDA)
+private val IncomingLightTrackBase = Color(0xFFC6C8C5)
+
+private val IncomingMintDark = Color(0xFF4ADE80)
 private val IncomingMintBright = Color(0xFF6EE7B7)
+private val IncomingGreenLight = Color(0xFF147D3B)
 private val IncomingCoral = Color(0xFFF87171)
+
+private val IncomingTapCoralPill = Color(0xFFEB5A50)
+private val IncomingTapGreenPill = Color(0xFF4BB66D)
+private val IncomingTapIconDark = Color(0xFF1B1C1B)
 
 private fun formatIncomingNumber(raw: String): String {
     val cleaned = raw.trim()
@@ -103,18 +117,6 @@ private fun formatIncomingNumber(raw: String): String {
             "${digits.substring(0, 5)}-${digits.substring(5)}"
         else -> cleaned
     }
-}
-
-private fun incomingAvatarMonogram(displayName: String, hasSavedName: Boolean, rawNumber: String): String {
-    if (hasSavedName) {
-        val parts = displayName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (parts.size >= 2) {
-            return "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
-        }
-        return displayName.trim().take(2).uppercase()
-    }
-    val digits = rawNumber.filter { it.isDigit() }
-    return if (digits.length >= 2) digits.take(2) else rawNumber.take(2).uppercase().ifBlank { "?" }
 }
 
 private fun inferCountryLabel(raw: String): String {
@@ -139,6 +141,7 @@ fun IncomingCallScreen(
     @Suppress("UNUSED_PARAMETER") quickResponses: List<String> = emptyList(),
     callingCard: com.example.data.local.CallingCard? = null,
     incomingCallGesture: String = "TAP",
+    isDarkTheme: Boolean = MaterialTheme.colorScheme.background.red <= 0.5f,
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSendQuickResponse: (String) -> Unit = {}
@@ -150,24 +153,26 @@ fun IncomingCallScreen(
     }
 
     val isTapMode = incomingCallGesture.equals("TAP", ignoreCase = true)
+    val effectiveDark = if (callingCard != null) true else isDarkTheme
     val rawNumber = callState.phoneNumber.trim()
     val hasSavedName = callState.displayName.isNotBlank() &&
         callState.displayName.trim() != rawNumber
-    val headlineText = remember(callState.displayName, rawNumber, isTapMode) {
-        if (hasSavedName) callState.displayName.trim() else formatIncomingNumber(rawNumber)
+    val formattedNumber = remember(rawNumber) { formatIncomingNumber(rawNumber) }
+    val headlineText = remember(callState.displayName, formattedNumber, hasSavedName) {
+        if (hasSavedName) callState.displayName.trim() else formattedNumber
     }
-    val subtitleText = remember(callState.callerInfoLabel, rawNumber, hasSavedName, isTapMode) {
+    val subtitleText = remember(callState.callerInfoLabel, formattedNumber, rawNumber, hasSavedName) {
         when {
             callState.callerInfoLabel.isNotBlank() -> callState.callerInfoLabel
-            hasSavedName -> formatIncomingNumber(rawNumber)
-            isTapMode -> "Not in contacts"
+            hasSavedName -> if (formattedNumber.isNotBlank()) "Mobile $formattedNumber" else ""
             else -> inferCountryLabel(rawNumber)
         }
     }
     val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
-    val monogram = remember(callState.displayName, hasSavedName, rawNumber) {
-        incomingAvatarMonogram(callState.displayName, hasSavedName, rawNumber)
-    }
+
+    val primaryTextColor = if (effectiveDark) Color.White else Color(0xFF1B1C1B)
+    val secondaryTextColor = if (effectiveDark) Color.White.copy(alpha = 0.80f) else Color(0xFF2E302E)
+    val carrierAccentColor = if (effectiveDark) IncomingMintDark else IncomingGreenLight
 
     val infiniteTransition = rememberInfiniteTransition(label = "incoming_anim")
     val ring1 by infiniteTransition.animateFloat(
@@ -206,8 +211,14 @@ fun IncomingCallScreen(
         animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
         label = "shimmer_sweep"
     )
+    val tapUpwardPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1350, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "tap_upward_phase"
+    )
 
-    val bgBrush = remember(callingCard, isTapMode) {
+    val bgBrush = remember(callingCard, effectiveDark) {
         when {
             callingCard != null -> Brush.verticalGradient(
                 colors = listOf(
@@ -216,19 +227,17 @@ fun IncomingCallScreen(
                     Color(0xFF141516)
                 )
             )
-            isTapMode -> Brush.verticalGradient(
-                colors = listOf(IncomingCobaltTop, IncomingCobaltMid, IncomingCobaltBottom)
+            effectiveDark -> Brush.verticalGradient(
+                colors = listOf(IncomingDarkBgTop, IncomingDarkBgMid, IncomingDarkBgBottom)
             )
-            else -> Brush.verticalGradient(colors = listOf(IncomingBgTop, IncomingBgMid, IncomingBgBottom))
+            else -> Brush.verticalGradient(
+                colors = listOf(IncomingLightBgTop, IncomingLightBgMid, IncomingLightBgBottom)
+            )
         }
     }
     val headlineFont = when (callingCard?.fontStyle) {
         2 -> JetBrainsMonoFamily
         else -> PlusJakartaSansFamily
-    }
-    val headlineWeight = when (callingCard?.fontStyle) {
-        1 -> FontWeight.Bold
-        else -> FontWeight.Bold
     }
 
     Box(
@@ -244,300 +253,150 @@ fun IncomingCallScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (isTapMode) {
-                Spacer(modifier = Modifier.height(34.dp))
+            Spacer(modifier = Modifier.height(52.dp))
 
-                Text(
-                    text = "Incoming Call",
-                    fontFamily = PlusJakartaSansFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.88f)
-                )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = primaryTextColor.copy(alpha = 0.90f), fontWeight = FontWeight.Medium)) {
+                        append("Call via ")
+                    }
+                    withStyle(SpanStyle(color = carrierAccentColor, fontWeight = FontWeight.SemiBold)) {
+                        append(viaLabel)
+                    }
+                    withStyle(SpanStyle(color = primaryTextColor.copy(alpha = 0.90f), fontWeight = FontWeight.Medium)) {
+                        append(" from")
+                    }
+                },
+                fontFamily = PlusJakartaSansFamily,
+                fontSize = 15.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
-                Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-                Box(
-                    modifier = Modifier.size(164.dp),
-                    contentAlignment = Alignment.Center
+            Text(
+                text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
+                fontFamily = headlineFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 35.sp,
+                lineHeight = 42.sp,
+                letterSpacing = (-0.4).sp,
+                color = primaryTextColor,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (callingCard != null && callingCard.subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = primaryTextColor.copy(alpha = 0.12f)
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        val baseR = 54.dp.toPx()
-                        val expand = 28.dp.toPx()
-                        listOf(ring1, ring2).forEach { p ->
-                            val r = baseR + p * expand
-                            val a = (1f - p) * 0.34f
-                            drawCircle(
-                                color = Color.White.copy(alpha = a),
-                                radius = r,
-                                center = c,
-                                style = Stroke(width = 2.dp.toPx())
-                            )
-                        }
-                    }
-                    val cardPhoto = callingCard?.photoUri.orEmpty()
-                    if (cardPhoto.isNotBlank()) {
-                        CallingCardPhotoAvatar(
-                            photoPath = cardPhoto,
-                            fallbackName = callingCard?.displayName?.ifBlank { headlineText } ?: headlineText,
-                            size = 108.dp
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(108.dp)
-                                .background(Color(0xFF23419E), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = monogram,
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
-                    fontFamily = headlineFont,
-                    fontWeight = headlineWeight,
-                    fontSize = 29.sp,
-                    lineHeight = 35.sp,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (callingCard != null && callingCard.subtitle.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = callingCard.subtitle,
                         fontFamily = PlusJakartaSansFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 13.5.sp,
-                        color = callingCard.theme.accentColor
+                        fontSize = 13.sp,
+                        color = callingCard.theme.accentColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                     )
                 }
+            }
 
-                if (subtitleText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = subtitleText,
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
-                        color = Color.White.copy(alpha = 0.72f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            if (subtitleText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = subtitleText,
+                    fontFamily = if (hasSavedName) PlusJakartaSansFamily else PlusJakartaSansFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    color = secondaryTextColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
+            if (callState.isLikelySpam) {
+                Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.22f)
+                    shape = RoundedCornerShape(16.dp),
+                    color = MissedRed.copy(alpha = if (effectiveDark) 0.28f else 0.14f),
+                    modifier = Modifier.testTag("incoming_spam_badge")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(IncomingMint, CircleShape)
+                        Icon(
+                            imageVector = Icons.Filled.Report,
+                            contentDescription = "Suspected spam",
+                            tint = if (effectiveDark) IncomingCoral else MissedRed,
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Ext $viaLabel",
+                            text = "Suspected spam caller",
                             fontFamily = PlusJakartaSansFamily,
-                            fontSize = 12.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = if (effectiveDark) IncomingCoral else MissedRed
                         )
                     }
                 }
+            }
 
-                if (callState.isLikelySpam) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MissedRed.copy(alpha = 0.34f),
-                        modifier = Modifier.testTag("incoming_spam_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Report,
-                                contentDescription = "Suspected spam",
-                                tint = IncomingCoral,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Suspected spam caller",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = IncomingCoral
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                val cardPhoto = callingCard?.photoUri.orEmpty()
+                if (hasSavedName || cardPhoto.isNotBlank()) {
+                    Canvas(modifier = Modifier.size(210.dp)) {
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val baseR = 52.dp.toPx()
+                        val expand = 48.dp.toPx()
+                        listOf(ring1, ring2).forEach { p ->
+                            val r = baseR + p * expand
+                            val a = (1f - p) * if (effectiveDark) 0.26f else 0.30f
+                            drawCircle(
+                                color = carrierAccentColor.copy(alpha = a),
+                                radius = r,
+                                center = c,
+                                style = Stroke(width = 1.5.dp.toPx())
                             )
                         }
                     }
+                    if (cardPhoto.isNotBlank()) {
+                        CallingCardPhotoAvatar(
+                            photoPath = cardPhoto,
+                            fallbackName = callingCard?.displayName?.ifBlank { headlineText } ?: headlineText,
+                            size = 112.dp
+                        )
+                    } else {
+                        ContactAvatar(
+                            name = callState.displayName,
+                            size = 104.dp
+                        )
+                    }
                 }
+            }
 
-                Spacer(modifier = Modifier.weight(1f))
-
+            if (isTapMode) {
                 IncomingTapControls(
-                    acceptLabel = "Accept",
+                    isDarkTheme = effectiveDark,
+                    upwardPhase = tapUpwardPhase,
                     onDecline = onDecline,
                     onAnswer = onAnswer
                 )
-
-                Spacer(modifier = Modifier.height(54.dp))
-            } else {
                 Spacer(modifier = Modifier.height(52.dp))
-
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
-                            append("Call via ")
-                        }
-                        withStyle(SpanStyle(color = IncomingMint, fontWeight = FontWeight.SemiBold)) {
-                            append(viaLabel)
-                        }
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
-                            append(" from")
-                        }
-                    },
-                    fontFamily = PlusJakartaSansFamily,
-                    fontSize = 15.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
-                    fontFamily = headlineFont,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 35.sp,
-                    lineHeight = 42.sp,
-                    letterSpacing = (-0.4).sp,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (callingCard != null && callingCard.subtitle.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = callingCard.subtitle,
-                            fontFamily = PlusJakartaSansFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = callingCard.theme.accentColor,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                if (subtitleText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = subtitleText,
-                        fontFamily = if (hasSavedName) JetBrainsMonoFamily else PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        color = Color.White.copy(alpha = 0.78f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (callState.isLikelySpam) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MissedRed.copy(alpha = 0.24f),
-                        modifier = Modifier.testTag("incoming_spam_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Report,
-                                contentDescription = "Suspected spam",
-                                tint = IncomingCoral,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Suspected spam caller",
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = IncomingCoral
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val cardPhoto = callingCard?.photoUri.orEmpty()
-                    if (hasSavedName || cardPhoto.isNotBlank()) {
-                        Canvas(modifier = Modifier.size(210.dp)) {
-                            val c = Offset(size.width / 2f, size.height / 2f)
-                            val baseR = 52.dp.toPx()
-                            val expand = 48.dp.toPx()
-                            listOf(ring1, ring2).forEach { p ->
-                                val r = baseR + p * expand
-                                val a = (1f - p) * 0.26f
-                                drawCircle(
-                                    color = IncomingMint.copy(alpha = a),
-                                    radius = r,
-                                    center = c,
-                                    style = Stroke(width = 1.5.dp.toPx())
-                                )
-                            }
-                        }
-                        if (cardPhoto.isNotBlank()) {
-                            CallingCardPhotoAvatar(
-                                photoPath = cardPhoto,
-                                fallbackName = callingCard?.displayName?.ifBlank { headlineText } ?: headlineText,
-                                size = 112.dp
-                            )
-                        } else {
-                            ContactAvatar(
-                                name = callState.displayName,
-                                size = 104.dp
-                            )
-                        }
-                    }
-                }
-
+            } else {
                 IncomingSwipePillControl(
+                    isDarkTheme = effectiveDark,
                     wave1 = wave1,
                     wave2 = wave2,
                     knobBreathe = knobBreathe,
@@ -545,7 +404,6 @@ fun IncomingCallScreen(
                     onDecline = onDecline,
                     onAnswer = onAnswer
                 )
-
                 Spacer(modifier = Modifier.height(64.dp))
             }
         }
@@ -554,82 +412,170 @@ fun IncomingCallScreen(
 
 @Composable
 private fun IncomingTapControls(
-    acceptLabel: String,
+    isDarkTheme: Boolean,
+    upwardPhase: Float,
     onDecline: () -> Unit,
     onAnswer: () -> Unit
 ) {
+    val labelColor = if (isDarkTheme) Color.White else Color(0xFF1B1C1B)
+    // Smooth upward bounce curve (rises smoothly toward the top to invite upward swipe or tap)
+    val bounceCurve = sin(upwardPhase * PI).toFloat()
+    val floatOffsetDp = -12f * bounceCurve
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 280.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+            .widthIn(max = 310.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        IncomingUpwardActionButton(
+            label = "Decline",
+            icon = Icons.Filled.CallEnd,
+            contentDescription = "Decline call",
+            pillColor = IncomingTapCoralPill,
+            iconTint = IncomingTapIconDark,
+            labelColor = labelColor,
+            idleFloatDp = floatOffsetDp * 0.65f,
+            chevronPhase = upwardPhase,
+            testTag = "incoming_decline_button",
+            onAction = onDecline
+        )
+        IncomingUpwardActionButton(
+            label = "Answer",
+            icon = Icons.Filled.Call,
+            contentDescription = "Answer call",
+            pillColor = IncomingTapGreenPill,
+            iconTint = IncomingTapIconDark,
+            labelColor = labelColor,
+            idleFloatDp = floatOffsetDp,
+            chevronPhase = upwardPhase,
+            testTag = "incoming_answer_button",
+            onAction = onAnswer
+        )
+    }
+}
+
+@Composable
+private fun IncomingUpwardActionButton(
+    label: String,
+    icon: ImageVector,
+    contentDescription: String,
+    pillColor: Color,
+    iconTint: Color,
+    labelColor: Color,
+    idleFloatDp: Float,
+    chevronPhase: Float,
+    testTag: String,
+    onAction: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val maxUpDragPx = with(density) { 104.dp.toPx() }
+    val triggerThresholdPx = with(density) { 52.dp.toPx() }
+    val dragOffsetY = remember { Animatable(0f) }
+    var crossed by remember { mutableStateOf(false) }
+    val isDragging = abs(dragOffsetY.value) > 4f
+    val idleFloatPx = with(density) { idleFloatDp.dp.toPx() }
+    val effectiveTranslationY = if (isDragging) dragOffsetY.value else idleFloatPx
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(104.dp)
+    ) {
+        // Subtle upward chevron trail indicating upward swipe motion
+        Box(
+            modifier = Modifier
+                .height(26.dp)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            Surface(
-                onClick = onDecline,
-                shape = CircleShape,
-                color = Color(0xFFE53935),
-                shadowElevation = 6.dp,
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowUp,
+                contentDescription = null,
+                tint = pillColor.copy(alpha = if (isDragging) 0.9f else (0.35f + 0.45f * sin(chevronPhase * PI).toFloat())),
                 modifier = Modifier
-                    .size(72.dp)
-                    .testTag("incoming_decline_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.CallEnd,
-                        contentDescription = "Decline call",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-            }
-            Text(
-                text = "Decline",
-                fontFamily = PlusJakartaSansFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.92f)
+                    .size(22.dp)
+                    .offset(y = (-6f * chevronPhase).dp)
             )
         }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                onClick = onAnswer,
-                shape = CircleShape,
-                color = Color(0xFF2CA84A),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .size(72.dp)
-                    .testTag("incoming_answer_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Call,
-                        contentDescription = "Answer call",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
+
+        Surface(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onAction()
+            },
+            shape = CircleShape,
+            color = pillColor,
+            shadowElevation = if (isDragging) 8.dp else 4.dp,
+            modifier = Modifier
+                .width(86.dp)
+                .height(66.dp)
+                .graphicsLayer {
+                    translationY = effectiveTranslationY
+                    val dragScale = if (isDragging) 1.06f else 1f
+                    scaleX = dragScale
+                    scaleY = dragScale
                 }
+                .draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { delta ->
+                        scope.launch {
+                            val next = (dragOffsetY.value + delta).coerceIn(-maxUpDragPx, 16f)
+                            val nowCrossed = next <= -triggerThresholdPx
+                            if (nowCrossed && !crossed) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            crossed = nowCrossed
+                            dragOffsetY.snapTo(next)
+                        }
+                    },
+                    onDragStopped = {
+                        val current = dragOffsetY.value
+                        crossed = false
+                        if (current <= -triggerThresholdPx) {
+                            onAction()
+                        } else {
+                            scope.launch {
+                                dragOffsetY.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        }
+                    }
+                )
+                .testTag(testTag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = iconTint,
+                    modifier = Modifier.size(29.dp)
+                )
             }
-            Text(
-                text = acceptLabel,
-                fontFamily = PlusJakartaSansFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.92f)
-            )
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = label,
+            fontFamily = PlusJakartaSansFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            color = labelColor
+        )
     }
 }
 
 @Composable
 private fun IncomingSwipePillControl(
+    isDarkTheme: Boolean,
     wave1: Float,
     wave2: Float,
     knobBreathe: Float,
@@ -641,7 +587,7 @@ private fun IncomingSwipePillControl(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val maxDragPx = with(density) { 106.dp.toPx() }
-    val thresholdPx = maxDragPx * 0.62f
+    val thresholdPx = maxDragPx * 0.60f
     val dragOffset = remember { Animatable(0f) }
     var crossedThreshold by remember { mutableStateOf(false) }
 
@@ -649,10 +595,18 @@ private fun IncomingSwipePillControl(
     val absProgress = abs(progress)
     val isDragging = abs(dragOffset.value) > 4f
 
+    val trackBase = if (isDarkTheme) IncomingDarkTrackBase else IncomingLightTrackBase
+    val declineTargetTrack = if (isDarkTheme) Color(0xFF632828) else Color(0xFFE7B6B4)
+    val answerTargetTrack = if (isDarkTheme) Color(0xFF1D5435) else Color(0xFFB5DFC2)
+    val labelBaseColor = if (isDarkTheme) Color.White else Color(0xFF1B1C1B)
+    val declineActiveColor = if (isDarkTheme) IncomingCoral else MissedRed
+    val answerActiveColor = if (isDarkTheme) IncomingMintBright else IncomingGreenLight
+    val knobIdleIconColor = if (isDarkTheme) Color(0xFF28A44E) else IncomingGreenLight
+
     val trackColor = when {
-        progress < 0f -> lerp(IncomingTrackBase, Color(0xFF632828), (-progress).coerceIn(0f, 1f))
-        progress > 0f -> lerp(IncomingTrackBase, Color(0xFF1D5435), progress.coerceIn(0f, 1f))
-        else -> IncomingTrackBase
+        progress < 0f -> lerp(trackBase, declineTargetTrack, (-progress).coerceIn(0f, 1f))
+        progress > 0f -> lerp(trackBase, answerTargetTrack, progress.coerceIn(0f, 1f))
+        else -> trackBase
     }
     val knobColor by animateColorAsState(
         targetValue = when {
@@ -665,12 +619,13 @@ private fun IncomingSwipePillControl(
     val knobIconColor by animateColorAsState(
         targetValue = when {
             progress < -0.52f || progress > 0.52f -> Color.White
-            else -> Color(0xFF34A853)
+            else -> knobIdleIconColor
         },
         label = "knob_icon_color"
     )
-    val declineTextColor = lerp(Color.White, IncomingCoral, (-progress * 1.6f).coerceIn(0f, 1f))
-    val answerTextColor = lerp(Color.White, IncomingMintBright, (progress * 1.6f).coerceIn(0f, 1f))
+    val declineTextColor = lerp(labelBaseColor, declineActiveColor, (-progress * 1.6f).coerceIn(0f, 1f))
+    val answerTextColor = lerp(labelBaseColor, answerActiveColor, (progress * 1.6f).coerceIn(0f, 1f))
+    val subtleIdleNudgePx = with(density) { (sin(shimmerSweep * 2.0 * PI) * 2.5).toFloat().dp.toPx() }
 
     Box(
         modifier = Modifier
@@ -692,13 +647,14 @@ private fun IncomingSwipePillControl(
                 val baseH = 58.dp.toPx()
                 val maxExpandH = h - baseH
 
+                val waveColor = if (isDarkTheme) Color.White else Color.White
                 listOf(wave1, wave2).forEach { w ->
                     val halfW = baseHalfW + w * maxExpandX
                     val curH = baseH + w * maxExpandH
-                    val alpha = ((1f - w) * (1f - w)) * 0.24f
+                    val alpha = ((1f - w) * (1f - w)) * if (isDarkTheme) 0.24f else 0.42f
                     val topLeft = Offset(cx - halfW, cy - curH / 2f)
                     drawRoundRect(
-                        color = Color.White.copy(alpha = alpha),
+                        color = waveColor.copy(alpha = alpha),
                         topLeft = topLeft,
                         size = Size(halfW * 2f, curH),
                         cornerRadius = CornerRadius(curH / 2f, curH / 2f)
@@ -706,7 +662,7 @@ private fun IncomingSwipePillControl(
                 }
 
                 val sweepR = (size.width * 0.16f) + (shimmerSweep * size.width * 0.42f)
-                val sweepAlpha = (1f - shimmerSweep) * 0.16f
+                val sweepAlpha = (1f - shimmerSweep) * if (isDarkTheme) 0.18f else 0.30f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color.White.copy(alpha = sweepAlpha), Color.Transparent),
@@ -727,9 +683,9 @@ private fun IncomingSwipePillControl(
                 )
             } else {
                 val dragGlowColor = if (progress < 0f) {
-                    IncomingCoral.copy(alpha = 0.22f + absProgress * 0.28f)
+                    IncomingCoral.copy(alpha = 0.24f + absProgress * 0.28f)
                 } else {
-                    IncomingMint.copy(alpha = 0.22f + absProgress * 0.28f)
+                    IncomingMintDark.copy(alpha = 0.24f + absProgress * 0.28f)
                 }
                 drawCircle(
                     color = dragGlowColor,
@@ -794,7 +750,7 @@ private fun IncomingSwipePillControl(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = dragOffset.value
+                    translationX = if (isDragging) dragOffset.value else dragOffset.value + subtleIdleNudgePx
                     scaleX = thumbScale
                     scaleY = thumbScale
                 }

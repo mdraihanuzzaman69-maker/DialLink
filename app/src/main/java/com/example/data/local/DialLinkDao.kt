@@ -69,6 +69,9 @@ interface DialLinkDao {
     @Query("DELETE FROM call_logs WHERE id = :id")
     suspend fun deleteCallLogById(id: Long)
 
+    @Query("DELETE FROM call_logs WHERE id IN (:ids)")
+    suspend fun deleteCallLogsByIds(ids: List<Long>)
+
     @Query("DELETE FROM call_logs")
     suspend fun clearAllCallLogs()
 

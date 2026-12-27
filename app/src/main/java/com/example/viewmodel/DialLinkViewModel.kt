@@ -146,6 +146,7 @@ data class CallLogRowUi(
     val isSpam: Boolean = false,
     val isBlocked: Boolean = false,
     val groupedCount: Int = 1,
+    val groupedIds: List<Long> = listOf(log.id),
     val isFirstInGroup: Boolean = true,
     val isLastInGroup: Boolean = true
 )
@@ -538,10 +539,15 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             val isFirstInGroup = out.lastOrNull() !is RecentsListItem.Row
             val isLastInGroup = nextStartIdx >= total || logHeaders[nextStartIdx] != header
             val titleWithCount = if (groupCount > 1) "${baseRow.displayTitle} ($groupCount)" else baseRow.displayTitle
+            val groupedIds = ArrayList<Long>(groupCount)
+            for (g in 0 until groupCount) {
+                groupedIds.add(filteredRows[idx + g].log.id)
+            }
             out.add(
                 RecentsListItem.Row(
                     baseRow.copy(
                         groupedCount = groupCount,
+                        groupedIds = groupedIds,
                         titleWithCount = titleWithCount,
                         isFirstInGroup = isFirstInGroup,
                         isLastInGroup = isLastInGroup
@@ -1156,6 +1162,17 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.deleteCallLogById(id)
             callManager.emitMessage("Call removed from history")
+        }
+    }
+
+    fun deleteCallLogs(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.deleteCallLogsByIds(ids)
+            callManager.emitMessage(
+                if (ids.size > 1) "${ids.size} calls removed from history"
+                else "Call removed from history"
+            )
         }
     }
 

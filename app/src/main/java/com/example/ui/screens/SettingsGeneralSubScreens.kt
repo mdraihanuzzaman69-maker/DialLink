@@ -904,21 +904,27 @@ internal fun IncomingCallGestureSubScreen(
                         )
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier.size(50.dp).background(Color(0xFFDF2929), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.CallEnd, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier.width(60.dp).height(46.dp).background(Color(0xFFEB5A50), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.CallEnd, contentDescription = null, tint = Color(0xFF1B1C1B), modifier = Modifier.size(21.dp))
+                                }
+                                Text("Decline", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                             }
-                            Box(
-                                modifier = Modifier.size(50.dp).background(Color(0xFF1DB954), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier.width(60.dp).height(46.dp).background(Color(0xFF4BB66D), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = null, tint = Color(0xFF1B1C1B), modifier = Modifier.size(21.dp))
+                                }
+                                Text("Answer", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         Text(
-                            text = "Tap once to answer or decline incoming calls",
+                            text = "Tap once or swipe up to answer or decline calls",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

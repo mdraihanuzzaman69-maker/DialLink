@@ -77,6 +77,13 @@ class DialLinkRepository(private val dao: DialLinkDao) {
 
     suspend fun deleteCallLogById(id: Long) = dao.deleteCallLogById(id)
 
+    suspend fun deleteCallLogsByIds(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        ids.distinct().chunked(500).forEach { batch ->
+            dao.deleteCallLogsByIds(batch)
+        }
+    }
+
     suspend fun clearAllCallLogs() = dao.clearAllCallLogs()
 
     suspend fun addOrUpdateContact(name: String, phoneNumber: String, isFavorite: Boolean): Long {

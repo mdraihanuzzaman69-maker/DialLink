@@ -29,6 +29,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -151,6 +152,7 @@ import com.example.ui.screens.SettingsSubRoute
 import com.example.data.local.CallingCard
 import com.example.data.local.CallingCardCodec
 import com.example.ui.theme.DialLinkTheme
+import com.example.viewmodel.CallLogRowUi
 import com.example.viewmodel.CallPhase
 import com.example.viewmodel.DialLinkViewModel
 import com.example.viewmodel.MainTab
@@ -476,7 +478,7 @@ private fun DialLinkApp(
     var showAnalyticsSheet by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var showHelpFeedbackDialog by remember { mutableStateOf(false) }
-    var selectedCallDetail by remember { mutableStateOf<CallLogEntity?>(null) }
+    var selectedCallDetail by remember { mutableStateOf<CallLogRowUi?>(null) }
     var selectedContactId by remember { mutableStateOf<Long?>(null) }
     var newContactPrefill by remember { mutableStateOf<Pair<String, String>?>(null) } // phone to name
     var callingCardTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // key, title, defaultName
@@ -1537,9 +1539,10 @@ private fun DialLinkApp(
         )
     }
 
-    selectedCallDetail?.let { log ->
+    selectedCallDetail?.let { row ->
         CallDetailSheetHost(
-            log = log,
+            log = row.log,
+            groupedIds = row.groupedIds,
             viewModel = viewModel,
             blockedNumbers = preferences.blockedNumbers,
             spamNumbers = preferences.spamNumbers,
@@ -1685,7 +1688,7 @@ private fun RecentsTabContent(
     themeMode: ThemeMode,
     listState: LazyListState,
     onCallClick: (String, String?) -> Unit,
-    onLogClick: (CallLogEntity) -> Unit,
+    onLogClick: (CallLogRowUi) -> Unit,
     onContactClick: (ContactEntity) -> Unit,
     onCopyNumber: (String) -> Unit,
     onEditNumberBeforeCall: (String) -> Unit,
@@ -1709,7 +1712,7 @@ private fun RecentsTabContent(
         onSearchChange = viewModel::setHistorySearch,
         onFilterChange = viewModel::setHistoryFilter,
         onClearAll = viewModel::clearAllCallLogs,
-        onDeleteLog = viewModel::deleteCallLog,
+        onDeleteLogs = viewModel::deleteCallLogs,
         onCallClick = onCallClick,
         onLogClick = onLogClick,
         onContactClick = onContactClick,
@@ -1864,11 +1867,17 @@ private fun CallOverlayHost(
         val matchedCard = remember(activeCall.phoneNumber, preferences.callingCards) {
             preferences.callingCards[CallingCardCodec.normalizeCardKey(activeCall.phoneNumber)]
         }
+        val isDarkTheme = when (preferences.themeMode) {
+            ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
         IncomingCallScreen(
             callState = activeCall,
             quickResponses = preferences.quickResponses,
             callingCard = matchedCard,
             incomingCallGesture = preferences.incomingCallGesture,
+            isDarkTheme = isDarkTheme,
             onAnswer = {
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
@@ -1938,6 +1947,7 @@ private fun AnalyticsSheetHost(
 @Composable
 private fun CallDetailSheetHost(
     log: CallLogEntity,
+    groupedIds: List<Long>,
     viewModel: DialLinkViewModel,
     blockedNumbers: Set<String>,
     spamNumbers: Set<String>,
@@ -1985,7 +1995,7 @@ private fun CallDetailSheetHost(
             viewModel.markSpam(log.phoneNumber, !isSpam)
         },
         onDelete = {
-            viewModel.deleteCallLog(log.id)
+            viewModel.deleteCallLogs(groupedIds.ifEmpty { listOf(log.id) })
             onDismiss()
         }
     )

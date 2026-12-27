@@ -72,7 +72,6 @@ fun ContactDetailSheet(
     onEditCallingCard: () -> Unit = {}
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -224,7 +223,7 @@ fun ContactDetailSheet(
                     )
                 }
                 TextButton(
-                    onClick = { showDeleteConfirm = true },
+                    onClick = onDelete,
                     modifier = Modifier.testTag("contact_detail_delete")
                 ) {
                     Icon(Icons.Filled.Delete, null, tint = MissedRed, modifier = Modifier.size(18.dp))
@@ -283,29 +282,6 @@ fun ContactDetailSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showEditDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete ${contact.name}?") },
-            text = { Text("This removes the contact from Dial Sip.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete()
-                    }
-                ) {
-                    Text(stringResource(R.string.action_delete), color = MissedRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

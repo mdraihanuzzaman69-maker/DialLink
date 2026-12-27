@@ -102,9 +102,9 @@ fun RecentsScreen(
     onSearchChange: (String) -> Unit,
     onFilterChange: (HistoryFilter) -> Unit,
     onClearAll: () -> Unit,
-    onDeleteLog: (Long) -> Unit,
+    onDeleteLogs: (List<Long>) -> Unit,
     onCallClick: (String, String?) -> Unit,
-    onLogClick: (CallLogEntity) -> Unit,
+    onLogClick: (CallLogRowUi) -> Unit,
     onContactClick: (ContactEntity) -> Unit = { onCallClick(it.phoneNumber, it.name) },
     onCopyNumber: (String) -> Unit = {},
     onEditNumberBeforeCall: (String) -> Unit = {},
@@ -387,7 +387,7 @@ fun RecentsScreen(
                         is RecentsListItem.Row -> CallLogCardRow(
                             row = entry.model,
                             onLogClick = onLogClick,
-                            onDeleteLog = onDeleteLog,
+                            onDeleteLogs = onDeleteLogs,
                             onCallClick = onCallClick,
                             onCopyNumber = onCopyNumber,
                             onEditNumberBeforeCall = onEditNumberBeforeCall,
@@ -529,8 +529,8 @@ private fun NeutralPersonAvatar() {
 @Composable
 private fun CallLogCardRow(
     row: CallLogRowUi,
-    onLogClick: (CallLogEntity) -> Unit,
-    onDeleteLog: (Long) -> Unit,
+    onLogClick: (CallLogRowUi) -> Unit,
+    onDeleteLogs: (List<Long>) -> Unit,
     onCallClick: (String, String?) -> Unit,
     onCopyNumber: (String) -> Unit,
     onEditNumberBeforeCall: (String) -> Unit,
@@ -565,7 +565,7 @@ private fun CallLogCardRow(
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .combinedClickable(
                     onClick = { menuExpanded = true },
-                    onLongClick = { onLogClick(log) }
+                    onLongClick = { onLogClick(row) }
                 )
                 .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
                 .testTag("call_log_row_${log.id}"),
@@ -677,7 +677,7 @@ private fun CallLogCardRow(
                     leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                     onClick = {
                         menuExpanded = false
-                        onDeleteLog(log.id)
+                        onDeleteLogs(row.groupedIds)
                     }
                 )
             }
