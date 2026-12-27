@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 58,
-  "latestVersionName": "1.0.15",
-  "minSupportedVersionCode": 58,
+  "latestVersionCode": 59,
+  "latestVersionName": "1.0.16",
+  "minSupportedVersionCode": 59,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.15: Fixed outgoing & incoming call screens not appearing immediately, prevented foreground service early stop, and ensured ringing calls open full-screen when opening the app or when notification banners are muted.",
+  "message": "Dial Sip v1.0.16: Complete Settings A-to-Z upgrade with Audio DSP & Codec Priority controls, Multi-Account Connect/Disconnect & Ask Every Time picker, Bangla/English Language selector, Background Setup checklist, and refreshed Incoming Call screen.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

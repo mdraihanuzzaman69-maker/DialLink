@@ -89,4 +89,111 @@
     <string name="feedback_telegram_title">Feedback (Telegram Group)</string>
     <string name="feedback_telegram_subtitle">t.me/dailsipapp</string>
     <string name="error_no_browser_or_telegram">Telegram or browser not available</string>
+
+    <!-- Settings A-Z -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_sec_calls">CALLS</string>
+    <string name="settings_sec_account">ACCOUNT</string>
+    <string name="settings_sec_preferences">PREFERENCES</string>
+    <string name="settings_sec_vibration">VIBRATION</string>
+    <string name="settings_sec_sound">SOUND</string>
+    <string name="settings_sec_permissions">PERMISSIONS</string>
+    <string name="settings_sec_advanced">CALLING &amp; ADVANCED</string>
+    <string name="settings_sec_about">ABOUT</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_audio">Audio</string>
+    <string name="settings_accounts">Accounts</string>
+    <string name="settings_calling_account">Calling account</string>
+    <string name="settings_background_setup">Background setup</string>
+    <string name="settings_about_app">About Dial Sip</string>
+    <string name="settings_privacy_policy">Privacy Policy</string>
+    <string name="settings_app_version">App Version</string>
+    <string name="settings_check_update">Check for update</string>
+    <string name="settings_logout">Logout</string>
+    <string name="settings_my_accounts">My Accounts</string>
+    <string name="settings_audio_sub">Codec priority, echo cancellation, DTMF</string>
+    <string name="settings_theme_sub">Dark mode settings</string>
+    <string name="settings_background_setup_sub">Make sure calls ring when the app is closed</string>
+    <string name="settings_about_app_sub">App features and information</string>
+    <string name="settings_privacy_policy_sub">Read our privacy policy</string>
+    <string name="settings_check_update_sub">See if a newer version is available</string>
+    <string name="settings_logout_sub">Sign out of your account</string>
+
+    <string name="calls_sip_title">SIP / Calls</string>
+    <string name="calls_sip_on_sub">Calls are ON — you can call and receive calls</string>
+    <string name="calls_sip_off_sub">Calls are OFF — SIP calling paused</string>
+    <string name="calls_reg_status_title">Registration Status</string>
+    <string name="reg_status_ready">Registered — ready to receive calls</string>
+    <string name="reg_status_syncing">Connecting to SIP server…</string>
+    <string name="reg_status_paused">Paused — SIP calls turned off</string>
+    <string name="calling_account_always_sub">Always call from this account</string>
+    <string name="calling_account_ask_every_time">Ask every time</string>
+    <string name="calling_account_ask_sub">Choose the account when you call</string>
+    <string name="calling_account_none">Add a SIP account to make calls</string>
+    <string name="accounts_usage_footer">%1$d of 3 accounts used</string>
+
+    <string name="lang_use_system">Use system language</string>
+    <string name="lang_english">English</string>
+    <string name="lang_bangla">বাংলা</string>
+
+    <string name="vib_incoming_title">Incoming Calls</string>
+    <string name="vib_incoming_sub">Vibrate while a call is ringing</string>
+    <string name="vib_notif_title">Notifications</string>
+    <string name="vib_notif_sub">Vibrate for missed calls &amp; alerts</string>
+    <string name="vib_keypad_title">Keypad</string>
+    <string name="vib_keypad_sub">Vibrate on dial pad taps</string>
+
+    <string name="sound_keypad_tones">Keypad Tones</string>
+    <string name="sound_keypad_tones_sub">Play dial tone when pressing keypad</string>
+    <string name="sound_custom_ringtone">Custom Ringtone</string>
+    <string name="sound_phone_default_ringtone">Phone default ringtone</string>
+    <string name="sound_notification_sound">Notification Sound</string>
+    <string name="sound_phone_default_notif">Phone default sound</string>
+    <string name="sound_choose_from_device">Choose from device…</string>
+    <string name="sound_silent">Silent</string>
+
+    <string name="perm_notifications">Notifications</string>
+    <string name="perm_notifications_sub">Allow notifications for incoming calls</string>
+    <string name="perm_contacts">Contacts</string>
+    <string name="perm_contacts_sub">Access contacts for calling</string>
+    <string name="perm_microphone">Microphone</string>
+    <string name="perm_microphone_sub">Required for voice calls</string>
+    <string name="perm_phone">Phone</string>
+    <string name="perm_phone_sub">Required for SIP calls</string>
+    <string name="perm_allowed">Allowed</string>
+    <string name="perm_allow">Allow</string>
+
+    <string name="bg_setup_intro">Complete these 4 steps so incoming SIP calls wake your screen and ring reliably even when the app is closed.</string>
+    <string name="bg_step_battery">Unrestricted battery</string>
+    <string name="bg_step_battery_sub">Prevent Android from sleeping background SIP keepalive</string>
+    <string name="bg_step_notifications">Incoming call notifications</string>
+    <string name="bg_step_notifications_sub">Show ringing alerts and missed call badges</string>
+    <string name="bg_step_fullscreen">Full-screen call display</string>
+    <string name="bg_step_fullscreen_sub">Show Answer &amp; Decline over the lock screen</string>
+
+    <string name="audio_codec_priority">CODEC PRIORITY</string>
+    <string name="audio_mode_auto">Auto</string>
+    <string name="audio_mode_auto_sub">Recommended</string>
+    <string name="audio_mode_hd">HD Only</string>
+    <string name="audio_mode_hd_sub">Best quality</string>
+    <string name="audio_mode_saver">Data Saver</string>
+    <string name="audio_mode_saver_sub">Less data</string>
+    <string name="audio_mode_manual">Manual</string>
+    <string name="audio_mode_manual_sub">Custom order</string>
+    <string name="audio_voice_processing">VOICE PROCESSING</string>
+    <string name="audio_aec_title">Echo Cancellation (AEC)</string>
+    <string name="audio_aec_sub">Removes acoustic echo during speaker &amp; earpiece calls</string>
+    <string name="audio_ns_title">Noise Suppression</string>
+    <string name="audio_ns_sub">Reduces ambient background noise from microphone</string>
+    <string name="audio_agc_title">Auto Gain Control (AGC)</string>
+    <string name="audio_agc_sub">Balances soft and loud microphone voice levels</string>
+    <string name="audio_packet_cycle">PACKET CYCLE (PTIME)</string>
+    <string name="audio_dtmf_mode">DTMF MODE</string>
+    <string name="audio_dtmf_rfc2833_sub">Standard out-of-band RTP telephone-event (recommended)</string>
+    <string name="audio_dtmf_sipinfo_sub">Send keypad digits as SIP INFO signaling messages</string>
+    <string name="audio_dtmf_inband_sub">Send audible DTMF tones directly inside voice audio</string>
+
+    <string name="logout_confirm_title">Sign out?</string>
+    <string name="logout_confirm_message">This will disconnect your active SIP session and pause incoming calls until you reconnect.</string>
 </resources>

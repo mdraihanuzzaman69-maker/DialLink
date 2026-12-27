@@ -620,6 +620,58 @@ class SipCallManager private constructor(private val appContext: Context) {
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
+    private val _updateCheckStatusText = MutableStateFlow<String?>(null)
+    val updateCheckStatusText: StateFlow<String?> = _updateCheckStatusText.asStateFlow()
+
+    private data class ResolvedMediaConfig(
+        val codec: SipCodec,
+        val sdpOrderOverride: String,
+        val ptimeMs: Int,
+        val forceWeakNetwork: Boolean
+    )
+
+    private fun resolveMediaConfig(prefs: AppPreferences, account: SipAccountEntity?): ResolvedMediaConfig {
+        val hint = if (account == null || account.preferredCodec.equals("AUTO", ignoreCase = true)) {
+            account?.let { lastNegotiatedCodecs[it.id] } ?: prefs.defaultCodec
+        } else {
+            account.preferredCodec
+        }
+        val fallbackCodec = SipCodec.fromCode(hint)
+        val ptime = prefs.packetCycleMs.takeIf { it in setOf(10, 20, 30, 40) } ?: 20
+        return when (prefs.codecPriorityMode.uppercase()) {
+            "HD_ONLY" -> ResolvedMediaConfig(
+                codec = SipCodec.PCMU,
+                sdpOrderOverride = "0 8 101",
+                ptimeMs = ptime,
+                forceWeakNetwork = isLowBandwidthMode
+            )
+            "DATA_SAVER" -> ResolvedMediaConfig(
+                codec = SipCodec.PCMA,
+                sdpOrderOverride = "8 0 101",
+                ptimeMs = 40,
+                forceWeakNetwork = true
+            )
+            "MANUAL" -> {
+                val firstCodec = SipCodec.fromCode(prefs.codecOrder.firstOrNull() ?: fallbackCodec.sdpName)
+                ResolvedMediaConfig(
+                    codec = firstCodec,
+                    sdpOrderOverride = SipCodec.sdpOfferOrderFrom(prefs.codecOrder, fallbackCodec),
+                    ptimeMs = ptime,
+                    forceWeakNetwork = isLowBandwidthMode
+                )
+            }
+            else -> {
+                val order = if (fallbackCodec == SipCodec.PCMU) "0 8 101" else "8 0 101"
+                ResolvedMediaConfig(
+                    codec = fallbackCodec,
+                    sdpOrderOverride = order,
+                    ptimeMs = ptime,
+                    forceWeakNetwork = isLowBandwidthMode
+                )
+            }
+        }
+    }
+
     private var lastUpdateCheckMs: Long = 0L
     private var dismissedOptionalVersionCode: Int = 0
 
@@ -641,10 +693,14 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (_isCheckingUpdate.value) return
         scope.launch {
             _isCheckingUpdate.value = true
+            if (manual) {
+                _updateCheckStatusText.value = "Checking for updates…"
+            }
             lastUpdateCheckMs = System.currentTimeMillis()
             when (val result = AppUpdateChecker.checkForUpdate()) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     val info = result.info
+                    _updateCheckStatusText.value = "Update available: v${info.latestVersionName}"
                     if (info.isMandatory || info.latestVersionCode != dismissedOptionalVersionCode || manual) {
                         _availableUpdate.value = info
                     }
@@ -661,12 +717,16 @@ class SipCallManager private constructor(private val appContext: Context) {
                 is UpdateCheckResult.UpToDate -> {
                     _availableUpdate.value = null
                     if (manual) {
-                        _snackbarMessage.tryEmit("You're on the latest version (v${result.currentVersionName})")
+                        val msg = "You're on the latest version (v${result.currentVersionName})"
+                        _updateCheckStatusText.value = msg
+                        _snackbarMessage.tryEmit(msg)
                     }
                 }
                 is UpdateCheckResult.Error -> {
                     if (manual) {
-                        _snackbarMessage.tryEmit("Could not check for updates (${result.reason})")
+                        val msg = "Could not check right now (${result.reason})"
+                        _updateCheckStatusText.value = msg
+                        _snackbarMessage.tryEmit(msg)
                     }
                 }
             }
@@ -907,6 +967,62 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    suspend fun disconnectAccount(account: SipAccountEntity) {
+        if (registeredAccount?.id == account.id || account.isActive) {
+            stopServiceLoops()
+            registeredAccount = null
+            withContext(Dispatchers.IO) {
+                runCatching { sipEngine.unregister(account) }
+                sipEngine.close()
+            }
+            _serviceStatus.value = "Disconnected"
+        }
+        repository.updateRegistrationStatus(
+            accountId = account.id,
+            status = SipRegistrationStatus.UNREGISTERED.name,
+            message = "Disconnected • Tap Connect",
+            latencyMs = account.lastLatencyMs,
+            registeredAt = account.lastRegisteredAt
+        )
+    }
+
+    suspend fun connectAccount(account: SipAccountEntity) {
+        if (isSwitchedOffMode) {
+            isSwitchedOffMode = false
+            prefsRepo.setSwitchedOffMode(false)
+        }
+        if (!account.isActive) {
+            switchToAccount(account, silent = false)
+        } else {
+            startForegroundServiceIfNeeded(true)
+            registerAccount(account, silent = false)
+        }
+    }
+
+    fun logoutActiveAccount() {
+        scope.launch {
+            val all = repository.accounts.first()
+            stopServiceLoops()
+            stopCallForegroundService()
+            SipKeepAliveReceiver.cancelHeartbeat(appContext)
+            registeredAccount = null
+            withContext(Dispatchers.IO) {
+                all.forEach { runCatching { sipEngine.unregister(it) } }
+                sipEngine.close()
+            }
+            all.forEach { acc ->
+                repository.updateRegistrationStatus(
+                    accountId = acc.id,
+                    status = SipRegistrationStatus.UNREGISTERED.name,
+                    message = "Signed out",
+                    latencyMs = acc.lastLatencyMs,
+                    registeredAt = acc.lastRegisteredAt
+                )
+            }
+            _serviceStatus.value = "Signed out"
+        }
+    }
+
     private fun startBackgroundLoops(account: SipAccountEntity) {
         registeredAccount = account
         if (keepAliveJob?.isActive != true) {
@@ -1104,6 +1220,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         !rtpSession.isSessionRunning()
                                     ) {
                                         dialog.remoteSdp = lateSdp
+                                        val prefs = prefsRepo.preferences.first()
                                         val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
                                             appContext,
                                             android.Manifest.permission.RECORD_AUDIO
@@ -1114,7 +1231,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                                                 remoteHost = lateSdp.host,
                                                 remotePort = lateSdp.port,
                                                 codec = lateSdp.codec,
-                                                hasMicPermission = hasMic
+                                                hasMicPermission = hasMic,
+                                                noiseReductionEnabled = prefs.noiseReductionEnabled,
+                                                hearingAidsEnabled = prefs.hearingAidsEnabled,
+                                                echoCancellationEnabled = prefs.echoCancellationEnabled,
+                                                autoGainControlEnabled = prefs.autoGainControlEnabled,
+                                                packetCycleMs = prefs.packetCycleMs
                                             )
                                         }
                                     }
@@ -1554,9 +1676,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                 handleRemoteCancel(pending, reason = "FCM CANCEL")
             }
             if (callerNumber.isNotBlank() && callId.isNotBlank() && markMissedLoggedOnce(callId)) {
+                val prefsNow = prefsRepo.preferences.first()
                 notificationHelper.showMissedCallNotification(
                     callerName = callerName.ifBlank { callerNumber },
-                    callerNumber = callerNumber
+                    callerNumber = callerNumber,
+                    soundUri = prefsNow.notificationSoundUri,
+                    vibrateEnabled = prefsNow.vibrateOnNotifications
                 )
             }
         }
@@ -1799,7 +1924,14 @@ class SipCallManager private constructor(private val appContext: Context) {
     ) {
         if (!markMissedLoggedOnce(invite.callId)) return
         missedStreakCount = (missedStreakCount + 1).coerceAtLeast(1)
-        notificationHelper.showMissedCallNotification(displayName, invite.callerNumber, missedCount = missedStreakCount)
+        val prefs = prefsRepo.preferences.first()
+        notificationHelper.showMissedCallNotification(
+            callerName = displayName,
+            callerNumber = invite.callerNumber,
+            missedCount = missedStreakCount,
+            soundUri = prefs.notificationSoundUri,
+            vibrateEnabled = prefs.vibrateOnNotifications
+        )
         repository.insertCallLog(
             CallLogEntity(
                 displayName = displayName.ifBlank { invite.callerNumber },
@@ -1880,8 +2012,14 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (!markMissedLoggedOnce(pending.callId)) return
         missedStreakCount = (missedStreakCount + 1).coerceAtLeast(1)
         val count = missedStreakCount
-        notificationHelper.showMissedCallNotification(displayName, pending.callerNumber, missedCount = count)
         val prefs = prefsRepo.preferences.first()
+        notificationHelper.showMissedCallNotification(
+            callerName = displayName,
+            callerNumber = pending.callerNumber,
+            missedCount = count,
+            soundUri = prefs.notificationSoundUri,
+            vibrateEnabled = prefs.vibrateOnNotifications
+        )
         if (prefs.announceMissedCalls) {
             val mode = runCatching { AnnounceCallerMode.valueOf(prefs.announceCallerMode) }
                 .getOrDefault(AnnounceCallerMode.OFF)
@@ -2160,7 +2298,8 @@ class SipCallManager private constructor(private val appContext: Context) {
             val activeAcc = registeredAccount ?: repository.accounts.first().let { list ->
                 list.firstOrNull { it.isActive } ?: list.firstOrNull()
             }
-            val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(activeAcc?.preferredCodec ?: "PCMU")
+            val mediaCfg = resolveMediaConfig(prefs, activeAcc)
+            val codec = invite.remoteSdp?.codec ?: mediaCfg.codec
             val localRtpPort = withContext(Dispatchers.IO) {
                 runCatching { rtpSession.allocateLocalPort() }.getOrDefault(0)
             }
@@ -2193,7 +2332,13 @@ class SipCallManager private constructor(private val appContext: Context) {
                 return@launch
             }
             val dialog = runCatching {
-                sipEngine.answerIncomingInvite(invite, localRtpPort, codec)
+                sipEngine.answerIncomingInvite(
+                    invite = invite,
+                    localRtpPort = localRtpPort,
+                    preferredCodec = codec,
+                    sdpOrderOverride = mediaCfg.sdpOrderOverride,
+                    ptimeMs = mediaCfg.ptimeMs
+                )
             }.getOrElse { err ->
                 answeringCallId = null
                 rtpSession.stop()
@@ -2233,7 +2378,7 @@ class SipCallManager private constructor(private val appContext: Context) {
 
             invite.remoteSdp?.let { remoteSdp ->
                 refreshNetworkQuality()
-                rtpSession.setWeakNetworkMode(isLowBandwidthMode)
+                rtpSession.setWeakNetworkMode(mediaCfg.forceWeakNetwork)
                 withContext(Dispatchers.IO) {
                     rtpSession.start(
                         scope = scope,
@@ -2242,7 +2387,10 @@ class SipCallManager private constructor(private val appContext: Context) {
                         codec = remoteSdp.codec,
                         hasMicPermission = hasMicPermission,
                         noiseReductionEnabled = prefs.noiseReductionEnabled,
-                        hearingAidsEnabled = prefs.hearingAidsEnabled
+                        hearingAidsEnabled = prefs.hearingAidsEnabled,
+                        echoCancellationEnabled = prefs.echoCancellationEnabled,
+                        autoGainControlEnabled = prefs.autoGainControlEnabled,
+                        packetCycleMs = mediaCfg.ptimeMs
                     )
                 }
             }
@@ -2450,11 +2598,16 @@ class SipCallManager private constructor(private val appContext: Context) {
 
                 var earlyMediaStarted = false
                 var announcedWaitingHint = false
+                val mediaCfg = resolveMediaConfig(prefs, activeAcc)
+                sipEngine.lowBandwidthMode = mediaCfg.forceWeakNetwork
+                rtpSession.setWeakNetworkMode(mediaCfg.forceWeakNetwork)
                 val result = sipEngine.placeInvite(
                     account = callAccount,
                     destination = formattedNumber,
                     localRtpPort = localRtpPort,
-                    preferredCodec = codec,
+                    preferredCodec = mediaCfg.codec,
+                    sdpOrderOverride = mediaCfg.sdpOrderOverride,
+                    ptimeMs = mediaCfg.ptimeMs,
                     onDialogCreated = { dialog ->
                         // Store IMMEDIATELY so Hang Up can send CANCEL even while still Connecting/Ringing!
                         activeDialog = dialog
@@ -2495,6 +2648,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         hasMicPermission = hasMicPermission,
                                         noiseReductionEnabled = prefs.noiseReductionEnabled,
                                         hearingAidsEnabled = prefs.hearingAidsEnabled,
+                                        echoCancellationEnabled = prefs.echoCancellationEnabled,
+                                        autoGainControlEnabled = prefs.autoGainControlEnabled,
+                                        packetCycleMs = mediaCfg.ptimeMs,
                                         onFirstAudioPacket = { tonePlayer.stopRingback() }
                                     )
                                 }
@@ -2515,7 +2671,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                         callerAnnouncer.stopStatusPrompt()
                         activeDialog = dialog
                         tonePlayer.playConnectedChime()
-                        val negotiatedCodec = dialog.remoteSdp?.codec ?: codec
+                        val negotiatedCodec = dialog.remoteSdp?.codec ?: mediaCfg.codec
                         lastNegotiatedCodecs[activeAcc.id] = negotiatedCodec.sdpName
                         _activeCall.update {
                             it.copy(
@@ -2540,7 +2696,10 @@ class SipCallManager private constructor(private val appContext: Context) {
                                     codec = negotiatedCodec,
                                     hasMicPermission = hasMicPermission,
                                     noiseReductionEnabled = prefs.noiseReductionEnabled,
-                                    hearingAidsEnabled = prefs.hearingAidsEnabled
+                                    hearingAidsEnabled = prefs.hearingAidsEnabled,
+                                    echoCancellationEnabled = prefs.echoCancellationEnabled,
+                                    autoGainControlEnabled = prefs.autoGainControlEnabled,
+                                    packetCycleMs = mediaCfg.ptimeMs
                                 )
                             }
                         }
@@ -2910,7 +3069,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         _activeCall.update { it.copy(dtmfBuffer = (it.dtmfBuffer + digit).takeLast(18)) }
         val dialog = activeDialog ?: return
         scope.launch {
-            sipEngine.sendDtmfInfo(dialog, digit)
+            when (prefsRepo.preferences.first().dtmfMode.uppercase()) {
+                "IN_BAND" -> rtpSession.queueInBandDtmf(digit)
+                "SIP_INFO" -> sipEngine.sendDtmfInfo(dialog, digit)
+                else -> withContext(Dispatchers.IO) { rtpSession.sendDtmfRfc2833(digit) }
+            }
         }
     }
 }

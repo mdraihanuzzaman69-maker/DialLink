@@ -308,6 +308,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     val playingStatusPrompt: StateFlow<CallStatusPromptType?> = callManager.playingStatusPrompt
     val availableUpdate: StateFlow<AppUpdateInfo?> = callManager.availableUpdate
     val isCheckingUpdate: StateFlow<Boolean> = callManager.isCheckingUpdate
+    val updateCheckStatusText: StateFlow<String?> = callManager.updateCheckStatusText
 
     private val _selectedTab = MutableStateFlow(MainTab.RECENTS)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -1007,6 +1008,27 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun disconnectAccount(account: SipAccountEntity) {
+        viewModelScope.launch {
+            callManager.disconnectAccount(account)
+        }
+    }
+
+    fun connectAccount(account: SipAccountEntity) {
+        viewModelScope.launch {
+            callManager.connectAccount(account)
+            if (account.effectivePortalUrl.isNotBlank()) {
+                syncBalanceFromAmarIp(account.copy(isActive = true), silent = true)
+            }
+        }
+    }
+
+    fun logoutActiveAccount() {
+        _remoteCdrRows.value = emptyList()
+        _webFallbackAccount.value = null
+        callManager.logoutActiveAccount()
+    }
+
     fun pingAccount(account: SipAccountEntity) {
         viewModelScope.launch {
             val result = callManager.pingAccount(account)
@@ -1045,6 +1067,20 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             return
         }
         callManager.placeSipCall(activeAcc, phoneNumber, displayName, hasMicPermission)
+    }
+
+    fun placeSipCallWithAccount(
+        account: SipAccountEntity,
+        phoneNumber: String,
+        displayName: String? = null,
+        hasMicPermission: Boolean
+    ) {
+        viewModelScope.launch {
+            if (!account.isActive) {
+                repository.setActiveAccount(account.id)
+            }
+            callManager.placeSipCall(account, phoneNumber, displayName, hasMicPermission)
+        }
     }
 
     fun endActiveCall() {
@@ -1383,6 +1419,47 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun setCallStatusVoicePromptsEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setCallStatusVoicePromptsEnabled(enabled) }
+    }
+
+    fun setAskCallingAccountEveryTime(ask: Boolean) {
+        viewModelScope.launch { prefsRepo.setAskCallingAccountEveryTime(ask) }
+    }
+
+    fun setAppLanguage(languageCode: String) {
+        com.example.data.local.LocaleHelper.persistLanguage(getApplication(), languageCode)
+        viewModelScope.launch { prefsRepo.setAppLanguage(languageCode) }
+    }
+
+    fun setVibrateOnNotifications(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setVibrateOnNotifications(enabled) }
+    }
+
+    fun setNotificationSound(uri: String, title: String) {
+        viewModelScope.launch { prefsRepo.setNotificationSound(uri, title) }
+    }
+
+    fun setCodecPriorityMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setCodecPriorityMode(mode) }
+    }
+
+    fun setCodecOrder(order: List<String>) {
+        viewModelScope.launch { prefsRepo.setCodecOrder(order) }
+    }
+
+    fun setEchoCancellationEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setEchoCancellationEnabled(enabled) }
+    }
+
+    fun setAutoGainControlEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoGainControlEnabled(enabled) }
+    }
+
+    fun setPacketCycleMs(cycleMs: Int) {
+        viewModelScope.launch { prefsRepo.setPacketCycleMs(cycleMs) }
+    }
+
+    fun setDtmfMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setDtmfMode(mode) }
     }
 
     fun toggleStatusPromptPreview(type: CallStatusPromptType) {

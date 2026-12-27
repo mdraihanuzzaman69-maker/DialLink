@@ -6,6 +6,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.CallingCard
 import com.example.data.local.CallingCardCodec
 import com.example.data.local.ThemeMode
+import com.example.sip.SipCodec
 import com.example.viewmodel.HistoryFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,8 +45,20 @@ class ExampleRobolectricTest {
 
     val defaults = AppPreferences()
     assertEquals(ThemeMode.SYSTEM, defaults.themeMode)
-    assertEquals("SWIPE", defaults.incomingCallGesture)
+    assertEquals("TAP", defaults.incomingCallGesture)
+    assertEquals("AUTO", defaults.codecPriorityMode)
+    assertEquals(20, defaults.packetCycleMs)
+    assertEquals("RFC2833", defaults.dtmfMode)
+    assertTrue(defaults.echoCancellationEnabled)
     assertTrue(defaults.noiseReductionEnabled)
+    assertTrue(defaults.autoGainControlEnabled)
     assertTrue(HistoryFilter.entries.contains(HistoryFilter.RECORDINGS))
+  }
+
+  @Test
+  fun `codec priority offer order preserves telephone-event 101`() {
+    assertEquals("0 8 101", SipCodec.sdpOfferOrderFrom(listOf("PCMU", "PCMA"), SipCodec.PCMU))
+    assertEquals("8 0 101", SipCodec.sdpOfferOrderFrom(listOf("PCMA", "PCMU"), SipCodec.PCMU))
+    assertEquals("0 8 101", SipCodec.sdpOfferOrderFrom(emptyList(), SipCodec.PCMU))
   }
 }

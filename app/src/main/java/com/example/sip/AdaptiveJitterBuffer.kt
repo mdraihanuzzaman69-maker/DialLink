@@ -15,7 +15,7 @@ data class JitterQualitySnapshot(
  * and aggressively trims stale bursts so voice stays tight and never falls behind.
  */
 class AdaptiveJitterBuffer(
-    private val samplesPerFrame: Int = 160,
+    @Volatile private var samplesPerFrame: Int = 160,
     private var minTargetFrames: Int = 1,  // 20ms ultra-low latency on good connections
     private var maxTargetFrames: Int = 5,  // 100ms cap on good connections
     private var maxQueueFrames: Int = 8    // Hard cap (160ms) prevents accumulating voice delay
@@ -36,14 +36,21 @@ class AdaptiveJitterBuffer(
     private var hasTransit = false
     private var jitterMs = 0.0
 
-    // Packet Loss Concealment state (supports 20ms / 40ms / 60ms packets)
-    private val lastGoodFrame = ShortArray(samplesPerFrame * 4)
-    private val plcScratch = ShortArray(samplesPerFrame * 4)
+    // Packet Loss Concealment state (supports 10ms / 20ms / 30ms / 40ms / bundled packets up to 1280 samples)
+    private val lastGoodFrame = ShortArray(320 * 4)
+    private val plcScratch = ShortArray(320 * 4)
     private var lastGoodFrameLen = samplesPerFrame
     private var consecutiveLost = 0
     private var consecutiveOverflowTicks = 0
     private var windowGoodPackets = 0
     private var windowLostPackets = 0
+
+    fun configureFrameSamples(newSamplesPerFrame: Int) {
+        synchronized(lock) {
+            samplesPerFrame = newSamplesPerFrame.coerceIn(80, 320)
+            lastGoodFrameLen = samplesPerFrame
+        }
+    }
 
     fun setWeakNetworkMode(enabled: Boolean) {
         synchronized(lock) {
@@ -162,7 +169,7 @@ class AdaptiveJitterBuffer(
                 (targetFrames - 1).coerceAtLeast(neededFrames)
             }
 
-            val copyLen = sampleCount.coerceIn(1, samplesPerFrame * 4)
+            val copyLen = sampleCount.coerceIn(1, lastGoodFrame.size)
             val frame = ShortArray(copyLen)
             System.arraycopy(pcm, 0, frame, 0, copyLen)
             buffer[seq and 0xFFFF] = frame

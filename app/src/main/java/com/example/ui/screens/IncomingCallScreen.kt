@@ -83,6 +83,9 @@ import com.example.viewmodel.ActiveCallState
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private val IncomingCobaltTop = Color(0xFF1F44AD)
+private val IncomingCobaltMid = Color(0xFF1A3A9C)
+private val IncomingCobaltBottom = Color(0xFF142D7A)
 private val IncomingBgTop = Color(0xFF282A29)
 private val IncomingBgMid = Color(0xFF222423)
 private val IncomingBgBottom = Color(0xFF1C1E1D)
@@ -95,12 +98,23 @@ private fun formatIncomingNumber(raw: String): String {
     val cleaned = raw.trim()
     val digits = cleaned.filter { it.isDigit() }
     return when {
-        digits.startsWith("880") && digits.length == 13 ->
-            "+880 ${digits.substring(3, 7)}-${digits.substring(7)}"
+        digits.startsWith("880") && digits.length == 13 -> "+$digits"
         digits.startsWith("01") && digits.length == 11 ->
             "${digits.substring(0, 5)}-${digits.substring(5)}"
         else -> cleaned
     }
+}
+
+private fun incomingAvatarMonogram(displayName: String, hasSavedName: Boolean, rawNumber: String): String {
+    if (hasSavedName) {
+        val parts = displayName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (parts.size >= 2) {
+            return "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
+        }
+        return displayName.trim().take(2).uppercase()
+    }
+    val digits = rawNumber.filter { it.isDigit() }
+    return if (digits.length >= 2) digits.take(2) else rawNumber.take(2).uppercase().ifBlank { "?" }
 }
 
 private fun inferCountryLabel(raw: String): String {
@@ -124,7 +138,7 @@ fun IncomingCallScreen(
     callState: ActiveCallState,
     @Suppress("UNUSED_PARAMETER") quickResponses: List<String> = emptyList(),
     callingCard: com.example.data.local.CallingCard? = null,
-    incomingCallGesture: String = "SWIPE",
+    incomingCallGesture: String = "TAP",
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSendQuickResponse: (String) -> Unit = {}
@@ -135,22 +149,27 @@ fun IncomingCallScreen(
         (context as? Activity)?.moveTaskToBack(true)
     }
 
+    val isTapMode = incomingCallGesture.equals("TAP", ignoreCase = true)
     val rawNumber = callState.phoneNumber.trim()
     val hasSavedName = callState.displayName.isNotBlank() &&
         callState.displayName.trim() != rawNumber
-    val headlineText = remember(callState.displayName, rawNumber) {
+    val headlineText = remember(callState.displayName, rawNumber, isTapMode) {
         if (hasSavedName) callState.displayName.trim() else formatIncomingNumber(rawNumber)
     }
-    val subtitleText = remember(callState.callerInfoLabel, rawNumber, hasSavedName) {
+    val subtitleText = remember(callState.callerInfoLabel, rawNumber, hasSavedName, isTapMode) {
         when {
             callState.callerInfoLabel.isNotBlank() -> callState.callerInfoLabel
             hasSavedName -> formatIncomingNumber(rawNumber)
+            isTapMode -> "Not in contacts"
             else -> inferCountryLabel(rawNumber)
         }
     }
     val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
+    val monogram = remember(callState.displayName, hasSavedName, rawNumber) {
+        incomingAvatarMonogram(callState.displayName, hasSavedName, rawNumber)
+    }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "google_incoming_anim")
+    val infiniteTransition = rememberInfiniteTransition(label = "incoming_anim")
     val ring1 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -163,7 +182,6 @@ fun IncomingCallScreen(
         animationSpec = infiniteRepeatable(tween(2400, delayMillis = 800, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "ring2"
     )
-    // Symmetrical radiating capsule pulse matching the reference video (00:07 -> 00:16)
     val wave1 by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -189,17 +207,19 @@ fun IncomingCallScreen(
         label = "shimmer_sweep"
     )
 
-    val bgBrush = remember(callingCard) {
-        if (callingCard != null) {
-            Brush.verticalGradient(
+    val bgBrush = remember(callingCard, isTapMode) {
+        when {
+            callingCard != null -> Brush.verticalGradient(
                 colors = listOf(
                     callingCard.theme.topColor,
                     callingCard.theme.bottomColor,
                     Color(0xFF141516)
                 )
             )
-        } else {
-            Brush.verticalGradient(colors = listOf(IncomingBgTop, IncomingBgMid, IncomingBgBottom))
+            isTapMode -> Brush.verticalGradient(
+                colors = listOf(IncomingCobaltTop, IncomingCobaltMid, IncomingCobaltBottom)
+            )
+            else -> Brush.verticalGradient(colors = listOf(IncomingBgTop, IncomingBgMid, IncomingBgBottom))
         }
     }
     val headlineFont = when (callingCard?.fontStyle) {
@@ -208,7 +228,7 @@ fun IncomingCallScreen(
     }
     val headlineWeight = when (callingCard?.fontStyle) {
         1 -> FontWeight.Bold
-        else -> FontWeight.Medium
+        else -> FontWeight.Bold
     }
 
     Box(
@@ -224,147 +244,299 @@ fun IncomingCallScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(52.dp))
+            if (isTapMode) {
+                Spacer(modifier = Modifier.height(34.dp))
 
-            // Clean Google Phone header: "Call via <provider> from"
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
-                        append("Call via ")
-                    }
-                    withStyle(SpanStyle(color = IncomingMint, fontWeight = FontWeight.SemiBold)) {
-                        append(viaLabel)
-                    }
-                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
-                        append(" from")
-                    }
-                },
-                fontFamily = PlusJakartaSansFamily,
-                fontSize = 15.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Big crisp caller number or saved name
-            Text(
-                text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
-                fontFamily = headlineFont,
-                fontWeight = headlineWeight,
-                fontSize = 35.sp,
-                lineHeight = 42.sp,
-                letterSpacing = (-0.4).sp,
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (callingCard != null && callingCard.subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = callingCard.subtitle,
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp,
-                        color = callingCard.theme.accentColor,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (subtitleText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = subtitleText,
-                    fontFamily = if (hasSavedName) JetBrainsMonoFamily else PlusJakartaSansFamily,
-                    fontWeight = FontWeight.Medium,
+                    text = "Incoming Call",
+                    fontFamily = PlusJakartaSansFamily,
                     fontSize = 15.sp,
-                    color = Color.White.copy(alpha = 0.78f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.88f)
                 )
-            }
 
-            if (callState.isLikelySpam) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MissedRed.copy(alpha = 0.24f),
-                    modifier = Modifier.testTag("incoming_spam_badge")
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Box(
+                    modifier = Modifier.size(164.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Report,
-                            contentDescription = "Suspected spam",
-                            tint = IncomingCoral,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Suspected spam caller",
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = IncomingCoral
-                        )
-                    }
-                }
-            }
-
-            // Spacious middle canvas with clean breathing rings for saved callers or calling card photo
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                val cardPhoto = callingCard?.photoUri.orEmpty()
-                if (hasSavedName || cardPhoto.isNotBlank()) {
-                    Canvas(modifier = Modifier.size(210.dp)) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
                         val c = Offset(size.width / 2f, size.height / 2f)
-                        val baseR = 52.dp.toPx()
-                        val expand = 48.dp.toPx()
+                        val baseR = 54.dp.toPx()
+                        val expand = 28.dp.toPx()
                         listOf(ring1, ring2).forEach { p ->
                             val r = baseR + p * expand
-                            val a = (1f - p) * 0.26f
+                            val a = (1f - p) * 0.34f
                             drawCircle(
-                                color = IncomingMint.copy(alpha = a),
+                                color = Color.White.copy(alpha = a),
                                 radius = r,
                                 center = c,
-                                style = Stroke(width = 1.5.dp.toPx())
+                                style = Stroke(width = 2.dp.toPx())
                             )
                         }
                     }
+                    val cardPhoto = callingCard?.photoUri.orEmpty()
                     if (cardPhoto.isNotBlank()) {
                         CallingCardPhotoAvatar(
                             photoPath = cardPhoto,
                             fallbackName = callingCard?.displayName?.ifBlank { headlineText } ?: headlineText,
-                            size = 112.dp
+                            size = 108.dp
                         )
                     } else {
-                        ContactAvatar(
-                            name = callState.displayName,
-                            size = 104.dp
+                        Box(
+                            modifier = Modifier
+                                .size(108.dp)
+                                .background(Color(0xFF23419E), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = monogram,
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
+                    fontFamily = headlineFont,
+                    fontWeight = headlineWeight,
+                    fontSize = 29.sp,
+                    lineHeight = 35.sp,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (callingCard != null && callingCard.subtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = callingCard.subtitle,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.5.sp,
+                        color = callingCard.theme.accentColor
+                    )
+                }
+
+                if (subtitleText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = subtitleText,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        color = Color.White.copy(alpha = 0.72f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.22f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(IncomingMint, CircleShape)
+                        )
+                        Text(
+                            text = "Ext $viaLabel",
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
                     }
                 }
-            }
 
-            if (incomingCallGesture.equals("TAP", ignoreCase = true)) {
+                if (callState.isLikelySpam) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MissedRed.copy(alpha = 0.34f),
+                        modifier = Modifier.testTag("incoming_spam_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Report,
+                                contentDescription = "Suspected spam",
+                                tint = IncomingCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Suspected spam caller",
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = IncomingCoral
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
                 IncomingTapControls(
+                    acceptLabel = "Accept",
                     onDecline = onDecline,
                     onAnswer = onAnswer
                 )
+
+                Spacer(modifier = Modifier.height(54.dp))
             } else {
+                Spacer(modifier = Modifier.height(52.dp))
+
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
+                            append("Call via ")
+                        }
+                        withStyle(SpanStyle(color = IncomingMint, fontWeight = FontWeight.SemiBold)) {
+                            append(viaLabel)
+                        }
+                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
+                            append(" from")
+                        }
+                    },
+                    fontFamily = PlusJakartaSansFamily,
+                    fontSize = 15.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = callingCard?.displayName?.takeIf { it.isNotBlank() } ?: headlineText,
+                    fontFamily = headlineFont,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 35.sp,
+                    lineHeight = 42.sp,
+                    letterSpacing = (-0.4).sp,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (callingCard != null && callingCard.subtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = callingCard.subtitle,
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = callingCard.theme.accentColor,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (subtitleText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = subtitleText,
+                        fontFamily = if (hasSavedName) JetBrainsMonoFamily else PlusJakartaSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        color = Color.White.copy(alpha = 0.78f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (callState.isLikelySpam) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MissedRed.copy(alpha = 0.24f),
+                        modifier = Modifier.testTag("incoming_spam_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Report,
+                                contentDescription = "Suspected spam",
+                                tint = IncomingCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Suspected spam caller",
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = IncomingCoral
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val cardPhoto = callingCard?.photoUri.orEmpty()
+                    if (hasSavedName || cardPhoto.isNotBlank()) {
+                        Canvas(modifier = Modifier.size(210.dp)) {
+                            val c = Offset(size.width / 2f, size.height / 2f)
+                            val baseR = 52.dp.toPx()
+                            val expand = 48.dp.toPx()
+                            listOf(ring1, ring2).forEach { p ->
+                                val r = baseR + p * expand
+                                val a = (1f - p) * 0.26f
+                                drawCircle(
+                                    color = IncomingMint.copy(alpha = a),
+                                    radius = r,
+                                    center = c,
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+                            }
+                        }
+                        if (cardPhoto.isNotBlank()) {
+                            CallingCardPhotoAvatar(
+                                photoPath = cardPhoto,
+                                fallbackName = callingCard?.displayName?.ifBlank { headlineText } ?: headlineText,
+                                size = 112.dp
+                            )
+                        } else {
+                            ContactAvatar(
+                                name = callState.displayName,
+                                size = 104.dp
+                            )
+                        }
+                    }
+                }
+
                 IncomingSwipePillControl(
                     wave1 = wave1,
                     wave2 = wave2,
@@ -373,15 +545,16 @@ fun IncomingCallScreen(
                     onDecline = onDecline,
                     onAnswer = onAnswer
                 )
-            }
 
-            Spacer(modifier = Modifier.height(64.dp))
+                Spacer(modifier = Modifier.height(64.dp))
+            }
         }
     }
 }
 
 @Composable
 private fun IncomingTapControls(
+    acceptLabel: String,
     onDecline: () -> Unit,
     onAnswer: () -> Unit
 ) {
@@ -399,7 +572,7 @@ private fun IncomingTapControls(
             Surface(
                 onClick = onDecline,
                 shape = CircleShape,
-                color = Color(0xFFD93025),
+                color = Color(0xFFE53935),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .size(72.dp)
@@ -419,7 +592,7 @@ private fun IncomingTapControls(
                 fontFamily = PlusJakartaSansFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.9f)
+                color = Color.White.copy(alpha = 0.92f)
             )
         }
         Column(
@@ -429,7 +602,7 @@ private fun IncomingTapControls(
             Surface(
                 onClick = onAnswer,
                 shape = CircleShape,
-                color = Color(0xFF1E8E3E),
+                color = Color(0xFF2CA84A),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .size(72.dp)
@@ -445,11 +618,11 @@ private fun IncomingTapControls(
                 }
             }
             Text(
-                text = "Answer",
+                text = acceptLabel,
                 fontFamily = PlusJakartaSansFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.9f)
+                color = Color.White.copy(alpha = 0.92f)
             )
         }
     }
@@ -508,7 +681,6 @@ private fun IncomingSwipePillControl(
             .background(trackColor),
         contentAlignment = Alignment.Center
     ) {
-        // Dual symmetrical radiating capsule wave + soft luminous sheen inside the dark pill track
         Canvas(modifier = Modifier.fillMaxSize()) {
             val h = size.height
             val cx = size.width / 2f + dragOffset.value
@@ -533,7 +705,6 @@ private fun IncomingSwipePillControl(
                     )
                 }
 
-                // Soft outward horizontal brightness pulse toward Decline & Answer (matching video 00:16)
                 val sweepR = (size.width * 0.16f) + (shimmerSweep * size.width * 0.42f)
                 val sweepAlpha = (1f - shimmerSweep) * 0.16f
                 drawCircle(
@@ -568,7 +739,6 @@ private fun IncomingSwipePillControl(
             }
         }
 
-        // Clean Decline & Answer labels with zero extra chevrons (matching video)
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -619,7 +789,6 @@ private fun IncomingSwipePillControl(
             }
         }
 
-        // Plump white horizontal pill thumb driven purely on GPU graphicsLayer for 144Hz smoothness
         val idleScale = 1f + knobBreathe * 0.045f
         val thumbScale = if (isDragging) 1.07f else idleScale
         Box(

@@ -1144,6 +1144,8 @@ class SipEngine {
         destination: String,
         localRtpPort: Int,
         preferredCodec: SipCodec,
+        sdpOrderOverride: String? = null,
+        ptimeMs: Int? = null,
         onDialogCreated: (SipCallDialog) -> Unit = {},
         shouldCancel: () -> Boolean = { false },
         onStatusHint: (SipCallStatusHint) -> Unit = {},
@@ -1190,7 +1192,7 @@ class SipEngine {
                 )
                 onDialogCreated(dialog)
 
-                val sdp = buildSdpOffer(localIpCache, localRtpPort, preferredCodec)
+                val sdp = buildSdpOffer(localIpCache, localRtpPort, preferredCodec, sdpOrderOverride, ptimeMs)
                 val inviteReq = buildInviteRequest(
                     targetUri = targetUri,
                     callerUri = callerUri,
@@ -1806,10 +1808,12 @@ class SipEngine {
     suspend fun answerIncomingInvite(
         invite: IncomingSipInvite,
         localRtpPort: Int,
-        preferredCodec: SipCodec
+        preferredCodec: SipCodec,
+        sdpOrderOverride: String? = null,
+        ptimeMs: Int? = null
     ): SipCallDialog = withContext(Dispatchers.IO) {
         val chosenCodec = invite.remoteSdp?.codec ?: preferredCodec
-        val sdp = buildSdpOffer(localIpCache, localRtpPort, chosenCodec)
+        val sdp = buildSdpOffer(localIpCache, localRtpPort, chosenCodec, sdpOrderOverride, ptimeMs)
         val toWithTag = ensureToTag(invite.toHeader, invite.toTag)
         val localUser = parseHeaderUri(invite.toHeader)
             ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
@@ -1957,9 +1961,16 @@ class SipEngine {
         append(sdp)
     }
 
-    private fun buildSdpOffer(localIp: String, localRtpPort: Int, preferred: SipCodec): String {
+    private fun buildSdpOffer(
+        localIp: String,
+        localRtpPort: Int,
+        preferred: SipCodec,
+        sdpOrderOverride: String? = null,
+        ptimeMs: Int? = null
+    ): String {
         val sessionId = (System.currentTimeMillis() / 1000L).toString()
-        val payloadOrder = SipCodec.sdpOfferOrder(preferred.sdpName)
+        val payloadOrder = sdpOrderOverride?.takeIf { it.isNotBlank() } ?: SipCodec.sdpOfferOrder(preferred.sdpName)
+        val ptime = ptimeMs?.coerceIn(10, 40) ?: if (lowBandwidthMode) 40 else 20
         return buildString {
             append("v=0\r\n")
             append("o=DialLink $sessionId $sessionId IN IP4 $localIp\r\n")
@@ -1971,7 +1982,7 @@ class SipEngine {
             append("a=rtpmap:8 PCMA/8000\r\n")
             append("a=rtpmap:101 telephone-event/8000\r\n")
             append("a=fmtp:101 0-16\r\n")
-            append("a=ptime:${if (lowBandwidthMode) 40 else 20}\r\n")
+            append("a=ptime:$ptime\r\n")
             append("a=sendrecv\r\n")
         }
     }

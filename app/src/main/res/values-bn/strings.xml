@@ -1,0 +1,199 @@
+<resources>
+    <string name="app_name">Dial Sip</string>
+
+    <!-- Navigation -->
+    <string name="nav_recents">হোম</string>
+    <string name="nav_contacts">কন্টাক্টস</string>
+    <string name="nav_dialpad">কিপ্যাড</string>
+    <string name="nav_balances">প্রোফাইল</string>
+
+    <!-- Recents -->
+    <string name="search_history_hint">কন্টাক্ট ও নম্বর খুঁজুন</string>
+    <string name="filter_all">সব</string>
+    <string name="filter_missed">মিসড</string>
+    <string name="filter_sip">SIP</string>
+    <string name="filter_sim">SIM</string>
+    <string name="filter_favorites">পছন্দ</string>
+    <string name="action_clear_all">সব মুছুন</string>
+    <string name="recents_hint">অ্যাকশনের জন্য ট্যাপ করুন • বিস্তারিত দেখতে চাপ দিয়ে ধরুন</string>
+    <string name="section_favorites">পছন্দের তালিকা</string>
+    <string name="section_today">আজ</string>
+    <string name="section_yesterday">গতকাল</string>
+    <string name="empty_recents_title">এখনও কোনো কল নেই</string>
+    <string name="empty_recents_subtitle">SIP বা SIM কল শুরু করলে এখানে কল হিস্ট্রি দেখা যাবে।</string>
+
+    <!-- Contacts -->
+    <string name="search_contacts_hint">কন্টাক্ট খুঁজুন</string>
+    <string name="contacts_favorite_note">তারকা চিহ্নে ট্যাপ করে পছন্দ যোগ/বাদ দিন — ফোনের মূল কন্টাক্ট অপরিবর্তিত থাকবে।</string>
+    <string name="contacts_permission_title">ফোন কন্টাক্ট ইমপোর্ট করুন</string>
+    <string name="contacts_permission_desc">এক-ট্যাপ SIP কলের জন্য আপনার ফোনের কন্টাক্ট দেখার অনুমতি দিন।</string>
+    <string name="action_allow_contacts">অনুমতি দিন</string>
+    <string name="action_add_contact">নতুন কন্টাক্ট</string>
+    <string name="empty_contacts_title">কোনো কন্টাক্ট পাওয়া যায়নি</string>
+    <string name="empty_contacts_subtitle">নতুন কন্টাক্ট যোগ করুন অথবা ফোনের কন্টাক্ট দেখার অনুমতি দিন।</string>
+
+    <!-- Dialpad -->
+    <string name="section_most_called">বেশি কল করা</string>
+    <string name="section_matching_contacts">মিলে যাওয়া কন্টাক্ট</string>
+    <string name="dialpad_empty_hint">নম্বর বা SIP এক্সটেনশন লিখুন</string>
+    <string name="action_call_sip">SIP কল</string>
+    <string name="action_call_sim">SIM কল</string>
+    <string name="action_paste">পেস্ট</string>
+    <string name="action_backspace">ব্যাকস্পেস</string>
+
+    <!-- Profile & Accounts -->
+    <string name="balances_title">প্রোফাইল</string>
+    <string name="balances_subtitle">SIP অ্যাকাউন্ট ও রিচার্জ</string>
+    <string name="recharge_title">ব্যালেন্স রিচার্জ</string>
+    <string name="recharge_subtitle">amarip.net • তাৎক্ষণিক অনলাইন রিচার্জ</string>
+    <string name="action_recharge">রিচার্জ</string>
+    <string name="action_add_sip_account">+ SIP অ্যাকাউন্ট যোগ</string>
+    <string name="empty_accounts_title">কোনো SIP অ্যাকাউন্ট নেই</string>
+    <string name="empty_accounts_subtitle">VoIP কল করতে এবং লাইভ ব্যালেন্স দেখতে আপনার SIP অ্যাকাউন্ট যোগ করুন।</string>
+    <string name="settings_section_title">অডিও ও কলিং সেটিংস</string>
+
+    <!-- Active Call -->
+    <string name="call_mute">মিউট</string>
+    <string name="call_unmute">আনমিউট</string>
+    <string name="call_keypad">কিপ্যাড</string>
+    <string name="call_speaker">স্পিকার</string>
+    <string name="call_earpiece">ইয়ারপিস</string>
+    <string name="call_hold">হোল্ড</string>
+    <string name="call_resume">চালু করুন</string>
+    <string name="call_record">রেকর্ড</string>
+    <string name="call_stop_record">বন্ধ</string>
+    <string name="call_end">কল শেষ</string>
+    <string name="status_unencrypted">সাধারণ লাইন</string>
+
+    <!-- Generic -->
+    <string name="action_cancel">বাতিল</string>
+    <string name="action_save">সেভ</string>
+    <string name="action_delete">মুছুন</string>
+    <string name="action_edit">এডিট</string>
+    <string name="action_close">বন্ধ</string>
+    <string name="action_confirm">নিশ্চিত করুন</string>
+    <string name="action_top_up">টপ আপ</string>
+    <string name="action_register">রেজিস্টার</string>
+    <string name="action_ping">পিং</string>
+    <string name="cd_brand_logo">Dial Sip লোগো</string>
+    <string name="cd_call_analytics">কল বিশ্লেষণ</string>
+    <string name="cd_theme_toggle">থিম পরিবর্তন</string>
+    <string name="cd_balance_pill">প্রোফাইল ও SIP অ্যাকাউন্ট খুলুন</string>
+    <string name="cd_toggle_favorite">পছন্দ পরিবর্তন</string>
+
+    <!-- Help & Feedback -->
+    <string name="help_feedback_title">সাহায্য ও মতামত</string>
+    <string name="help_feedback_subtitle">সাপোর্ট, আপডেট ও মতামতের জন্য সরাসরি টেলিগ্রামে যোগাযোগ করুন।</string>
+    <string name="help_telegram_title">সাহায্য (টেলিগ্রাম ইনবক্স)</string>
+    <string name="help_telegram_subtitle">t.me/mdraihan_1490</string>
+    <string name="feedback_telegram_title">মতামত (টেলিগ্রাম গ্রুপ)</string>
+    <string name="feedback_telegram_subtitle">t.me/dailsipapp</string>
+    <string name="error_no_browser_or_telegram">টেলিগ্রাম বা ব্রাউজার পাওয়া যায়নি</string>
+
+    <!-- Settings A-Z -->
+    <string name="settings_title">সেটিংস</string>
+    <string name="settings_sec_calls">কল</string>
+    <string name="settings_sec_account">অ্যাকাউন্ট</string>
+    <string name="settings_sec_preferences">পছন্দসমূহ</string>
+    <string name="settings_sec_vibration">ভাইব্রেশন</string>
+    <string name="settings_sec_sound">সাউন্ড</string>
+    <string name="settings_sec_permissions">পারমিশন</string>
+    <string name="settings_sec_advanced">কলিং ও অ্যাডভান্সড</string>
+    <string name="settings_sec_about">সম্পর্কে</string>
+    <string name="settings_language">ভাষা</string>
+    <string name="settings_theme">থিম</string>
+    <string name="settings_audio">অডিও</string>
+    <string name="settings_accounts">অ্যাকাউন্টস</string>
+    <string name="settings_calling_account">কলিং অ্যাকাউন্ট</string>
+    <string name="settings_background_setup">ব্যাকগ্রাউন্ড সেটআপ</string>
+    <string name="settings_about_app">Dial Sip সম্পর্কে</string>
+    <string name="settings_privacy_policy">গোপনীয়তা নীতি</string>
+    <string name="settings_app_version">অ্যাপ ভার্সন</string>
+    <string name="settings_check_update">আপডেট চেক</string>
+    <string name="settings_logout">লগআউট</string>
+    <string name="settings_my_accounts">আমার অ্যাকাউন্টস</string>
+    <string name="settings_audio_sub">কোডেক অগ্রাধিকার, ইকো ক্যান্সেলেশন, DTMF</string>
+    <string name="settings_theme_sub">ডার্ক মোড সেটিংস</string>
+    <string name="settings_background_setup_sub">অ্যাপ বন্ধ থাকলেও কল বাজা নিশ্চিত করুন</string>
+    <string name="settings_about_app_sub">অ্যাপের ফিচার ও তথ্য</string>
+    <string name="settings_privacy_policy_sub">গোপনীয়তা নীতি পড়ুন</string>
+    <string name="settings_check_update_sub">নতুন ভার্সন আছে কিনা দেখুন</string>
+    <string name="settings_logout_sub">আপনার অ্যাকাউন্ট থেকে সাইন আউট করুন</string>
+
+    <string name="calls_sip_title">SIP / কল</string>
+    <string name="calls_sip_on_sub">কল চালু আছে — কল করা ও রিসিভ করা যাবে</string>
+    <string name="calls_sip_off_sub">কল বন্ধ আছে — SIP কলিং স্থগিত</string>
+    <string name="calls_reg_status_title">রেজিস্ট্রেশন স্ট্যাটাস</string>
+    <string name="reg_status_ready">রেজিস্টার্ড — কল রিসিভের জন্য প্রস্তুত</string>
+    <string name="reg_status_syncing">SIP সার্ভারের সাথে সংযোগ হচ্ছে…</string>
+    <string name="reg_status_paused">স্থগিত — SIP কল বন্ধ রয়েছে</string>
+    <string name="calling_account_always_sub">সবসময় এই অ্যাকাউন্ট থেকে কল করুন</string>
+    <string name="calling_account_ask_every_time">প্রতিবার জিজ্ঞাসা করুন</string>
+    <string name="calling_account_ask_sub">কল করার সময় অ্যাকাউন্ট বেছে নিন</string>
+    <string name="calling_account_none">কল করতে একটি SIP অ্যাকাউন্ট যোগ করুন</string>
+    <string name="accounts_usage_footer">৩টির মধ্যে %1$dটি অ্যাকাউন্ট ব্যবহৃত</string>
+
+    <string name="lang_use_system">সিস্টেমের ভাষা ব্যবহার করুন</string>
+    <string name="lang_english">English</string>
+    <string name="lang_bangla">বাংলা</string>
+
+    <string name="vib_incoming_title">ইনকামিং কল</string>
+    <string name="vib_incoming_sub">কল রিং হওয়ার সময় ভাইব্রেট করবে</string>
+    <string name="vib_notif_title">নোটিফিকেশন</string>
+    <string name="vib_notif_sub">মিসড কল ও অ্যালার্টের জন্য ভাইব্রেট</string>
+    <string name="vib_keypad_title">কিপ্যাড</string>
+    <string name="vib_keypad_sub">নম্বর ডায়াল করার সময় ভাইব্রেট</string>
+
+    <string name="sound_keypad_tones">কিপ্যাড টোন</string>
+    <string name="sound_keypad_tones_sub">কিপ্যাড চাপলে ডায়াল টোন বাজবে</string>
+    <string name="sound_custom_ringtone">কাস্টম রিংটোন</string>
+    <string name="sound_phone_default_ringtone">ফোনের ডিফল্ট রিংটোন</string>
+    <string name="sound_notification_sound">নোটিফিকেশন সাউন্ড</string>
+    <string name="sound_phone_default_notif">ফোনের ডিফল্ট সাউন্ড</string>
+    <string name="sound_choose_from_device">ডিভাইস থেকে বেছে নিন…</string>
+    <string name="sound_silent">নিঃশব্দ</string>
+
+    <string name="perm_notifications">নোটিফিকেশন</string>
+    <string name="perm_notifications_sub">ইনকামিং কলের নোটিফিকেশনের অনুমতি</string>
+    <string name="perm_contacts">কন্টাক্টস</string>
+    <string name="perm_contacts_sub">কলের জন্য কন্টাক্ট দেখার অনুমতি</string>
+    <string name="perm_microphone">মাইক্রোফোন</string>
+    <string name="perm_microphone_sub">ভয়েস কলের জন্য প্রয়োজনীয়</string>
+    <string name="perm_phone">ফোন</string>
+    <string name="perm_phone_sub">SIP ও ডাইরেক্ট কলের জন্য প্রয়োজনীয়</string>
+    <string name="perm_allowed">অনুমোদিত</string>
+    <string name="perm_allow">অনুমতি দিন</string>
+
+    <string name="bg_setup_intro">অ্যাপ বন্ধ থাকলেও ইনকামিং SIP কল স্ক্রিনে দেখাতে ও রিং হতে নিচের ৪টি ধাপ সম্পন্ন করুন।</string>
+    <string name="bg_step_battery">আনরেস্ট্রিক্টেড ব্যাটারি</string>
+    <string name="bg_step_battery_sub">অ্যান্ড্রয়েডকে ব্যাকগ্রাউন্ড SIP স্লিপ করা থেকে বিরত রাখুন</string>
+    <string name="bg_step_notifications">ইনকামিং কল নোটিফিকেশন</string>
+    <string name="bg_step_notifications_sub">রিং ও মিসড কল অ্যালার্ট দেখান</string>
+    <string name="bg_step_fullscreen">ফুল-স্ক্রিন কল ডিসপ্লে</string>
+    <string name="bg_step_fullscreen_sub">লক স্ক্রিনে Answer ও Decline বাটন দেখান</string>
+
+    <string name="audio_codec_priority">কোডেক অগ্রাধিকার</string>
+    <string name="audio_mode_auto">অটো</string>
+    <string name="audio_mode_auto_sub">প্রস্তাবিত</string>
+    <string name="audio_mode_hd">HD শুধু</string>
+    <string name="audio_mode_hd_sub">সর্বোচ্চ মান</string>
+    <string name="audio_mode_saver">ডেটা সেভার</string>
+    <string name="audio_mode_saver_sub">কম ডেটা</string>
+    <string name="audio_mode_manual">ম্যানুয়াল</string>
+    <string name="audio_mode_manual_sub">নিজস্ব ক্রম</string>
+    <string name="audio_voice_processing">ভয়েস প্রসেসিং</string>
+    <string name="audio_aec_title">ইকো ক্যান্সেলেশন (AEC)</string>
+    <string name="audio_aec_sub">স্পিকার ও ইয়ারপিস কলে প্রতিধ্বনি দূর করে</string>
+    <string name="audio_ns_title">নয়েজ সাপ্রেশন</string>
+    <string name="audio_ns_sub">মাইক্রোফোনের চারপাশের বাড়তি শব্দ কমায়</string>
+    <string name="audio_agc_title">অটো গেইন কন্ট্রোল (AGC)</string>
+    <string name="audio_agc_sub">কথার ভলিউম স্বয়ংক্রিয়ভাবে ব্যালেন্স করে</string>
+    <string name="audio_packet_cycle">প্যাকেট সাইকেল (PTIME)</string>
+    <string name="audio_dtmf_mode">DTMF মোড</string>
+    <string name="audio_dtmf_rfc2833_sub">স্ট্যান্ডার্ড RTP telephone-event (প্রস্তাবিত)</string>
+    <string name="audio_dtmf_sipinfo_sub">SIP INFO মেসেজের মাধ্যমে কিপ্যাড টোন পাঠান</string>
+    <string name="audio_dtmf_inband_sub">সরাসরি ভয়েস অডিওর ভেতরে DTMF টোন পাঠান</string>
+
+    <string name="logout_confirm_title">সাইন আউট করবেন?</string>
+    <string name="logout_confirm_message">এতে আপনার সক্রিয় SIP সেশন ডিসকানেক্ট হবে এবং পুনরায় কানেক্ট না করা পর্যন্ত কল রিসিভ বন্ধ থাকবে।</string>
+</resources>

@@ -611,7 +611,54 @@ class CallNotificationHelper(private val context: Context) {
         mainHandler.postDelayed({ forceFlushIfStillActive(checkActive = true) }, 750L)
     }
 
-    fun showMissedCallNotification(callerName: String, callerNumber: String, missedCount: Int = 1) {
+    private fun ensureMissedCallChannel(soundUri: String, vibrateEnabled: Boolean): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return CHANNEL_MISSED_CALLS_ID
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return CHANNEL_MISSED_CALLS_ID
+        val customChannelId = "diallink_missed_calls_${if (vibrateEnabled) "v" else "nv"}_${abs(soundUri.hashCode()) % 100000}"
+        if (nm.getNotificationChannel(customChannelId) != null) {
+            return customChannelId
+        }
+        // Clean up older custom missed-call channels so Android notification settings stay tidy
+        runCatching {
+            nm.notificationChannels
+                .filter { it.id.startsWith("diallink_missed_calls_") && it.id != CHANNEL_MISSED_CALLS_ID && it.id != customChannelId }
+                .forEach { nm.deleteNotificationChannel(it.id) }
+        }
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val resolvedSound = when {
+            soundUri.equals("SILENT", ignoreCase = true) -> null
+            soundUri.isNotBlank() -> runCatching { android.net.Uri.parse(soundUri) }.getOrNull()
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }
+        val ch = NotificationChannel(
+            customChannelId,
+            "Missed calls",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Alerts for missed incoming SIP calls"
+            setSound(resolvedSound, if (resolvedSound != null) audioAttrs else null)
+            enableVibration(vibrateEnabled)
+            if (vibrateEnabled) {
+                vibrationPattern = longArrayOf(0L, 160L, 100L, 160L)
+            }
+            setShowBadge(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(ch)
+        return customChannelId
+    }
+
+    fun showMissedCallNotification(
+        callerName: String,
+        callerNumber: String,
+        missedCount: Int = 1,
+        soundUri: String = "",
+        vibrateEnabled: Boolean = true
+    ) {
         if (!canPostNotifications()) return
         val displayTitle = callerName.ifBlank { callerNumber }
         val countPrefix = if (missedCount > 1) "$missedCount missed calls • Latest: " else "Missed call"
@@ -635,7 +682,8 @@ class CallNotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val clearPendingIntent = activityPendingIntent(ACTION_CLEAR_MISSED, requestCode = 33)
-        val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
+        val channelId = ensureMissedCallChannel(soundUri, vibrateEnabled)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(displayTitle)
             .setContentText(text)
@@ -650,7 +698,19 @@ class CallNotificationHelper(private val context: Context) {
             .setContentIntent(activityPendingIntent(requestCode = 31))
             .addAction(0, "Call back", callBackPendingIntent)
             .addAction(0, "Clear", clearPendingIntent)
-            .build()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            val resolvedSound = when {
+                soundUri.equals("SILENT", ignoreCase = true) -> null
+                soundUri.isNotBlank() -> runCatching { android.net.Uri.parse(soundUri) }.getOrNull()
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            }
+            builder.setSound(resolvedSound)
+            if (vibrateEnabled) {
+                builder.setVibrate(longArrayOf(0L, 160L, 100L, 160L))
+            }
+        }
+        val notification = builder.build()
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm?.notify(CALL_EVENT_NOTIFICATION_ID, notification)

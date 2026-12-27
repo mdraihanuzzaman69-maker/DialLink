@@ -43,9 +43,20 @@ data class AppPreferences(
     val voicemailNumber: String = "*97",
     val lastNameFirst: Boolean = false,
     val sortByLastName: Boolean = false,
-    val incomingCallGesture: String = "SWIPE", // "SWIPE" or "TAP"
+    val incomingCallGesture: String = "TAP", // "TAP" or "SWIPE"
     val customRingtoneUri: String = "",
-    val customRingtoneTitle: String = "System default",
+    val customRingtoneTitle: String = "Phone default ringtone",
+    val notificationSoundUri: String = "",
+    val notificationSoundTitle: String = "Phone default sound",
+    val vibrateOnNotifications: Boolean = true,
+    val askCallingAccountEveryTime: Boolean = false,
+    val appLanguage: String = "SYSTEM", // "SYSTEM", "EN", "BN"
+    val codecPriorityMode: String = "AUTO", // "AUTO", "HD_ONLY", "DATA_SAVER", "MANUAL"
+    val codecOrder: List<String> = listOf("PCMU", "PCMA"),
+    val echoCancellationEnabled: Boolean = true,
+    val autoGainControlEnabled: Boolean = true,
+    val packetCycleMs: Int = 20, // 10, 20, 30, 40
+    val dtmfMode: String = "RFC2833", // "RFC2833", "SIP_INFO", "IN_BAND"
     val ttyMode: String = "OFF", // "OFF", "FULL", "HCO", "VCO"
     val hearingAidsEnabled: Boolean = false,
     val rttEnabled: Boolean = false,
@@ -103,6 +114,17 @@ class PreferencesRepository(private val context: Context) {
         val INCOMING_CALL_GESTURE = stringPreferencesKey("incoming_call_gesture")
         val CUSTOM_RINGTONE_URI = stringPreferencesKey("custom_ringtone_uri")
         val CUSTOM_RINGTONE_TITLE = stringPreferencesKey("custom_ringtone_title")
+        val NOTIFICATION_SOUND_URI = stringPreferencesKey("notification_sound_uri")
+        val NOTIFICATION_SOUND_TITLE = stringPreferencesKey("notification_sound_title")
+        val VIBRATE_ON_NOTIFICATIONS = booleanPreferencesKey("vibrate_on_notifications")
+        val ASK_CALLING_ACCOUNT = booleanPreferencesKey("ask_calling_account_every_time")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val CODEC_PRIORITY_MODE = stringPreferencesKey("codec_priority_mode")
+        val CODEC_ORDER = stringPreferencesKey("codec_order")
+        val ECHO_CANCELLATION = booleanPreferencesKey("echo_cancellation_enabled")
+        val AUTO_GAIN_CONTROL = booleanPreferencesKey("auto_gain_control_enabled")
+        val PACKET_CYCLE_MS = stringPreferencesKey("packet_cycle_ms")
+        val DTMF_MODE = stringPreferencesKey("dtmf_mode")
         val TTY_MODE = stringPreferencesKey("tty_mode")
         val HEARING_AIDS_ENABLED = booleanPreferencesKey("hearing_aids_enabled")
         val RTT_ENABLED = booleanPreferencesKey("rtt_enabled")
@@ -162,9 +184,22 @@ class PreferencesRepository(private val context: Context) {
             voicemailNumber = prefs[Keys.VOICEMAIL_NUMBER] ?: "*97",
             lastNameFirst = prefs[Keys.LAST_NAME_FIRST] ?: false,
             sortByLastName = prefs[Keys.SORT_BY_LAST_NAME] ?: false,
-            incomingCallGesture = prefs[Keys.INCOMING_CALL_GESTURE] ?: "SWIPE",
+            incomingCallGesture = prefs[Keys.INCOMING_CALL_GESTURE] ?: "TAP",
             customRingtoneUri = prefs[Keys.CUSTOM_RINGTONE_URI] ?: "",
-            customRingtoneTitle = prefs[Keys.CUSTOM_RINGTONE_TITLE] ?: "System default",
+            customRingtoneTitle = prefs[Keys.CUSTOM_RINGTONE_TITLE] ?: "Phone default ringtone",
+            notificationSoundUri = prefs[Keys.NOTIFICATION_SOUND_URI] ?: "",
+            notificationSoundTitle = prefs[Keys.NOTIFICATION_SOUND_TITLE] ?: "Phone default sound",
+            vibrateOnNotifications = prefs[Keys.VIBRATE_ON_NOTIFICATIONS] ?: true,
+            askCallingAccountEveryTime = prefs[Keys.ASK_CALLING_ACCOUNT] ?: false,
+            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "SYSTEM",
+            codecPriorityMode = prefs[Keys.CODEC_PRIORITY_MODE] ?: "AUTO",
+            codecOrder = decodeCodecOrder(prefs[Keys.CODEC_ORDER]),
+            echoCancellationEnabled = prefs[Keys.ECHO_CANCELLATION] ?: true,
+            autoGainControlEnabled = prefs[Keys.AUTO_GAIN_CONTROL] ?: true,
+            packetCycleMs = (prefs[Keys.PACKET_CYCLE_MS]?.toIntOrNull() ?: 20).let {
+                if (it in setOf(10, 20, 30, 40)) it else 20
+            },
+            dtmfMode = prefs[Keys.DTMF_MODE] ?: "RFC2833",
             ttyMode = prefs[Keys.TTY_MODE] ?: "OFF",
             hearingAidsEnabled = prefs[Keys.HEARING_AIDS_ENABLED] ?: false,
             rttEnabled = prefs[Keys.RTT_ENABLED] ?: false,
@@ -280,8 +315,54 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setCustomRingtone(uri: String, title: String) {
         context.dialLinkPrefs.edit {
             it[Keys.CUSTOM_RINGTONE_URI] = uri
-            it[Keys.CUSTOM_RINGTONE_TITLE] = title.ifBlank { "System default" }
+            it[Keys.CUSTOM_RINGTONE_TITLE] = title.ifBlank { "Phone default ringtone" }
         }
+    }
+
+    suspend fun setNotificationSound(uri: String, title: String) {
+        context.dialLinkPrefs.edit {
+            it[Keys.NOTIFICATION_SOUND_URI] = uri
+            it[Keys.NOTIFICATION_SOUND_TITLE] = title.ifBlank { "Phone default sound" }
+        }
+    }
+
+    suspend fun setVibrateOnNotifications(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.VIBRATE_ON_NOTIFICATIONS] = enabled }
+    }
+
+    suspend fun setAskCallingAccountEveryTime(ask: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.ASK_CALLING_ACCOUNT] = ask }
+    }
+
+    suspend fun setAppLanguage(languageCode: String) {
+        context.dialLinkPrefs.edit { it[Keys.APP_LANGUAGE] = languageCode.uppercase() }
+    }
+
+    suspend fun setCodecPriorityMode(mode: String) {
+        context.dialLinkPrefs.edit { it[Keys.CODEC_PRIORITY_MODE] = mode.uppercase() }
+    }
+
+    suspend fun setCodecOrder(order: List<String>) {
+        val clean = order.map { it.uppercase().trim() }.filter { it == "PCMU" || it == "PCMA" }.distinct()
+            .let { if (it.size < 2) listOf("PCMU", "PCMA") else it }
+        context.dialLinkPrefs.edit { it[Keys.CODEC_ORDER] = clean.joinToString(",") }
+    }
+
+    suspend fun setEchoCancellationEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.ECHO_CANCELLATION] = enabled }
+    }
+
+    suspend fun setAutoGainControlEnabled(enabled: Boolean) {
+        context.dialLinkPrefs.edit { it[Keys.AUTO_GAIN_CONTROL] = enabled }
+    }
+
+    suspend fun setPacketCycleMs(ms: Int) {
+        val valid = if (ms in setOf(10, 20, 30, 40)) ms else 20
+        context.dialLinkPrefs.edit { it[Keys.PACKET_CYCLE_MS] = valid.toString() }
+    }
+
+    suspend fun setDtmfMode(mode: String) {
+        context.dialLinkPrefs.edit { it[Keys.DTMF_MODE] = mode.uppercase() }
     }
 
     suspend fun setTtyMode(mode: String) {
@@ -445,6 +526,18 @@ class PreferencesRepository(private val context: Context) {
 
     private fun decodeSet(raw: String?): Set<String> =
         raw?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+
+    private fun decodeCodecOrder(raw: String?): List<String> {
+        val parsed = raw?.split(",")?.map { it.trim().uppercase() }
+            ?.filter { it == "PCMU" || it == "PCMA" }
+            ?.distinct()
+            .orEmpty()
+        return when {
+            parsed.containsAll(listOf("PCMU", "PCMA")) -> parsed
+            parsed.firstOrNull() == "PCMA" -> listOf("PCMA", "PCMU")
+            else -> listOf("PCMU", "PCMA")
+        }
+    }
 
     private fun encodeSet(set: Set<String>): String =
         set.filter { it.isNotBlank() }.sorted().joinToString(",")

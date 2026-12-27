@@ -40,6 +40,23 @@ enum class SipCodec(
             }
         }
 
+        fun sdpOfferOrderFrom(order: List<String>, fallback: SipCodec): String {
+            val pts = order.mapNotNull {
+                when {
+                    it.equals("PCMU", ignoreCase = true) -> 0
+                    it.equals("PCMA", ignoreCase = true) -> 8
+                    else -> null
+                }
+            }.distinct().toMutableList()
+            if (0 !in pts && 8 !in pts) {
+                return sdpOfferOrder(fallback.sdpName)
+            }
+            if (0 !in pts) pts.add(0)
+            if (8 !in pts) pts.add(8)
+            pts.add(101)
+            return pts.joinToString(" ")
+        }
+
         fun formatLabel(code: String): String {
             return when {
                 code.equals(AUTO_CODE, ignoreCase = true) || code.isBlank() -> "Auto"

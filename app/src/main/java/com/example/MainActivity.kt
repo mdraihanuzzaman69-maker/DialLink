@@ -216,6 +216,10 @@ class MainActivity : ComponentActivity() {
     private var pendingDialNumber = mutableStateOf<String?>(null)
     private var openedFromLauncher = false
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(com.example.data.local.LocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra(CallNotificationHelper.EXTRA_INCOMING_CALL, false) == true) {
@@ -464,6 +468,7 @@ private fun DialLinkApp(
     var callingCardTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // key, title, defaultName
 
     var pendingCallTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var pendingAccountPickerCall by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var pendingSimCallTarget by remember { mutableStateOf<Triple<String, String?, com.example.telecom.SimSlotInfo?>?>(null) }
 
     fun openSmsComposer(number: String, body: String = "") {
@@ -529,6 +534,12 @@ private fun DialLinkApp(
             } else true
         )
     }
+    var hasPhonePermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
     var isDefaultDialer by remember {
         mutableStateOf(BackgroundPermissionHelper.isDefaultDialer(context))
     }
@@ -547,6 +558,8 @@ private fun DialLinkApp(
 
     fun refreshAllPermissions() {
         hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        hasPhonePermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
             PackageManager.PERMISSION_GRANTED
         hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -683,13 +696,38 @@ private fun DialLinkApp(
         }
     }
 
+    val standaloneMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+        refreshAllPermissions()
+    }
+
+    val standalonePhoneLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPhonePermission = granted
+        refreshAllPermissions()
+    }
+
+    val standaloneNotifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        refreshAllPermissions()
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPermission = granted
         pendingCallTarget?.let { (number, name) ->
             pendingCallTarget = null
-            viewModel.placeSipCall(number, name, hasMicPermission = granted)
+            if (accounts.size > 1 && preferences.askCallingAccountEveryTime) {
+                pendingAccountPickerCall = number to name
+            } else {
+                viewModel.placeSipCall(number, name, hasMicPermission = granted)
+            }
         }
         refreshAllPermissions()
     }
@@ -726,11 +764,15 @@ private fun DialLinkApp(
         }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            viewModel.placeSipCall(number, name, hasMicPermission = true)
-        } else {
+        if (!granted) {
             pendingCallTarget = number to name
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (accounts.size > 1 && preferences.askCallingAccountEveryTime) {
+            pendingAccountPickerCall = number to name
+        } else {
+            viewModel.placeSipCall(number, name, hasMicPermission = true)
         }
     }
 
@@ -955,6 +997,7 @@ private fun DialLinkApp(
                         val serviceStatus by viewModel.serviceStatus.collectAsStateWithLifecycle()
                         val sipTraceLog by viewModel.sipTraceLog.collectAsStateWithLifecycle()
                         val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+                        val updateCheckStatusText by viewModel.updateCheckStatusText.collectAsStateWithLifecycle()
                         val playingStatusPrompt by viewModel.playingStatusPrompt.collectAsStateWithLifecycle()
 
                         SettingsScreen(
@@ -967,12 +1010,16 @@ private fun DialLinkApp(
                             initialSubRoute = settingsInitialRoute,
                             hasFullScreenIntentPermission = hasFullScreenIntentPermission,
                             hasNotificationPermission = hasNotificationPermission,
+                            hasContactsPermission = hasContactsPermission,
+                            hasMicPermission = hasMicPermission,
+                            hasPhonePermission = hasPhonePermission,
                             isBatteryUnrestricted = isBatteryUnrestricted,
                             hasOpenedBatterySettings = hasOpenedBatterySettings,
                             isDefaultDialer = isDefaultDialer,
                             serviceStatus = serviceStatus,
                             sipTraceLog = sipTraceLog,
                             isCheckingUpdate = isCheckingUpdate,
+                            updateCheckStatusText = updateCheckStatusText,
                             syncingBalanceIds = syncingBalanceIds,
                             playingStatusPrompt = playingStatusPrompt,
                             onNavigateBack = { settingsOpen = false },
@@ -991,8 +1038,31 @@ private fun DialLinkApp(
                                 BackgroundPermissionHelper.openBatteryOptimizationSettings(context)
                             },
                             onRequestNotificationPermission = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    standaloneNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    BackgroundPermissionHelper.openAppNotificationSettings(context)
+                                }
+                            },
+                            onRequestContactsPermission = {
+                                if (hasContactsPermission) {
+                                    BackgroundPermissionHelper.openAppDetailsSettings(context)
+                                } else {
+                                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                }
+                            },
+                            onRequestMicPermission = {
+                                if (hasMicPermission) {
+                                    BackgroundPermissionHelper.openAppDetailsSettings(context)
+                                } else {
+                                    standaloneMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            onRequestPhonePermission = {
+                                if (hasPhonePermission) {
+                                    BackgroundPermissionHelper.openAppDetailsSettings(context)
+                                } else {
+                                    standalonePhoneLauncher.launch(Manifest.permission.CALL_PHONE)
                                 }
                             },
                             onReconnectSip = viewModel::forceReconnectSip,
@@ -1013,6 +1083,7 @@ private fun DialLinkApp(
                             onCallerIdToggle = viewModel::setCallerIdEnabled,
                             onSpamProtectionToggle = viewModel::setSpamProtectionEnabled,
                             onVibrateOnRingToggle = viewModel::setVibrateOnRing,
+                            onVibrateOnNotificationsToggle = viewModel::setVibrateOnNotifications,
                             onHapticDialpadToggle = viewModel::setHapticDialpad,
                             onAssistedDialingToggle = viewModel::setAssistedDialingEnabled,
                             onCountryCodeChange = viewModel::setDefaultCountryCode,
@@ -1021,6 +1092,7 @@ private fun DialLinkApp(
                             onSortByLastNameToggle = viewModel::setSortByLastName,
                             onIncomingCallGestureChange = viewModel::setIncomingCallGesture,
                             onCustomRingtoneChange = viewModel::setCustomRingtone,
+                            onNotificationSoundChange = viewModel::setNotificationSound,
                             onTtyModeChange = viewModel::setTtyMode,
                             onHearingAidsToggle = viewModel::setHearingAidsEnabled,
                             onRttToggle = viewModel::setRttEnabled,
@@ -1054,6 +1126,39 @@ private fun DialLinkApp(
                             },
                             onSaveCallingCard = viewModel::saveCallingCard,
                             onDeleteCallingCard = viewModel::deleteCallingCard,
+                            onAskCallingAccountEveryTimeChange = viewModel::setAskCallingAccountEveryTime,
+                            onLanguageSelected = { code ->
+                                viewModel.setAppLanguage(code)
+                                com.example.data.local.LocaleHelper.applyLanguage(context as? Activity, code)
+                            },
+                            onCodecPriorityModeChange = viewModel::setCodecPriorityMode,
+                            onCodecOrderChange = viewModel::setCodecOrder,
+                            onEchoCancellationToggle = viewModel::setEchoCancellationEnabled,
+                            onAutoGainControlToggle = viewModel::setAutoGainControlEnabled,
+                            onPacketCycleChange = viewModel::setPacketCycleMs,
+                            onDtmfModeChange = viewModel::setDtmfMode,
+                            onSetDefaultAccount = viewModel::setActiveAccount,
+                            onConnectAccount = viewModel::connectAccount,
+                            onDisconnectAccount = viewModel::disconnectAccount,
+                            onPingAccount = viewModel::pingAccount,
+                            onSyncBalance = { viewModel.syncBalanceFromAmarIp(it, silent = false) },
+                            onAddAccount = {
+                                if (accounts.size >= DialLinkViewModel.MAX_SIP_ACCOUNTS) {
+                                    viewModel.notifyMaxAccountsReached()
+                                } else {
+                                    editingAccount = null
+                                    showAddEditAccountSheet = true
+                                }
+                            },
+                            onEditAccount = { acc ->
+                                editingAccount = acc
+                                showAddEditAccountSheet = true
+                            },
+                            onDeleteAccount = viewModel::deleteAccount,
+                            onLogout = {
+                                viewModel.logoutActiveAccount()
+                                settingsOpen = false
+                            },
                             onOpenExternalUrl = ::openExternalUrl,
                             onNotify = viewModel::emitMessage
                         )
@@ -1472,6 +1577,51 @@ private fun DialLinkApp(
             onLater = { viewModel.dismissOptionalUpdate() },
             onExitApp = {
                 (context as? Activity)?.finishAffinity()
+            }
+        )
+    }
+
+    pendingAccountPickerCall?.let { (number, name) ->
+        AlertDialog(
+            onDismissRequest = { pendingAccountPickerCall = null },
+            title = { Text(stringResource(R.string.settings_calling_account)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    accounts.forEach { acc ->
+                        Surface(
+                            onClick = {
+                                pendingAccountPickerCall = null
+                                viewModel.placeSipCallWithAccount(
+                                    account = acc,
+                                    phoneNumber = number,
+                                    displayName = name,
+                                    hasMicPermission = true
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Text(
+                                    text = acc.username.ifBlank { acc.label },
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Ext ${acc.username.ifBlank { acc.label }} · ${acc.domain}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingAccountPickerCall = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }

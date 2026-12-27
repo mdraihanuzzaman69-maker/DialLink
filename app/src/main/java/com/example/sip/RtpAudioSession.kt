@@ -40,10 +40,11 @@ import kotlin.random.Random
  */
 class RtpAudioSession(private val context: Context) {
     private val sampleRate = 8000
-    private val samplesPerFrame = 160 // 20ms at 8kHz
+    @Volatile private var packetCycleMs = 20
+    @Volatile private var samplesPerFrame = 160 // packetCycleMs * 8 at 8kHz
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private val jitterBuffer = AdaptiveJitterBuffer(samplesPerFrame = samplesPerFrame)
+    private val jitterBuffer = AdaptiveJitterBuffer(samplesPerFrame = 160)
 
     private var rtpSocket: DatagramSocket? = null
     private var audioRecord: AudioRecord? = null
@@ -74,6 +75,10 @@ enum class AudioRoute(val label: String) {
     @Volatile private var currentRemoteAddress: InetAddress? = null
     @Volatile private var currentRemotePort: Int = 0
     @Volatile private var remoteHostToResolve: String = ""
+    @Volatile private var txSsrc: Int = Random.nextInt()
+    @Volatile private var txSeq: Int = Random.nextInt(0, 65535)
+    @Volatile private var txTimestamp: Int = Random.nextInt()
+    private val inBandDtmfSamples = java.util.concurrent.ConcurrentLinkedQueue<Short>()
 
     private var recordingFile: File? = null
     private var recordingStream: RandomAccessFile? = null
@@ -81,6 +86,94 @@ enum class AudioRoute(val label: String) {
     private val recordingLock = Any()
 
     fun isSessionRunning(): Boolean = isRunning.get()
+
+    fun sendDtmfRfc2833(digit: Char) {
+        if (!isRunning.get()) return
+        val eventCode = when (digit.uppercaseChar()) {
+            in '0'..'9' -> digit - '0'
+            '*' -> 10
+            '#' -> 11
+            'A' -> 12
+            'B' -> 13
+            'C' -> 14
+            'D' -> 15
+            else -> return
+        }
+        val sock = rtpSocket ?: return
+        if (sock.isClosed) return
+        val addr = currentRemoteAddress ?: return
+        val port = currentRemotePort
+        if (port !in 1..65535) return
+
+        val ssrc = txSsrc
+        val eventTs = txTimestamp
+        val buf = ByteArray(16)
+        buf[0] = 0x80.toByte()
+        buf[8] = ((ssrc shr 24) and 0xFF).toByte()
+        buf[9] = ((ssrc shr 16) and 0xFF).toByte()
+        buf[10] = ((ssrc shr 8) and 0xFF).toByte()
+        buf[11] = (ssrc and 0xFF).toByte()
+        buf[4] = ((eventTs shr 24) and 0xFF).toByte()
+        buf[5] = ((eventTs shr 16) and 0xFF).toByte()
+        buf[6] = ((eventTs shr 8) and 0xFF).toByte()
+        buf[7] = (eventTs and 0xFF).toByte()
+
+        val durations = intArrayOf(160, 320, 480, 640, 800, 960, 960, 960)
+        for (idx in durations.indices) {
+            val isFirst = idx == 0
+            val isEnd = idx >= durations.size - 3
+            val seq = txSeq
+            txSeq = (txSeq + 1) and 0xFFFF
+            buf[1] = (if (isFirst) 0x80 or 101 else 101).toByte()
+            buf[2] = ((seq shr 8) and 0xFF).toByte()
+            buf[3] = (seq and 0xFF).toByte()
+            buf[12] = eventCode.toByte()
+            buf[13] = ((if (isEnd) 0x80 else 0x00) or 10).toByte() // Volume 10 (-10 dBm0)
+            val dur = durations[idx]
+            buf[14] = ((dur shr 8) and 0xFF).toByte()
+            buf[15] = (dur and 0xFF).toByte()
+            runCatching {
+                sock.send(DatagramPacket(buf, buf.size, addr, port))
+            }
+            if (!isEnd) {
+                runCatching { Thread.sleep(20L) }
+            }
+        }
+    }
+
+    fun queueInBandDtmf(digit: Char) {
+        val (lowHz, highHz) = when (digit.uppercaseChar()) {
+            '1' -> 697.0 to 1209.0
+            '2' -> 697.0 to 1336.0
+            '3' -> 697.0 to 1477.0
+            'A' -> 697.0 to 1633.0
+            '4' -> 770.0 to 1209.0
+            '5' -> 770.0 to 1336.0
+            '6' -> 770.0 to 1477.0
+            'B' -> 770.0 to 1633.0
+            '7' -> 852.0 to 1209.0
+            '8' -> 852.0 to 1336.0
+            '9' -> 852.0 to 1477.0
+            'C' -> 852.0 to 1633.0
+            '*' -> 941.0 to 1209.0
+            '0' -> 941.0 to 1336.0
+            '#' -> 941.0 to 1477.0
+            'D' -> 941.0 to 1633.0
+            else -> return
+        }
+        val totalSamples = 1120 // 140ms at 8kHz
+        val twoPiOverRate = (2.0 * Math.PI) / sampleRate
+        for (n in 0 until totalSamples) {
+            val env = when {
+                n < 40 -> n / 40.0
+                n > totalSamples - 40 -> (totalSamples - n) / 40.0
+                else -> 1.0
+            }
+            val wave = 0.45 * (kotlin.math.sin(twoPiOverRate * lowHz * n) + kotlin.math.sin(twoPiOverRate * highHz * n))
+            val sample = (wave * env * 12000.0).toInt().coerceIn(-32768, 32767).toShort()
+            inBandDtmfSamples.offer(sample)
+        }
+    }
 
     fun setWeakNetworkMode(enabled: Boolean) {
         weakNetworkMode = enabled
@@ -170,11 +263,20 @@ enum class AudioRoute(val label: String) {
         codec: SipCodec,
         hasMicPermission: Boolean,
         noiseReductionEnabled: Boolean = true,
+        echoCancellationEnabled: Boolean = true,
+        autoGainControlEnabled: Boolean = true,
+        packetCycleMs: Int = 20,
         hearingAidsEnabled: Boolean = false,
         onFirstAudioPacket: (() -> Unit)? = null
     ) {
         if (isRunning.getAndSet(true)) return
+        val cycleMs = if (packetCycleMs in setOf(10, 20, 30, 40)) packetCycleMs else 20
+        this.packetCycleMs = cycleMs
+        val frameSamples = cycleMs * 8 // 8 samples per ms at 8kHz (80..320)
+        this.samplesPerFrame = frameSamples
+        inBandDtmfSamples.clear()
         receivedFirstAudio.set(false)
+        jitterBuffer.configureFrameSamples(frameSamples)
         jitterBuffer.reset()
 
         val socket = rtpSocket ?: DatagramSocket(0).also { rtpSocket = it }
@@ -190,7 +292,7 @@ enum class AudioRoute(val label: String) {
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(samplesPerFrame * 2 * 2)
+        ).coerceAtLeast(frameSamples * 2 * 2)
 
         val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(
@@ -220,7 +322,7 @@ enum class AudioRoute(val label: String) {
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(samplesPerFrame * 2 * 2)
+            ).coerceAtLeast(frameSamples * 2 * 2)
             runCatching {
                 val rec = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -231,7 +333,12 @@ enum class AudioRoute(val label: String) {
                 )
                 if (rec.state == AudioRecord.STATE_INITIALIZED) {
                     audioRecord = rec
-                    attachVoiceEffects(rec.audioSessionId, noiseReductionEnabled)
+                    attachVoiceEffects(
+                        audioSessionId = rec.audioSessionId,
+                        echoCancellationEnabled = echoCancellationEnabled,
+                        noiseReductionEnabled = noiseReductionEnabled,
+                        autoGainControlEnabled = autoGainControlEnabled
+                    )
                     rec.startRecording()
                 } else {
                     rec.release()
@@ -247,7 +354,7 @@ enum class AudioRoute(val label: String) {
         rxJob = scope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val rxBuf = ByteArray(1500)
-            val pcmDecoded = ShortArray(samplesPerFrame * 4)
+            val pcmDecoded = ShortArray(320 * 4)
             while (isActive && isRunning.get()) {
                 val packet = DatagramPacket(rxBuf, rxBuf.size)
                 val received = runCatching {
@@ -327,12 +434,14 @@ enum class AudioRoute(val label: String) {
             if (currentRemoteAddress == null && resolvedInitial != null) {
                 currentRemoteAddress = resolvedInitial
             }
-            val pcmBuf = ShortArray(samplesPerFrame)
-            // On slow 2G, bundle 2x20ms (40ms = 320 samples) per UDP packet to cut IP/UDP/RTP overhead in half
-            val txPayloadBuf = ByteArray(12 + samplesPerFrame * 2)
+            val frameLen = samplesPerFrame
+            val cycleNs = packetCycleMs * 1_000_000L
+            val pcmBuf = ShortArray(frameLen)
+            val txPayloadBuf = ByteArray(12 + frameLen * 2)
             val ssrc = Random.nextInt()
-            var seq = Random.nextInt(0, 65535)
-            var ts = Random.nextInt()
+            txSsrc = ssrc
+            txSeq = Random.nextInt(0, 65535)
+            txTimestamp = Random.nextInt()
             var prevIn = 0f
             var prevOut = 0f
             var fallbackDeadlineNs = System.nanoTime()
@@ -345,27 +454,29 @@ enum class AudioRoute(val label: String) {
             val punchAddr = currentRemoteAddress
             val punchPort = currentRemotePort
             if (punchAddr != null && punchPort in 1..65535) {
-                val punchBuf = ByteArray(12 + samplesPerFrame)
+                val punchBuf = ByteArray(12 + frameLen)
                 val silenceByte = G711Codec.encode(0, codec)
                 repeat(3) {
+                    val s = txSeq
+                    val t = txTimestamp
                     punchBuf[0] = 0x80.toByte()
                     punchBuf[1] = codec.payloadType.toByte()
-                    punchBuf[2] = ((seq shr 8) and 0xFF).toByte()
-                    punchBuf[3] = (seq and 0xFF).toByte()
-                    punchBuf[4] = ((ts shr 24) and 0xFF).toByte()
-                    punchBuf[5] = ((ts shr 16) and 0xFF).toByte()
-                    punchBuf[6] = ((ts shr 8) and 0xFF).toByte()
-                    punchBuf[7] = (ts and 0xFF).toByte()
+                    punchBuf[2] = ((s shr 8) and 0xFF).toByte()
+                    punchBuf[3] = (s and 0xFF).toByte()
+                    punchBuf[4] = ((t shr 24) and 0xFF).toByte()
+                    punchBuf[5] = ((t shr 16) and 0xFF).toByte()
+                    punchBuf[6] = ((t shr 8) and 0xFF).toByte()
+                    punchBuf[7] = (t and 0xFF).toByte()
                     punchBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
                     punchBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
                     punchBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
                     punchBuf[11] = (ssrc and 0xFF).toByte()
-                    for (i in 0 until samplesPerFrame) punchBuf[12 + i] = silenceByte
+                    for (i in 0 until frameLen) punchBuf[12 + i] = silenceByte
                     runCatching {
                         socket.send(DatagramPacket(punchBuf, punchBuf.size, punchAddr, punchPort))
                     }
-                    seq = (seq + 1) and 0xFFFF
-                    ts += samplesPerFrame
+                    txSeq = (s + 1) and 0xFFFF
+                    txTimestamp = t + frameLen
                 }
             }
 
@@ -373,57 +484,66 @@ enum class AudioRoute(val label: String) {
                 val rec = audioRecord
                 val readCount = if (rec != null) {
                     // Always drain hardware mic buffer even when muted so delay never accumulates on unmute
-                    val n = rec.read(pcmBuf, 0, samplesPerFrame)
+                    val n = rec.read(pcmBuf, 0, frameLen)
                     if (isMuted.get() || isOnHold.get()) {
                         pcmBuf.fill(0)
                     }
                     n
                 } else {
                     pcmBuf.fill(0)
-                    fallbackDeadlineNs += 20_000_000L
+                    fallbackDeadlineNs += cycleNs
                     val sleepMs = (fallbackDeadlineNs - System.nanoTime()) / 1_000_000L
                     if (sleepMs > 0) runCatching { Thread.sleep(sleepMs) }
-                    samplesPerFrame
+                    frameLen
                 }
                 if (readCount > 0) {
                     var energySum = 0L
-                    for (i in 0 until samplesPerFrame) {
-                        val raw = if (i < readCount) pcmBuf[i].toFloat() else 0f
-                        val hp = 0.93f * (prevOut + raw - prevIn)
-                        prevIn = raw
-                        prevOut = hp
-                        val sample = hp.toInt().coerceIn(-32768, 32767).toShort()
+                    var hasDtmf = false
+                    for (i in 0 until frameLen) {
+                        val dtmfSample = inBandDtmfSamples.poll()
+                        val sample = if (dtmfSample != null) {
+                            hasDtmf = true
+                            dtmfSample
+                        } else {
+                            val raw = if (i < readCount) pcmBuf[i].toFloat() else 0f
+                            val hp = 0.93f * (prevOut + raw - prevIn)
+                            prevIn = raw
+                            prevOut = hp
+                            hp.toInt().coerceIn(-32768, 32767).toShort()
+                        }
                         energySum += kotlin.math.abs(sample.toInt())
                         txPayloadBuf[12 + bundledSamples + i] = G711Codec.encode(sample, codec)
                     }
-                    bundledSamples += samplesPerFrame
+                    bundledSamples += frameLen
                     bundledFrames++
 
-                    val avgAmp = energySum / samplesPerFrame
-                    if (avgAmp > 220L) {
+                    val avgAmp = energySum / frameLen
+                    if (hasDtmf || avgAmp > 220L) {
                         hangoverFrames = 18 // Keep full TX for ~360ms after speech to avoid clipped words
                     } else if (hangoverFrames > 0) {
                         hangoverFrames--
                     }
 
-                    val targetFramesPerPacket = if (weakNetworkMode) 2 else 1
+                    val targetFramesPerPacket = if (weakNetworkMode && packetCycleMs <= 20) 2 else 1
                     if (bundledFrames >= targetFramesPerPacket) {
-                        val isQuiet = weakNetworkMode && (isMuted.get() || isOnHold.get() || hangoverFrames == 0)
-                        // On slow 2G silence, send 1 NAT-keepalive packet every 4th packet (~160ms) to cut uplink load
+                        val isQuiet = weakNetworkMode && !hasDtmf && (isMuted.get() || isOnHold.get() || hangoverFrames == 0)
+                        // On slow 2G silence, send 1 NAT-keepalive packet every 4th packet to cut uplink load
                         val shouldSend = !isQuiet || silentPacketsSkipped >= 3
                         if (shouldSend) {
                             silentPacketsSkipped = 0
                             val destAddr = currentRemoteAddress
                             val destPort = currentRemotePort
                             if (destAddr != null && destPort in 1..65535) {
+                                val s = txSeq
+                                val t = txTimestamp
                                 txPayloadBuf[0] = 0x80.toByte()
                                 txPayloadBuf[1] = codec.payloadType.toByte()
-                                txPayloadBuf[2] = ((seq shr 8) and 0xFF).toByte()
-                                txPayloadBuf[3] = (seq and 0xFF).toByte()
-                                txPayloadBuf[4] = ((ts shr 24) and 0xFF).toByte()
-                                txPayloadBuf[5] = ((ts shr 16) and 0xFF).toByte()
-                                txPayloadBuf[6] = ((ts shr 8) and 0xFF).toByte()
-                                txPayloadBuf[7] = (ts and 0xFF).toByte()
+                                txPayloadBuf[2] = ((s shr 8) and 0xFF).toByte()
+                                txPayloadBuf[3] = (s and 0xFF).toByte()
+                                txPayloadBuf[4] = ((t shr 24) and 0xFF).toByte()
+                                txPayloadBuf[5] = ((t shr 16) and 0xFF).toByte()
+                                txPayloadBuf[6] = ((t shr 8) and 0xFF).toByte()
+                                txPayloadBuf[7] = (t and 0xFF).toByte()
                                 txPayloadBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
                                 txPayloadBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
                                 txPayloadBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
@@ -434,11 +554,11 @@ enum class AudioRoute(val label: String) {
                                     )
                                 }
                             }
-                            seq = (seq + 1) and 0xFFFF
+                            txSeq = (txSeq + 1) and 0xFFFF
                         } else {
                             silentPacketsSkipped++
                         }
-                        ts += bundledSamples
+                        txTimestamp += bundledSamples
                         bundledSamples = 0
                         bundledFrames = 0
                     }
@@ -475,12 +595,19 @@ enum class AudioRoute(val label: String) {
         }
     }
 
-    private fun attachVoiceEffects(audioSessionId: Int, noiseReductionEnabled: Boolean) {
+    private fun attachVoiceEffects(
+        audioSessionId: Int,
+        echoCancellationEnabled: Boolean,
+        noiseReductionEnabled: Boolean,
+        autoGainControlEnabled: Boolean
+    ) {
         releaseVoiceEffects()
-        runCatching {
-            if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler = AcousticEchoCanceler.create(audioSessionId)?.apply {
-                    enabled = true
+        if (echoCancellationEnabled) {
+            runCatching {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(audioSessionId)?.apply {
+                        enabled = true
+                    }
                 }
             }
         }
@@ -493,10 +620,12 @@ enum class AudioRoute(val label: String) {
                 }
             }
         }
-        runCatching {
-            if (AutomaticGainControl.isAvailable()) {
-                gainControl = AutomaticGainControl.create(audioSessionId)?.apply {
-                    enabled = true
+        if (autoGainControlEnabled) {
+            runCatching {
+                if (AutomaticGainControl.isAvailable()) {
+                    gainControl = AutomaticGainControl.create(audioSessionId)?.apply {
+                        enabled = true
+                    }
                 }
             }
         }
