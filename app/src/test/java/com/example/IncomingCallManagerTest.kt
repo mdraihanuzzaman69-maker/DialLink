@@ -1,0 +1,168 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.SipAccountEntity
+import com.example.sip.SipCallManager
+import com.example.viewmodel.CallPhase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class IncomingCallManagerTest {
+
+    private fun recvUdp(socket: DatagramSocket, timeoutMs: Int = 2000): DatagramPacket {
+        socket.soTimeout = timeoutMs
+        val buf = ByteArray(8192)
+        val pkt = DatagramPacket(buf, buf.size)
+        socket.receive(pkt)
+        return pkt
+    }
+
+    private fun sendUdp(socket: DatagramSocket, msg: String, address: InetAddress, port: Int) {
+        val bytes = msg.toByteArray(Charsets.UTF_8)
+        socket.send(DatagramPacket(bytes, bytes.size, address, port))
+    }
+
+    private fun pktText(pkt: DatagramPacket): String =
+        String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+
+    private fun headerValue(msg: String, name: String): String =
+        msg.lineSequence()
+            .firstOrNull { it.startsWith("$name:", ignoreCase = true) }
+            ?.substringAfter(":")
+            ?.trim()
+            .orEmpty()
+
+    @Test
+    fun incomingInviteTransitionsToIncomingAndRemoteCancelDismissesImmediately() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = SipCallManager.getInstance(context)
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val account = SipAccountEntity(
+            id = 99L,
+            label = "TestLine",
+            username = "1001",
+            domain = "127.0.0.1",
+            port = serverSock.localPort,
+            password = "secret",
+            transport = "UDP",
+            isActive = true
+        )
+
+        try {
+            manager.isAppInForeground = true
+            val regJob = async(Dispatchers.IO) { manager.registerAccount(account, silent = true) }
+            val regPkt = recvUdp(serverSock, 3000)
+            val regReq = pktText(regPkt)
+            assertTrue("Expected REGISTER request", regReq.startsWith("REGISTER "))
+
+            val regOk = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(regReq, "Via")}\r\n")
+                append("From: ${headerValue(regReq, "From")}\r\n")
+                append("To: ${headerValue(regReq, "To")};tag=reg99\r\n")
+                append("Call-ID: ${headerValue(regReq, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(regReq, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, regOk, regPkt.address, regPkt.port)
+            val regResult = regJob.await()
+            assertTrue("Registration should succeed", regResult.success)
+
+            val clientAddr = regPkt.address
+            val clientPort = regPkt.port
+            val callId = "incoming-live-test-1@127.0.0.1"
+            val branch = "z9hG4bK-live-inc-1"
+            val sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 42000 RTP/AVP 0 8\r\n"
+            val inviteMsg = buildString {
+                append("INVITE sip:1001@127.0.0.1:$clientPort SIP/2.0\r\n")
+                append("Via: SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=$branch\r\n")
+                append("From: \"Alice\" <sip:2002@127.0.0.1>;tag=alice1\r\n")
+                append("To: <sip:1001@127.0.0.1>\r\n")
+                append("Call-ID: $callId\r\n")
+                append("CSeq: 1 INVITE\r\n")
+                append("Contact: <sip:2002@127.0.0.1:${serverSock.localPort}>\r\n")
+                append("Content-Type: application/sdp\r\n")
+                append("Content-Length: ${sdp.toByteArray().size}\r\n\r\n")
+                append(sdp)
+            }
+
+            sendUdp(serverSock, inviteMsg, clientAddr, clientPort)
+
+            val responses = mutableListOf<String>()
+            withTimeout(6000) {
+                while (responses.none { it.contains("180 Ringing") } ||
+                    manager.activeCall.value.phase != CallPhase.INCOMING
+                ) {
+                    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                    runCatching { recvUdp(serverSock, 50) }.getOrNull()?.let { pkt ->
+                        responses.add(pktText(pkt))
+                    }
+                    delay(20)
+                }
+            }
+
+            assertTrue(
+                "Expected 180 Ringing sent to caller (trace=${manager.sipTraceLog.value})",
+                responses.any { it.contains("180 Ringing") }
+            )
+            assertEquals(
+                "Active call must enter INCOMING phase (trace=${manager.sipTraceLog.value})",
+                CallPhase.INCOMING,
+                manager.activeCall.value.phase
+            )
+            assertEquals("2002", manager.activeCall.value.phoneNumber)
+
+            // Now simulate caller cancelling (missed call) and verify immediate termination
+            val cancelMsg = buildString {
+                append("CANCEL sip:1001@127.0.0.1:$clientPort SIP/2.0\r\n")
+                append("Via: SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=$branch\r\n")
+                append("From: \"Alice\" <sip:2002@127.0.0.1>;tag=alice1\r\n")
+                append("To: <sip:1001@127.0.0.1>\r\n")
+                append("Call-ID: $callId\r\n")
+                append("CSeq: 1 CANCEL\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, cancelMsg, clientAddr, clientPort)
+
+            val cancelResponses = mutableListOf<String>()
+            withTimeout(5000) {
+                while ((cancelResponses.none { it.contains("200 OK") && it.contains("CANCEL") } ||
+                        cancelResponses.none { it.contains("487 Request Terminated") }) ||
+                    manager.activeCall.value.phase == CallPhase.INCOMING
+                ) {
+                    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                    runCatching { recvUdp(serverSock, 50) }.getOrNull()?.let { pkt ->
+                        cancelResponses.add(pktText(pkt))
+                    }
+                    delay(20)
+                }
+            }
+
+            assertTrue("Expected 200 OK for CANCEL", cancelResponses.any { it.contains("200 OK") && it.contains("CANCEL") })
+            assertTrue("Expected 487 Request Terminated", cancelResponses.any { it.contains("487 Request Terminated") })
+            assertTrue(
+                "Call phase should no longer be INCOMING after CANCEL",
+                manager.activeCall.value.phase != CallPhase.INCOMING
+            )
+        } finally {
+            manager.stopServiceLoops()
+            manager.sipEngine.close()
+            serverSock.close()
+        }
+    }
+}

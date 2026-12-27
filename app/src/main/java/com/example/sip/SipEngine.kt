@@ -656,7 +656,7 @@ class SipEngine {
             needsReconnect.set(true)
             return null
         }
-        val buffer = ByteArray(4096)
+        val buffer = ByteArray(16_384)
         val packet = DatagramPacket(buffer, buffer.size)
         return try {
             udp.receive(packet)
@@ -1853,7 +1853,7 @@ class SipEngine {
                         append("DialSip-Call-Status: switched_off\r\n")
                     }
                 }
-                append("User-Agent: DialSip/1.0.3\r\n")
+                append("User-Agent: DialSip/1.0.4\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             val attempts = if (invite.transport == "TCP") 1 else 3

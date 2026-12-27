@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 46,
-  "latestVersionName": "1.0.3",
-  "minSupportedVersionCode": 46,
+  "latestVersionCode": 47,
+  "latestVersionName": "1.0.4",
+  "minSupportedVersionCode": 47,
   "forceUpdate": true,
-  "message": "Dial Sip v1.0.3: Instant missed call termination, busy, waiting and switched off call status modes with bilingual voice prompts.",
+  "message": "Dial Sip v1.0.4: Fixed incoming SIP calls so calls arrive and ring reliably in foreground, popup, and lock screen.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }

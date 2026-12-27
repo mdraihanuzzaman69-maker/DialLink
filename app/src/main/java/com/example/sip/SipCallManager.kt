@@ -621,12 +621,16 @@ class SipCallManager private constructor(private val appContext: Context) {
         return false
     }
 
-    private fun isInviteStillActive(callId: String): Boolean {
+    private fun isInviteNotCancelled(callId: String): Boolean {
         return normalizeCallId(pendingIncomingInvite?.callId) == normalizeCallId(callId) &&
-            _activeCall.value.phase == CallPhase.INCOMING &&
             !sipEngine.isCallCancelled(callId) &&
             !isRecentId(recentlyCancelledIds, callId) &&
             !isRecentId(recentlyDeclinedIds, callId)
+    }
+
+    private fun isInviteStillActive(callId: String): Boolean {
+        return isInviteNotCancelled(callId) &&
+            _activeCall.value.phase == CallPhase.INCOMING
     }
 
     private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
@@ -1242,7 +1246,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         val attachFullScreen = lockedOrScreenOff && !canDirectLaunchFullScreen
         incomingStartedInBackground = !isAppInForeground
 
-        if (!isInviteStillActive(invite.callId)) {
+        if (!isInviteNotCancelled(invite.callId)) {
             handleRemoteCancel(invite, reason = "CANCEL (pre-ui)")
             return
         }
