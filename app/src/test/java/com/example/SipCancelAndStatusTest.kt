@@ -274,4 +274,105 @@ class SipCancelAndStatusTest {
             serverSock.close()
         }
     }
+
+    @Test
+    fun rapidConsecutiveInvitesWithImmediateCancelAllTerminateCleanly() = runBlocking {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val client = SipEngine()
+        val terminations = CopyOnWriteArrayList<Pair<String, String>>()
+        client.onInstantCallTermination = { callId, method, _, _ ->
+            terminations.add(callId to method)
+        }
+
+        try {
+            val regJob = async(Dispatchers.IO) { client.register(testAccount(serverSock.localPort), expires = 120) }
+            val regPkt = recvUdp(serverSock)
+            val regText = pktText(regPkt)
+            val regOk = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(regText, "Via")}\r\n")
+                append("From: ${headerValue(regText, "From")}\r\n")
+                append("To: ${headerValue(regText, "To")};tag=srvR\r\n")
+                append("Call-ID: ${headerValue(regText, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(regText, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, regOk, regPkt.address, regPkt.port)
+            assertTrue(regJob.await().success)
+
+            val clientAddr = regPkt.address
+            val clientPort = regPkt.port
+
+            for (i in 1..4) {
+                val callId = "rapid-call-$i@127.0.0.1"
+                val branch = "z9hG4bK-rapid-$i"
+                val inviteMsg = buildString {
+                    append("INVITE sip:1001@127.0.0.1:$clientPort SIP/2.0\r\n")
+                    append("Via: SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=$branch\r\n")
+                    append("From: \"Caller\" <sip:2002@127.0.0.1>;tag=rf$i\r\n")
+                    append("To: <sip:1001@127.0.0.1>\r\n")
+                    append("Call-ID: $callId\r\n")
+                    append("CSeq: 1 INVITE\r\n")
+                    append("Contact: <sip:2002@127.0.0.1:${serverSock.localPort}>\r\n")
+                    append("Content-Length: 0\r\n\r\n")
+                }
+                val cancelMsg = buildString {
+                    append("CANCEL sip:1001@127.0.0.1:$clientPort SIP/2.0\r\n")
+                    append("Via: SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=$branch\r\n")
+                    append("From: \"Caller\" <sip:2002@127.0.0.1>;tag=rf$i\r\n")
+                    append("To: <sip:1001@127.0.0.1>\r\n")
+                    append("Call-ID: $callId\r\n")
+                    append("CSeq: 1 CANCEL\r\n")
+                    append("Content-Length: 0\r\n\r\n")
+                }
+
+                sendUdp(serverSock, inviteMsg, clientAddr, clientPort)
+                delay(25)
+                sendUdp(serverSock, cancelMsg, clientAddr, clientPort)
+
+                var saw200Cancel = false
+                var saw487Invite = false
+                withTimeout(2000) {
+                    while (!saw200Cancel || !saw487Invite) {
+                        val p = runCatching { recvUdp(serverSock, 400) }.getOrNull() ?: continue
+                        val txt = pktText(p)
+                        if (headerValue(txt, "Call-ID") == callId) {
+                            if (txt.contains("200 OK") && txt.contains("CANCEL")) saw200Cancel = true
+                            if (txt.contains("487 Request Terminated") && txt.contains("INVITE")) saw487Invite = true
+                        }
+                    }
+                }
+                assertTrue("Call #$i expected 200 OK for CANCEL", saw200Cancel)
+                assertTrue("Call #$i expected 487 for INVITE", saw487Invite)
+                assertTrue("Call #$i must be marked cancelled", client.isCallCancelled(callId))
+                withTimeout(500) {
+                    while (terminations.none { it.first == callId && it.second == "CANCEL" }) {
+                        delay(10)
+                    }
+                }
+                assertTrue(
+                    "Call #$i must fire instant termination callback",
+                    terminations.any { it.first == callId && it.second == "CANCEL" }
+                )
+
+                // Retransmit INVITE after CANCEL and ensure 487 is returned
+                sendUdp(serverSock, inviteMsg, clientAddr, clientPort)
+                var retransmit487 = false
+                withTimeout(1200) {
+                    while (!retransmit487) {
+                        val p = runCatching { recvUdp(serverSock, 350) }.getOrNull() ?: continue
+                        val txt = pktText(p)
+                        if (headerValue(txt, "Call-ID") == callId && txt.contains("487 Request Terminated")) {
+                            retransmit487 = true
+                        }
+                    }
+                }
+                assertTrue("Call #$i retransmitted INVITE must get 487", retransmit487)
+            }
+        } finally {
+            client.close()
+            serverSock.close()
+        }
+    }
 }
+

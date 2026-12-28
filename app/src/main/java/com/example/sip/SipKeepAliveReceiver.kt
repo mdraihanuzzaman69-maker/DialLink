@@ -24,8 +24,8 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
         private const val KEY_SWITCHED_OFF = "switched_off_mode"
         private const val REQ_KEEPALIVE_ALARM = 4201
         private const val REQ_RESTART_ALARM = 4202
-        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000L // 30s (keeps mobile CGNAT UDP pinhole alive)
-        const val OPTIMIZED_HEARTBEAT_INTERVAL_MS = 60_000L // 60s fallback when battery is optimized
+        const val DEFAULT_HEARTBEAT_INTERVAL_MS = 20_000L // 20s (keeps mobile CGNAT UDP pinhole alive)
+        const val OPTIMIZED_HEARTBEAT_INTERVAL_MS = 45_000L // 45s fallback when battery is optimized
 
         fun setHasSipAccount(context: Context, hasAccount: Boolean) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

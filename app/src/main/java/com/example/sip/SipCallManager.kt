@@ -155,6 +155,8 @@ class SipCallManager private constructor(private val appContext: Context) {
     @Volatile
     private var answeringCallId: String? = null
     @Volatile
+    private var ringingCallId: String? = null
+    @Volatile
     private var missedStreakCount: Int = 0
     @Volatile
     private var autoRedialAttempted: Boolean = false
@@ -191,6 +193,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     private var networkReconnectJob: Job? = null
     private var lastNetworkHandle: Long = -1L
     @Volatile private var isNetworkAvailable: Boolean = true
+    @Volatile private var isCellularActive: Boolean = false
     @Volatile private var isLowBandwidthMode: Boolean = false
     @Volatile private var forceLowData2gMode: Boolean = false
     @Volatile private var isSwitchedOffMode: Boolean = false
@@ -239,6 +242,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             )
             val matchesProcessing = !processingIncomingCallId.isNullOrBlank() && processingIncomingCallId == normRx
             val matchesAnswering = !answeringCallId.isNullOrBlank() && answeringCallId == normRx
+            val matchesRinging = !ringingCallId.isNullOrBlank() && ringingCallId == normRx
             val matchesActive = activeDialog?.let { normalizeCallId(it.callId) == normRx } == true
             if (rxCallId.isNotBlank()) {
                 // Always record BOTH CANCEL and BYE immediately so no late/retransmitted INVITE can ever ring
@@ -247,7 +251,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 tonePlayer.cancelRingForCall(rxCallId)
                 notificationHelper.cancelIncomingCallForId(rxCallId)
             }
-            if (matchesPending || matchesProcessing || matchesAnswering || matchesActive) {
+            if (matchesPending || matchesProcessing || matchesAnswering || matchesRinging || matchesActive) {
                 // Silence ALL ringing/vibration/flash/notification on millisecond 0 directly on arrival!
                 if (pending != null && matchesPending) {
                     tonePlayer.cancelRingForCall(pending.callId)
@@ -261,7 +265,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 if (matchesActive) {
                     notificationHelper.cancelActiveCallNotification()
                 }
-                if (matchesPending || matchesProcessing || matchesAnswering) {
+                if (matchesPending || matchesProcessing || matchesAnswering || matchesRinging) {
                     markRecentId(recentlyCancelledIds, rxCallId)
                     incomingTimeoutJob?.cancel()
                     incomingTimeoutJob = null
@@ -270,6 +274,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                     autoAnswerJob?.cancel()
                     autoAnswerJob = null
                     answeringCallId = null
+                    if (matchesRinging) {
+                        ringingCallId = null
+                    }
                 }
                 if (matchesPending && pending != null) {
                     scope.launch {
@@ -279,13 +286,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                     scope.launch {
                         handleRemoteHangup("Call Ended")
                     }
-                } else if (matchesProcessing || matchesAnswering) {
+                } else if (matchesProcessing || matchesAnswering || matchesRinging) {
                     val exitBg = incomingStartedInBackground
                     incomingStartedInBackground = false
                     if (_activeCall.value.phase == CallPhase.INCOMING) {
                         endingAutoCloseJob?.cancel()
                         endingAutoCloseJob = null
                         _activeCall.value = ActiveCallState()
+                        downgradeToStandbyOrStopService()
                         if (exitBg) {
                             _exitToBackgroundEvents.tryEmit(Unit)
                         }
@@ -308,12 +316,14 @@ class SipCallManager private constructor(private val appContext: Context) {
             val caps = activeNet?.let { cm.getNetworkCapabilities(it) }
             if (activeNet == null || caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
                 isNetworkAvailable = false
+                isCellularActive = false
                 networkTierLabel = "Offline"
                 return
             }
             isNetworkAvailable = true
             val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            isCellularActive = !isWifi
             val downKbps = caps.linkDownstreamBandwidthKbps
             val upKbps = caps.linkUpstreamBandwidthKbps
             val bandwidthIsSlow = (downKbps in 1..600) || (upKbps in 1..220)
@@ -437,10 +447,7 @@ class SipCallManager private constructor(private val appContext: Context) {
     private fun registerNetworkCallback() {
         runCatching {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+            val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     val wasOffline = !isNetworkAvailable
                     refreshNetworkQuality()
@@ -453,9 +460,10 @@ class SipCallManager private constructor(private val appContext: Context) {
                     }
                     val handle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) network.networkHandle else network.hashCode().toLong()
                     if (wasOffline || (lastNetworkHandle != -1L && lastNetworkHandle != handle)) {
+                        sipEngine.markNeedsReconnect()
                         scheduleNetworkReregister(
                             reason = if (wasOffline) "Back online" else "Network switched",
-                            delayMs = if (wasOffline) 250L else 600L
+                            delayMs = if (wasOffline) 250L else 450L
                         )
                     } else if (lastNetworkHandle == -1L) {
                         lastNetworkHandle = handle
@@ -464,7 +472,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val prevCellular = isCellularActive
                     refreshNetworkQuality()
+                    if (prevCellular != isCellularActive && isNetworkAvailable && !hasActiveOrPendingCall()) {
+                        sipEngine.markNeedsReconnect()
+                        scheduleNetworkReregister("Transport changed", delayMs = 450L)
+                    }
                 }
 
                 override fun onLost(network: Network) {
@@ -478,10 +491,18 @@ class SipCallManager private constructor(private val appContext: Context) {
                         // Only rebind when the actual active network dropped — ignore background/secondary slices!
                         sipEngine.markNeedsReconnect()
                         lastNetworkHandle = -1L
-                        scheduleNetworkReregister("Network changed", delayMs = 600L)
+                        scheduleNetworkReregister("Network changed", delayMs = 450L)
                     }
                 }
-            })
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(callback)
+            } else {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(request, callback)
+            }
         }
     }
 
@@ -820,6 +841,19 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun downgradeToStandbyOrStopService() {
+        if (shouldRunBackgroundService()) {
+            runCatching {
+                val intent = Intent(appContext, SipForegroundService::class.java).apply {
+                    action = SipForegroundService.ACTION_STOP_CALL
+                }
+                androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+            }
+        } else {
+            stopCallForegroundService()
+        }
+    }
+
     private fun stopCallForegroundService() {
         runCatching {
             appContext.stopService(Intent(appContext, SipForegroundService::class.java))
@@ -900,7 +934,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         _serviceStatus.value = "Connecting to ${account.label}…"
 
         refreshNetworkQuality()
-        val regExpires = if (isLowBandwidthMode) 180 else 120
+        val regExpires = if (isCellularActive) 120 else if (isLowBandwidthMode) 180 else 120
         val candidates = sipEngine.resolveTransportCandidates(account.transport, resolvedTransports[account.id])
         var workingAcc = account.copy(transport = candidates.first())
         var result = sipEngine.register(workingAcc, expires = regExpires)
@@ -1091,6 +1125,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                         5_000L
                     } else if (!_serviceStatus.value.startsWith("Online") && !_serviceStatus.value.startsWith("Auth failed")) {
                         (reconnectBackoffSec * 1000L).coerceAtMost(20_000L)
+                    } else if (isCellularActive) {
+                        // Keep carrier CGNAT UDP pinhole (typically 20-30s) alive reliably on mobile data
+                        12_000L
                     } else if (isLowBandwidthMode) {
                         14_000L
                     } else {
@@ -1131,10 +1168,12 @@ class SipCallManager private constructor(private val appContext: Context) {
                             }
                         } else {
                             reconnectBackoffSec = 2L
+                            val regPeriod = if (isCellularActive) 3 else 4
+                            val probeTick = if (isCellularActive) 1 else 2
                             when {
-                                // Every ~40s (or ~56s on 2G): refresh SIP REGISTER binding
-                                ticks % 4 == 0 -> {
-                                    val regExpires = if (isLowBandwidthMode) 180 else 120
+                                // Every ~36s on Mobile Data / ~40s on Wi-Fi: refresh SIP REGISTER binding
+                                ticks % regPeriod == 0 -> {
+                                    val regExpires = if (isCellularActive) 120 else if (isLowBandwidthMode) 180 else 120
                                     val r = sipEngine.register(acc, expires = regExpires)
                                     if (!r.success) {
                                         val dbAcc = repository.accounts.first().firstOrNull { it.id == acc.id } ?: acc
@@ -1148,8 +1187,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                                         _serviceStatus.value = formatOnlineStatus(acc.label, modeTag)
                                     }
                                 }
-                                // Every ~20s (or ~28s on 2G): bidirectional OPTIONS probe detects dead paths & NAT rport shifts immediately
-                                ticks % 4 == 2 -> {
+                                // Bidirectional OPTIONS probe detects dead paths & NAT rport shifts immediately
+                                ticks % regPeriod == probeTick -> {
                                     val probe = sipEngine.probeNatBinding(acc)
                                     if (!probe.reachable || probe.natBindingChanged) {
                                         appendSipTrace(
@@ -1366,6 +1405,12 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     private suspend fun handleIncomingInviteInternal(account: SipAccountEntity, invite: IncomingSipInvite) {
         val prefs = prefsRepo.preferences.first()
+        if (sipEngine.isCallCancelled(invite.callId) || isRecentId(recentlyCancelledIds, invite.callId)) {
+            markRecentId(recentlyCancelledIds, invite.callId)
+            sipEngine.send487ForInvite(invite)
+            sipEngine.clearIncomingInvite(invite.callId)
+            return
+        }
         if (isSwitchedOffMode || prefs.switchedOffMode) {
             appendSipTrace("SWITCHED OFF -> 480 (id=${invite.callId.take(8)})")
             sipEngine.declineIncomingInvite(
@@ -1377,6 +1422,13 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
         val contact = repository.findContactByNumber(invite.callerNumber)
         val resolvedName = contact?.name?.takeIf { it.isNotBlank() } ?: invite.callerName
+        if (sipEngine.isCallCancelled(invite.callId) || isRecentId(recentlyCancelledIds, invite.callId)) {
+            markRecentId(recentlyCancelledIds, invite.callId)
+            sipEngine.send487ForInvite(invite)
+            sipEngine.clearIncomingInvite(invite.callId)
+            recordQuickMissedCall(account, invite, resolvedName)
+            return
+        }
 
         // Block-list, private/anonymous, and unknown caller auto-reject: send 603 Decline without ringing
         val isBlockedListed = PreferencesRepository.matchesNumber(invite.callerNumber, prefs.blockedNumbers)
@@ -1437,6 +1489,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         activeDialog = null
         cancelRequested.set(false)
         pendingIncomingInvite = invite
+        ringingCallId = normalizeCallId(invite.callId)
         currentCallIsIncoming = true
         currentCallStartedAt = System.currentTimeMillis()
         val codec = invite.remoteSdp?.codec ?: SipCodec.fromCode(account.preferredCodec)
@@ -1779,7 +1832,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                     if (_activeCall.value.phase == CallPhase.INCOMING || _activeCall.value.phase == CallPhase.CONNECTING) {
                         _activeCall.value = ActiveCallState()
                     }
-                    stopCallForegroundService()
+                    downgradeToStandbyOrStopService()
                     if (exitBg) {
                         _exitToBackgroundEvents.tryEmit(Unit)
                     }
@@ -1817,7 +1870,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                     if (_activeCall.value.phase == CallPhase.INCOMING || _activeCall.value.phase == CallPhase.CONNECTING) {
                         _activeCall.value = ActiveCallState()
                     }
-                    stopCallForegroundService()
+                    downgradeToStandbyOrStopService()
                     if (exitBg) {
                         _exitToBackgroundEvents.tryEmit(Unit)
                     }
@@ -2115,7 +2168,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             delay(delayMs)
             if (_activeCall.value.phase == CallPhase.ENDING) {
                 _activeCall.value = ActiveCallState()
-                stopCallForegroundService()
+                downgradeToStandbyOrStopService()
             }
         }
     }
@@ -2147,6 +2200,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         autoAnswerJob = null
         answeringCallId = null
         lastSwappedCallId = null
+        ringingCallId = null
         pendingIncomingInvite = null
         val exitBg = incomingStartedInBackground
         incomingStartedInBackground = false
@@ -2156,6 +2210,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             endingAutoCloseJob?.cancel()
             endingAutoCloseJob = null
             _activeCall.value = ActiveCallState()
+            downgradeToStandbyOrStopService()
             _exitToBackgroundEvents.tryEmit(Unit)
         } else {
             showEndingState("Call Cancelled", delayMs = 850L)
@@ -2403,6 +2458,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         notificationHelper.cancelActiveCallNotification()
         activeDialog?.terminated?.set(true)
         activeDialog = null
+        ringingCallId = null
         val savedRecording = rtpSession.stopRecording() ?: current.recordingPath
         rtpSession.stop()
         saveCompletedCallLog(current, savedRecording)
@@ -2446,6 +2502,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         autoAnswerJob?.cancel()
         autoAnswerJob = null
         lastSwappedCallId = null
+        ringingCallId = null
         pendingIncomingInvite = null
         currentCallIsIncoming = true
         tonePlayer.stopIncomingRingtone()
@@ -2610,6 +2667,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             notificationHelper.cancelIncomingCallForId(wakeId)
         }
         val invite = pendingIncomingInvite
+        ringingCallId = null
         pendingIncomingInvite = null
         if (invite != null) {
             markRecentId(recentlyDeclinedIds, invite.callId)
@@ -2627,7 +2685,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         endingAutoCloseJob?.cancel()
         endingAutoCloseJob = null
         _activeCall.value = ActiveCallState()
-        stopCallForegroundService()
+        downgradeToStandbyOrStopService()
         if (exitBg) {
             _exitToBackgroundEvents.tryEmit(Unit)
         } else {
@@ -2996,6 +3054,7 @@ class SipCallManager private constructor(private val appContext: Context) {
 
         val dialogSnapshot = activeDialog
         activeDialog = null
+        ringingCallId = null
         dialogSnapshot?.terminated?.set(true)
 
         val isConnected = current.phase == CallPhase.CONNECTED
@@ -3113,8 +3172,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                     val netTag = if (networkTierLabel.isNotBlank() && networkTierLabel != "Offline") " • $networkTierLabel" else ""
                     val (label, weak) = when {
                         !isNetworkAvailable -> "Reconnecting…" to true
-                        snap.hasPackets && snap.lossPercent >= 15 -> "Weak • ${snap.lossPercent}% loss$netTag" to true
-                        snap.hasPackets && (snap.lossPercent >= 5 || snap.jitterMs >= 65) -> "Fair • ${snap.jitterMs}ms$netTag" to false
+                        snap.hasPackets && snap.lossPercent >= 20 -> "Weak • ${snap.lossPercent}% loss$netTag" to true
+                        snap.hasPackets && (snap.lossPercent >= 8 || snap.jitterMs >= 65) -> "Fair • ${snap.jitterMs}ms$netTag" to false
                         isLowBandwidthMode -> "2G Saver • Clear$netTag" to false
                         else -> "HD Clear$netTag" to false
                     }

@@ -416,6 +416,8 @@ class SipEngine {
             }
             if (networkIpChanged || needsReconnect.get()) {
                 trace("NET IP $localIpCache -> $detectedIp (rebind UDP)")
+                cachedRemoteAddress = null
+                cachedRemoteDomain = ""
                 closeSocketsOnly()
                 lastRegisteredAccountId = null
                 resetRegistrationIdentity()
@@ -480,7 +482,9 @@ class SipEngine {
         if (cached != null && cachedRemoteDomain.equals(clean, ignoreCase = true)) {
             return cached
         }
-        val resolved = InetAddress.getByName(clean)
+        // Prefer IPv4 on dual-stack / 464XLAT mobile networks so SDP & SIP sockets stay consistent
+        val all = InetAddress.getAllByName(clean)
+        val resolved = all.firstOrNull { it is Inet4Address } ?: all.first()
         cachedRemoteDomain = clean
         cachedRemoteAddress = resolved
         return resolved
@@ -639,8 +643,18 @@ class SipEngine {
                 if (callId.isNotEmpty()) {
                     markCallCancelled(callId)
                     trace("RX CANCEL (id=${shortId(callId)})")
-                    replyCancelImmediately(callId, normCallId, viaHeader, fromHeader, toHeader, cseqHeader, packet.remoteAddress, packet.remotePort)
-                    onInstantCallTermination?.invoke(callId, "CANCEL", fromHeader, toHeader)
+                    val origForBurst = replyCancelImmediately(
+                        callId, normCallId, viaHeader, fromHeader, toHeader, cseqHeader, packet.remoteAddress, packet.remotePort
+                    )
+                    runCatching { onInstantCallTermination?.invoke(callId, "CANCEL", fromHeader, toHeader) }
+                    if (!activeTransport.equals("TCP", ignoreCase = true) && origForBurst != null) {
+                        readerScope.launch {
+                            delay(80L)
+                            if (isCallCancelled(callId)) {
+                                send487ForInvite(origForBurst)
+                            }
+                        }
+                    }
                 }
                 incomingRequestQueue.offer(packet)
                 incomingSignal.trySend(Unit)
@@ -684,8 +698,8 @@ class SipEngine {
         cseqHeader: String,
         remoteAddress: InetAddress,
         remotePort: Int
-    ) {
-        if (viaHeader.isBlank() || cseqHeader.isBlank()) return
+    ): IncomingSipInvite? {
+        if (viaHeader.isBlank() || cseqHeader.isBlank()) return null
         val cancelBranch = parseViaBranch(viaHeader)
         val branchMap = activeIncomingBranches.remove(normCallId)
         val activeInv = activeIncomingInvites.remove(normCallId)
@@ -708,6 +722,7 @@ class SipEngine {
             val fallbackTo = ensureToTag(toHeader, savedTag ?: UUID.randomUUID().toString().take(8))
             sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, fallbackTo, callId, inviteCseq, remoteAddress, remotePort)
         }
+        return origInvite
     }
 
     private fun parseIncomingInviteOrNull(
@@ -1963,6 +1978,12 @@ class SipEngine {
             }
             sendRaw(trying, invite.remoteAddress, invite.remotePort, invite.transport)
 
+            if (isCallCancelled(invite.callId)) {
+                trace("SKIP 180 after 100 (cancelled id=${shortId(invite.callId)})")
+                send487ForInvite(invite)
+                return@withContext
+            }
+
             val toWithTag = ensureToTag(invite.toHeader, invite.toTag)
             val localUser = parseHeaderUri(invite.toHeader)
                 ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
@@ -2025,6 +2046,7 @@ class SipEngine {
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(queued182, invite.remoteAddress, invite.remotePort, invite.transport)
+            if (isCallCancelled(invite.callId)) return@withContext
 
             val ringing180 = buildString {
                 append("SIP/2.0 180 Ringing\r\n")

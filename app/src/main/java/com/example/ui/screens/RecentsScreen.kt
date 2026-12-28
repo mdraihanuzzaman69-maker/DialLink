@@ -105,6 +105,7 @@ fun RecentsScreen(
     onDeleteLogs: (List<Long>) -> Unit,
     onCallClick: (String, String?) -> Unit,
     onLogClick: (CallLogRowUi) -> Unit,
+    onAvatarClick: (CallLogRowUi) -> Unit = onLogClick,
     onContactClick: (ContactEntity) -> Unit = { onCallClick(it.phoneNumber, it.name) },
     onCopyNumber: (String) -> Unit = {},
     onEditNumberBeforeCall: (String) -> Unit = {},
@@ -387,6 +388,7 @@ fun RecentsScreen(
                         is RecentsListItem.Row -> CallLogCardRow(
                             row = entry.model,
                             onLogClick = onLogClick,
+                            onAvatarClick = onAvatarClick,
                             onDeleteLogs = onDeleteLogs,
                             onCallClick = onCallClick,
                             onCopyNumber = onCopyNumber,
@@ -530,6 +532,7 @@ private fun NeutralPersonAvatar() {
 private fun CallLogCardRow(
     row: CallLogRowUi,
     onLogClick: (CallLogRowUi) -> Unit,
+    onAvatarClick: (CallLogRowUi) -> Unit,
     onDeleteLogs: (List<Long>) -> Unit,
     onCallClick: (String, String?) -> Unit,
     onCopyNumber: (String) -> Unit,
@@ -567,21 +570,30 @@ private fun CallLogCardRow(
                     onClick = { menuExpanded = true },
                     onLongClick = { onLogClick(row) }
                 )
-                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+                .padding(start = 10.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
                 .testTag("call_log_row_${log.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (row.showLetterAvatar) {
-                ContactAvatar(
-                    name = row.displayTitle,
-                    size = 44.dp,
-                    precomputedInitial = row.avatarInitial,
-                    precomputedColor = row.avatarColor
-                )
-            } else {
-                NeutralPersonAvatar()
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onAvatarClick(row) }
+                    .testTag("call_log_avatar_${log.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (row.showLetterAvatar) {
+                    ContactAvatar(
+                        name = row.displayTitle,
+                        size = 44.dp,
+                        precomputedInitial = row.avatarInitial,
+                        precomputedColor = row.avatarColor
+                    )
+                } else {
+                    NeutralPersonAvatar()
+                }
             }
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = row.titleWithCount,

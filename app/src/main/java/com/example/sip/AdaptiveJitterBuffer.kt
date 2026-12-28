@@ -16,9 +16,9 @@ data class JitterQualitySnapshot(
  */
 class AdaptiveJitterBuffer(
     @Volatile private var samplesPerFrame: Int = 160,
-    private var minTargetFrames: Int = 1,  // 20ms ultra-low latency on good connections
-    private var maxTargetFrames: Int = 5,  // 100ms cap on good connections
-    private var maxQueueFrames: Int = 8    // Hard cap (160ms) prevents accumulating voice delay
+    private var minTargetFrames: Int = 2,  // 40ms cushion avoids false underruns on normal Wi-Fi jitter
+    private var maxTargetFrames: Int = 6,  // 120ms cap on good connections
+    private var maxQueueFrames: Int = 10   // Hard cap (200ms) prevents accumulating voice delay
 ) {
     private val lock = Any()
     private val buffer = HashMap<Int, ShortArray>(24)
@@ -28,7 +28,7 @@ class AdaptiveJitterBuffer(
     private var expectedSeq = 0
     private var lastSsrc = 0
     private var isBuffering = true
-    private var targetFrames = 1
+    private var targetFrames = 2
     private var packetsSeen = 0
 
     // RFC 3550 smoothed jitter estimate (ms)
@@ -36,14 +36,20 @@ class AdaptiveJitterBuffer(
     private var hasTransit = false
     private var jitterMs = 0.0
 
+    // RFC 3550 RX sequence-number loss tracking (separate from playout underruns / DTX pauses)
+    private var rxLossInitialized = false
+    private var rxLastSsrc = 0
+    private var rxMaxSeq = 0
+    private var rxWindowReceived = 0
+    private var rxWindowLost = 0
+    private val rxMissingSeqs = HashSet<Int>(32)
+
     // Packet Loss Concealment state (supports 10ms / 20ms / 30ms / 40ms / bundled packets up to 1280 samples)
     private val lastGoodFrame = ShortArray(320 * 4)
     private val plcScratch = ShortArray(320 * 4)
     private var lastGoodFrameLen = samplesPerFrame
     private var consecutiveLost = 0
     private var consecutiveOverflowTicks = 0
-    private var windowGoodPackets = 0
-    private var windowLostPackets = 0
 
     fun configureFrameSamples(newSamplesPerFrame: Int) {
         synchronized(lock) {
@@ -56,15 +62,15 @@ class AdaptiveJitterBuffer(
         synchronized(lock) {
             weakNetworkMode = enabled
             if (enabled) {
-                minTargetFrames = 2
-                maxTargetFrames = 8
-                maxQueueFrames = 12
-                if (targetFrames < 2) targetFrames = 2
+                minTargetFrames = 3
+                maxTargetFrames = 9
+                maxQueueFrames = 14
+                if (targetFrames < 3) targetFrames = 3
             } else {
-                minTargetFrames = 1
-                maxTargetFrames = 5
-                maxQueueFrames = 8
-                if (targetFrames > 5) targetFrames = 5
+                minTargetFrames = 2
+                maxTargetFrames = 6
+                maxQueueFrames = 10
+                if (targetFrames > 6) targetFrames = 6
             }
         }
     }
@@ -85,25 +91,97 @@ class AdaptiveJitterBuffer(
             lastGoodFrameLen = samplesPerFrame
             consecutiveLost = 0
             consecutiveOverflowTicks = 0
-            windowGoodPackets = 0
-            windowLostPackets = 0
+            rxLossInitialized = false
+            rxLastSsrc = 0
+            rxMaxSeq = 0
+            rxWindowReceived = 0
+            rxWindowLost = 0
+            rxMissingSeqs.clear()
+        }
+    }
+
+    /**
+     * Records non-audio RTP packets (e.g., DTMF PT=101, Comfort Noise PT=13) so their sequence
+     * numbers are never counted as lost voice packets.
+     */
+    fun noteNonAudioPacket(seq: Int, ssrc: Int) {
+        synchronized(lock) {
+            trackRxSequenceLocked(seq and 0xFFFF, ssrc, countAsVoice = false)
+        }
+    }
+
+    private fun trackRxSequenceLocked(normSeq: Int, ssrc: Int, countAsVoice: Boolean) {
+        if (!rxLossInitialized || ssrc != rxLastSsrc) {
+            rxLossInitialized = true
+            rxLastSsrc = ssrc
+            rxMaxSeq = normSeq
+            rxMissingSeqs.clear()
+            if (countAsVoice) rxWindowReceived++
+            return
+        }
+        val delta = seqDiff(normSeq, rxMaxSeq)
+        when {
+            delta == 1 -> {
+                rxMaxSeq = normSeq
+                if (countAsVoice) rxWindowReceived++
+            }
+            delta in 2..200 -> {
+                // Record actually skipped sequence numbers so out-of-order arrivals can heal them
+                var s = (rxMaxSeq + 1) and 0xFFFF
+                var added = 0
+                while (s != normSeq && added < 64) {
+                    if (rxMissingSeqs.add(s)) {
+                        rxWindowLost++
+                    }
+                    s = (s + 1) and 0xFFFF
+                    added++
+                }
+                if (rxMissingSeqs.size > 128) {
+                    rxMissingSeqs.clear()
+                }
+                rxMaxSeq = normSeq
+                if (countAsVoice) rxWindowReceived++
+            }
+            delta > 200 || delta < -250 -> {
+                // Sequence jump / stream restart — reset loss window cleanly
+                rxMaxSeq = normSeq
+                rxMissingSeqs.clear()
+                rxWindowReceived = if (countAsVoice) 1 else 0
+                rxWindowLost = 0
+            }
+            delta < 0 -> {
+                // Out-of-order packet arrived late — credit back if it was previously marked missing
+                if (rxMissingSeqs.remove(normSeq) && rxWindowLost > 0) {
+                    rxWindowLost--
+                }
+                if (countAsVoice) rxWindowReceived++
+            }
+            // delta == 0: duplicate packet, ignore
         }
     }
 
     fun qualitySnapshot(): JitterQualitySnapshot {
         synchronized(lock) {
-            val total = windowGoodPackets + windowLostPackets
-            val lossPct = if (total > 0) ((windowLostPackets * 100f) / total).toInt().coerceIn(0, 100) else 0
+            val total = rxWindowReceived + rxWindowLost
+            // Require at least 25 received packets in the window before reporting loss percentage
+            // so startup bursts or brief DTX pauses never flash a bogus "Weak • 80% loss" badge.
+            val hasEnoughSamples = rxWindowReceived >= 25 && total > 0
+            val lossPct = if (hasEnoughSamples) {
+                ((rxWindowLost * 100f) / total).toInt().coerceIn(0, 100)
+            } else {
+                0
+            }
             val snap = JitterQualitySnapshot(
                 jitterMs = jitterMs.toInt().coerceAtLeast(0),
                 lossPercent = lossPct,
                 bufferedFrames = buffer.size,
-                hasPackets = packetsSeen > 0
+                hasPackets = hasEnoughSamples
             )
             // Keep rolling window responsive (~2-4 seconds per sample)
-            if (total >= 20) {
-                windowGoodPackets = 0
-                windowLostPackets = 0
+            if (total >= 60) {
+                rxWindowReceived = 0
+                rxWindowLost = 0
+                rxMissingSeqs.clear()
             }
             return snap
         }
@@ -118,15 +196,17 @@ class AdaptiveJitterBuffer(
         val transitMs = nowMs - arrivalTsMs
 
         synchronized(lock) {
+            val normSeq = seq and 0xFFFF
+            trackRxSequenceLocked(normSeq, ssrc, countAsVoice = true)
             if (!initialized || ssrc != lastSsrc) {
                 buffer.clear()
                 initialized = true
                 lastSsrc = ssrc
-                expectedSeq = seq and 0xFFFF
+                expectedSeq = normSeq
                 isBuffering = true
                 hasTransit = false
                 jitterMs = 0.0
-                targetFrames = 1
+                targetFrames = minTargetFrames
                 packetsSeen = 0
                 consecutiveLost = 0
                 consecutiveOverflowTicks = 0
@@ -220,13 +300,11 @@ class AdaptiveJitterBuffer(
                 System.arraycopy(frame, 0, lastGoodFrame, 0, tailLen)
                 lastGoodFrameLen = tailLen
                 consecutiveLost = 0
-                windowGoodPackets++
                 return frame
             }
 
-            // Missing frame
+            // Missing frame at playout (could be DTX/silence or jitter underrun — real loss is tracked in push())
             consecutiveLost++
-            windowLostPackets++
             if (buffer.isEmpty()) {
                 // Only re-enter pre-buffer after a long real outage (240ms+)
                 if (consecutiveLost >= 12) {

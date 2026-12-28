@@ -387,14 +387,6 @@ enum class AudioRoute(val label: String) {
                     if (packet.length <= headerSize) continue
                 }
 
-                // Filter strictly to G.711 audio payloads so DTMF (101) & CN (13) never burst as static
-                val pt = rxBuf[1].toInt() and 0x7F
-                val rxCodec = when (pt) {
-                    SipCodec.PCMU.payloadType -> SipCodec.PCMU
-                    SipCodec.PCMA.payloadType -> SipCodec.PCMA
-                    else -> continue
-                }
-
                 val seq = ((rxBuf[2].toInt() and 0xFF) shl 8) or (rxBuf[3].toInt() and 0xFF)
                 val rtpTs = ((rxBuf[4].toLong() and 0xFF) shl 24) or
                     ((rxBuf[5].toLong() and 0xFF) shl 16) or
@@ -404,6 +396,18 @@ enum class AudioRoute(val label: String) {
                     ((rxBuf[9].toInt() and 0xFF) shl 16) or
                     ((rxBuf[10].toInt() and 0xFF) shl 8) or
                     (rxBuf[11].toInt() and 0xFF)
+
+                // Filter strictly to G.711 audio payloads so DTMF (101) & CN (13) never burst as static
+                // while still keeping the RX sequence-number tracker synchronized.
+                val pt = rxBuf[1].toInt() and 0x7F
+                val rxCodec = when (pt) {
+                    SipCodec.PCMU.payloadType -> SipCodec.PCMU
+                    SipCodec.PCMA.payloadType -> SipCodec.PCMA
+                    else -> {
+                        jitterBuffer.noteNonAudioPacket(seq, ssrc)
+                        continue
+                    }
+                }
 
                 if (receivedFirstAudio.compareAndSet(false, true)) {
                     onFirstAudioPacket?.invoke()

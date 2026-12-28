@@ -1305,6 +1305,16 @@ private fun DialLinkApp(
                                         listState = recentsListState,
                                         onCallClick = ::initiateSipCall,
                                         onLogClick = { selectedCallDetail = it },
+                                        onAvatarClick = { row ->
+                                            val matched = viewModel.contacts.value.firstOrNull { c ->
+                                                PreferencesRepository.matchesNumber(row.log.phoneNumber, setOf(c.phoneNumber))
+                                            }
+                                            if (matched != null) {
+                                                selectedContactId = matched.id
+                                            } else {
+                                                selectedCallDetail = row
+                                            }
+                                        },
                                         onContactClick = { contact -> selectedContactId = contact.id },
                                         onCopyNumber = { num ->
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1689,6 +1699,7 @@ private fun RecentsTabContent(
     listState: LazyListState,
     onCallClick: (String, String?) -> Unit,
     onLogClick: (CallLogRowUi) -> Unit,
+    onAvatarClick: (CallLogRowUi) -> Unit,
     onContactClick: (ContactEntity) -> Unit,
     onCopyNumber: (String) -> Unit,
     onEditNumberBeforeCall: (String) -> Unit,
@@ -1715,6 +1726,7 @@ private fun RecentsTabContent(
         onDeleteLogs = viewModel::deleteCallLogs,
         onCallClick = onCallClick,
         onLogClick = onLogClick,
+        onAvatarClick = onAvatarClick,
         onContactClick = onContactClick,
         onCopyNumber = onCopyNumber,
         onEditNumberBeforeCall = onEditNumberBeforeCall,

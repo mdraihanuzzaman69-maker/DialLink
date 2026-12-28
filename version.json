@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 59,
-  "latestVersionName": "1.0.16",
-  "minSupportedVersionCode": 59,
-  "forceUpdate": true,
-  "message": "Dial Sip v1.0.16: Complete Settings A-to-Z upgrade with Audio DSP & Codec Priority controls, Multi-Account Connect/Disconnect & Ask Every Time picker, Bangla/English Language selector, Background Setup checklist, and refreshed Incoming Call screen.",
+  "latestVersionCode": 101,
+  "latestVersionName": "1.0.1",
+  "minSupportedVersionCode": 101,
+  "forceUpdate": false,
+  "message": "Dial Sip v1.0.1: Full-screen Contact Profile with call history & settings, improved Mobile Data incoming calls, accurate call quality metrics, and instant rapid-CANCEL handling.",
   "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
 }
