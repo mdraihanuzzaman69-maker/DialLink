@@ -48,7 +48,8 @@ object AppUpdateChecker {
 
     private const val PREFS_NAME = "diallink_update_prefs"
     private const val KEY_NOTIFIED_VERSION = "last_notified_version_code"
-    private const val RELEASE_API_MIN_INTERVAL_MS = 5 * 60_000L
+    private const val KEY_NOTIFIED_RELEASE_KEY = "last_notified_release_key"
+    private const val RELEASE_API_MIN_INTERVAL_MS = 2 * 60_000L
 
     private val CANDIDATE_URLS = listOf(
         "https://raw.githubusercontent.com/$REPO_SLUG/main/version.json",
@@ -75,7 +76,8 @@ object AppUpdateChecker {
             val result = runCatching {
                 val request = Request.Builder()
                     .url(url)
-                    .header("Cache-Control", "no-cache")
+                    .header("Cache-Control", "no-cache, no-store, max-age=0")
+                    .header("Pragma", "no-cache")
                     .header("Accept", "application/json")
                     .get()
                     .build()
@@ -153,7 +155,8 @@ object AppUpdateChecker {
             val request = Request.Builder()
                 .url("$RELEASE_API_URL?t=$now")
                 .header("Accept", "application/vnd.github+json")
-                .header("Cache-Control", "no-cache")
+                .header("Cache-Control", "no-cache, no-store, max-age=0")
+                .header("Pragma", "no-cache")
                 .get()
                 .build()
 
@@ -335,6 +338,25 @@ object AppUpdateChecker {
         }
     }
 
+    internal fun releaseNotificationKey(info: AppUpdateInfo): String {
+        return "${info.latestVersionCode}|${info.latestVersionName}|${info.downloadUrl}"
+    }
+
+    fun shouldNotifyForUpdate(context: Context, info: AppUpdateInfo): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastCode = prefs.getInt(KEY_NOTIFIED_VERSION, 0)
+        val lastKey = prefs.getString(KEY_NOTIFIED_RELEASE_KEY, null)
+        return lastCode < info.latestVersionCode || lastKey != releaseNotificationKey(info)
+    }
+
+    fun markUpdateNotified(context: Context, info: AppUpdateInfo) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt(KEY_NOTIFIED_VERSION, info.latestVersionCode)
+            .putString(KEY_NOTIFIED_RELEASE_KEY, releaseNotificationKey(info))
+            .apply()
+    }
+
     fun shouldNotifyForVersion(context: Context, versionCode: Int): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getInt(KEY_NOTIFIED_VERSION, 0) < versionCode
@@ -352,7 +374,13 @@ object AppUpdateChecker {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val previous = prefs.getInt("last_seen_version_code", -1)
         val current = BuildConfig.VERSION_CODE
-        prefs.edit().putInt("last_seen_version_code", current).apply()
+        val editor = prefs.edit().putInt("last_seen_version_code", current)
+        if (previous in 1 until current) {
+            // Reset notified state cleanly up to the installed version so the very next release always alerts.
+            editor.putInt(KEY_NOTIFIED_VERSION, current)
+            editor.remove(KEY_NOTIFIED_RELEASE_KEY)
+        }
+        editor.apply()
         return if (previous in 1 until current) {
             "Updated to Dial Sip v${BuildConfig.VERSION_NAME}"
         } else {

@@ -928,9 +928,23 @@ class CallNotificationHelper(private val context: Context) {
         versionName: String,
         message: String,
         downloadUrl: String,
-        isMandatory: Boolean
-    ) {
-        if (!canPostNotifications()) return
+        isMandatory: Boolean,
+        versionCode: Int = 0
+    ): Boolean {
+        if (!canPostNotifications()) return false
+        val prefs = context.getSharedPreferences("diallink_update_prefs", Context.MODE_PRIVATE)
+        val previousId = prefs.getInt("last_update_notif_id", APP_UPDATE_NOTIFICATION_ID)
+        val notifId = if (versionCode > 0) {
+            APP_UPDATE_NOTIFICATION_ID + (versionCode % 500)
+        } else {
+            APP_UPDATE_NOTIFICATION_ID
+        }
+        // Remove previous version's notification so each new release pops up as a fresh heads-up banner.
+        runCatching {
+            val nm = NotificationManagerCompat.from(context)
+            if (previousId != notifId) nm.cancel(previousId)
+            nm.cancel(APP_UPDATE_NOTIFICATION_ID)
+        }
         val downloadIntent = AppUpdateChecker.buildDownloadIntent(context, downloadUrl)
         val downloadPendingIntent = PendingIntent.getActivity(
             context,
@@ -951,20 +965,29 @@ class CallNotificationHelper(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(!isMandatory)
             .setOngoing(isMandatory)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(false)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
             .setContentIntent(if (isMandatory) openAppIntent else downloadPendingIntent)
             .addAction(R.mipmap.ic_launcher, "Update Now", downloadPendingIntent)
             .build()
-        runCatching {
-            NotificationManagerCompat.from(context).notify(APP_UPDATE_NOTIFICATION_ID, notification)
-        }
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+            prefs.edit().putInt("last_update_notif_id", notifId).apply()
+            true
+        }.getOrDefault(false)
     }
 
     fun cancelUpdateNotification() {
         runCatching {
-            NotificationManagerCompat.from(context).cancel(APP_UPDATE_NOTIFICATION_ID)
+            val prefs = context.getSharedPreferences("diallink_update_prefs", Context.MODE_PRIVATE)
+            val lastId = prefs.getInt("last_update_notif_id", APP_UPDATE_NOTIFICATION_ID)
+            val nm = NotificationManagerCompat.from(context)
+            nm.cancel(lastId)
+            nm.cancel(APP_UPDATE_NOTIFICATION_ID)
         }
     }
 }

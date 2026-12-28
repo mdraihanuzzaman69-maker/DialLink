@@ -17,26 +17,27 @@ class AppUpdateCheckerTest {
 
     @Test
     fun parseUpdateInfo_preservesDirectHttpsApkUrl() {
+        val futureCode = BuildConfig.VERSION_CODE + 1
         val json = """
             {
-              "latestVersionCode": 102,
-              "latestVersionName": "1.0.2",
-              "minSupportedVersionCode": 102,
+              "latestVersionCode": $futureCode,
+              "latestVersionName": "9.9.9",
+              "minSupportedVersionCode": $futureCode,
               "forceUpdate": true,
               "message": "New update ready!",
-              "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.2.apk"
+              "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v9.9.9.apk"
             }
         """.trimIndent()
 
-        val info = AppUpdateChecker.parseUpdateInfo(json, currentVersionCode = 101, currentVersionName = "1.0.1")
+        val info = AppUpdateChecker.parseUpdateInfo(json)
         assertNotNull(info)
-        assertEquals(102, info!!.latestVersionCode)
-        assertEquals("1.0.2", info.latestVersionName)
+        assertEquals(futureCode, info!!.latestVersionCode)
+        assertEquals("9.9.9", info.latestVersionName)
         assertTrue(info.isDirectApkUrl)
         assertTrue(info.isUpdateAvailable)
         assertTrue(info.isMandatory)
         assertEquals(
-            "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.2.apk",
+            "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v9.9.9.apk",
             info.downloadUrl
         )
     }
@@ -144,5 +145,39 @@ class AppUpdateCheckerTest {
         assertTrue(AppUpdateChecker.compareVersionNames("2.0", "1.9.9") > 0)
         assertEquals(0, AppUpdateChecker.compareVersionNames("1.0.1", "1.0.1"))
         assertTrue(AppUpdateChecker.compareVersionNames("1.0.0", "1.0.1") < 0)
+    }
+
+    @Test
+    fun shouldNotifyForUpdate_firesForEveryConsecutiveRelease() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val v103 = com.example.data.remote.AppUpdateInfo(
+            latestVersionCode = 103,
+            latestVersionName = "1.0.3",
+            minSupportedVersionCode = 103,
+            forceUpdate = true,
+            message = "v1.0.3 ready",
+            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.3.apk"
+        )
+        val v104 = v103.copy(
+            latestVersionCode = 104,
+            latestVersionName = "1.0.4",
+            minSupportedVersionCode = 104,
+            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.4.apk"
+        )
+        val v104Rebuilt = v104.copy(
+            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.4-hotfix.apk"
+        )
+
+        assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v103))
+        AppUpdateChecker.markUpdateNotified(context, v103)
+        assertFalse(AppUpdateChecker.shouldNotifyForUpdate(context, v103))
+
+        // Next release (1.0.4) must notify again immediately
+        assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v104))
+        AppUpdateChecker.markUpdateNotified(context, v104)
+        assertFalse(AppUpdateChecker.shouldNotifyForUpdate(context, v104))
+
+        // Re-published release asset with new APK URL must notify again too
+        assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v104Rebuilt))
     }
 }

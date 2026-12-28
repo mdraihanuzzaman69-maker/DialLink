@@ -61,7 +61,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         private val BRANCH_PARAM_REGEX = Regex("branch=([^;\\s>]+)", RegexOption.IGNORE_CASE)
         private const val FOREGROUND_UPDATE_CHECK_THROTTLE_MS = 30_000L // Immediate check on app open (30s debounce)
         private const val AUTO_UPDATE_CHECK_INTERVAL_MS = 2 * 60_000L   // Background heartbeat check every 2 min
-        private const val IDLE_UPDATE_POLL_INTERVAL_MS = 15 * 60_000L   // Idle foreground service poll every 15 min
+        private const val IDLE_UPDATE_POLL_INTERVAL_MS = 2 * 60_000L    // Idle foreground service poll every 2 min
 
         fun getInstance(context: Context): SipCallManager {
             return INSTANCE ?: synchronized(this) {
@@ -579,6 +579,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         scope.launch(Dispatchers.IO) {
             try {
                 refreshNetworkQuality()
+                if (isNetworkAvailable && (System.currentTimeMillis() - lastUpdateCheckMs) >= AUTO_UPDATE_CHECK_INTERVAL_MS) {
+                    withTimeoutOrNull(4_000L) {
+                        checkForAppUpdateInternal(manual = false)
+                    }
+                }
                 val accounts = repository.accounts.first()
                 val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
                 if (active == null) {
@@ -625,11 +630,6 @@ class SipCallManager private constructor(private val appContext: Context) {
                         registerAccount(active, silent = true)
                     } else {
                         startBackgroundLoops(reg)
-                    }
-                }
-                if (System.currentTimeMillis() - lastUpdateCheckMs >= AUTO_UPDATE_CHECK_INTERVAL_MS) {
-                    withTimeoutOrNull(4_000L) {
-                        checkForAppUpdateInternal(manual = false)
                     }
                 }
             } finally {
@@ -816,15 +816,18 @@ class SipCallManager private constructor(private val appContext: Context) {
                     if (manual) {
                         _updateCheckPopupEvent.tryEmit("Update available: v${info.latestVersionName}")
                     }
-                    val firstTimeForVersion = AppUpdateChecker.shouldNotifyForVersion(appContext, info.latestVersionCode)
-                    if (firstTimeForVersion || manual) {
-                        notificationHelper.showUpdateAvailableNotification(
+                    val shouldAlert = AppUpdateChecker.shouldNotifyForUpdate(appContext, info)
+                    if (shouldAlert || manual) {
+                        val posted = notificationHelper.showUpdateAvailableNotification(
                             versionName = info.latestVersionName,
                             message = info.message,
                             downloadUrl = info.downloadUrl,
-                            isMandatory = info.isMandatory
+                            isMandatory = info.isMandatory,
+                            versionCode = info.latestVersionCode
                         )
-                        AppUpdateChecker.markVersionNotified(appContext, info.latestVersionCode)
+                        if (posted) {
+                            AppUpdateChecker.markUpdateNotified(appContext, info)
+                        }
                     }
                 }
                 is UpdateCheckResult.UpToDate -> {
