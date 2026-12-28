@@ -374,5 +374,83 @@ class SipCancelAndStatusTest {
             serverSock.close()
         }
     }
+
+    @Test
+    fun callbackReusingSameCallIdAfterDeclineIsAcceptedWhileRetransmitIsBlocked() = runBlocking {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val client = SipEngine()
+        try {
+            val regJob = async(Dispatchers.IO) { client.register(testAccount(serverSock.localPort), expires = 120) }
+            val regPkt = recvUdp(serverSock)
+            val regText = pktText(regPkt)
+            val regOk = buildString {
+                append("SIP/2.0 200 OK\r\n")
+                append("Via: ${headerValue(regText, "Via")}\r\n")
+                append("From: ${headerValue(regText, "From")}\r\n")
+                append("To: ${headerValue(regText, "To")};tag=srvCb\r\n")
+                append("Call-ID: ${headerValue(regText, "Call-ID")}\r\n")
+                append("CSeq: ${headerValue(regText, "CSeq")}\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+            sendUdp(serverSock, regOk, regPkt.address, regPkt.port)
+            assertTrue(regJob.await().success)
+
+            val clientAddr = regPkt.address
+            val clientPort = regPkt.port
+            val sharedCallId = "reused-callback-id@127.0.0.1"
+            val firstVia = "SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=z9hG4bK-first"
+            val firstFrom = "\"Caller\" <sip:2002@127.0.0.1>;tag=tFirst"
+            val firstCseq = "1 INVITE"
+
+            val firstInvite = buildString {
+                append("INVITE sip:1001@127.0.0.1:$clientPort SIP/2.0\r\n")
+                append("Via: $firstVia\r\n")
+                append("From: $firstFrom\r\n")
+                append("To: <sip:1001@127.0.0.1>\r\n")
+                append("Call-ID: $sharedCallId\r\n")
+                append("CSeq: $firstCseq\r\n")
+                append("Contact: <sip:2002@127.0.0.1:${serverSock.localPort}>\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+
+            // Simulate user declining Call #1 with transaction-exact metadata
+            client.markCallCancelled(sharedCallId, firstVia, firstFrom, firstCseq)
+
+            // Retransmit of Call #1 must be rejected with 487 and never surface
+            sendUdp(serverSock, firstInvite, clientAddr, clientPort)
+            val retransmitResp = pktText(recvUdp(serverSock, 1500))
+            assertTrue("Retransmit of declined INVITE must get 487", retransmitResp.contains("487 Request Terminated"))
+
+            // Brand-new callback reusing SAME Call-ID with new branch + From-tag MUST ring!
+            val secondVia = "SIP/2.0/UDP 127.0.0.1:${serverSock.localPort};branch=z9hG4bK-second"
+            val secondFrom = "\"Caller\" <sip:2002@127.0.0.1>;tag=tSecond"
+            val secondInvite = buildString {
+                append("INVITE sip:1001@127.0.0.1:$clientPort SIP/2.0\r\n")
+                append("Via: $secondVia\r\n")
+                append("From: $secondFrom\r\n")
+                append("To: <sip:1001@127.0.0.1>\r\n")
+                append("Call-ID: $sharedCallId\r\n")
+                append("CSeq: 1 INVITE\r\n")
+                append("Contact: <sip:2002@127.0.0.1:${serverSock.localPort}>\r\n")
+                append("Content-Length: 0\r\n\r\n")
+            }
+
+            sendUdp(serverSock, secondInvite, clientAddr, clientPort)
+            val secondEvent = withTimeout(1500) {
+                var found: SipIncomingEvent.Invite? = null
+                while (found == null) {
+                    val ev = client.pollIncomingSipEvent()
+                    if (ev is SipIncomingEvent.Invite) found = ev
+                }
+                found
+            }
+            assertEquals(sharedCallId, secondEvent.invite.callId)
+            assertEquals("tSecond", secondEvent.invite.fromTag)
+        } finally {
+            client.close()
+            serverSock.close()
+        }
+    }
 }
+
 

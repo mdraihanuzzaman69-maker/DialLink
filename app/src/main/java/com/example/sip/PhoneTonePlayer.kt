@@ -68,11 +68,20 @@ class PhoneTonePlayer(private val context: Context? = null) {
     private fun isRingCallCancelled(normId: String): Boolean {
         if (normId.isEmpty()) return false
         val at = cancelledRingCallIds[normId] ?: return false
-        return if (System.currentTimeMillis() - at < 180_000L) {
+        return if (System.currentTimeMillis() - at < 35_000L) {
             true
         } else {
             cancelledRingCallIds.remove(normId)
             false
+        }
+    }
+
+    fun clearCancelledCall(callId: String?) {
+        val norm = normalizeRingCallId(callId)
+        if (norm.isNotEmpty()) {
+            synchronized(ringLock) {
+                cancelledRingCallIds.remove(norm)
+            }
         }
     }
 
@@ -83,7 +92,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
             if (norm.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 if (cancelledRingCallIds.size > 64) {
-                    cancelledRingCallIds.entries.removeIf { now - it.value > 180_000L }
+                    cancelledRingCallIds.entries.removeIf { now - it.value > 35_000L }
                 }
                 cancelledRingCallIds[norm] = now
             }

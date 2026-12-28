@@ -108,11 +108,20 @@ class CallNotificationHelper(private val context: Context) {
     private fun isNotifyCallCancelled(normId: String): Boolean {
         if (normId.isEmpty()) return false
         val at = cancelledNotifyCallIds[normId] ?: return false
-        return if (System.currentTimeMillis() - at < 180_000L) {
+        return if (System.currentTimeMillis() - at < 35_000L) {
             true
         } else {
             cancelledNotifyCallIds.remove(normId)
             false
+        }
+    }
+
+    fun clearCancelledCall(callId: String?) {
+        val norm = normalizeCallId(callId)
+        if (norm.isNotEmpty()) {
+            synchronized(notifyLock) {
+                cancelledNotifyCallIds.remove(norm)
+            }
         }
     }
 
@@ -576,7 +585,7 @@ class CallNotificationHelper(private val context: Context) {
             if (norm.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 if (cancelledNotifyCallIds.size > 64) {
-                    cancelledNotifyCallIds.entries.removeIf { now - it.value > 180_000L }
+                    cancelledNotifyCallIds.entries.removeIf { now - it.value > 35_000L }
                 }
                 cancelledNotifyCallIds[norm] = now
             }

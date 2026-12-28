@@ -163,6 +163,7 @@ private data class RawSipPacket(
  */
 class SipEngine {
     companion object {
+        private const val CANCEL_TX_TTL_MS = 35_000L
         private val REQ_METHOD_REGEX = Regex("^(INVITE|OPTIONS|BYE|CANCEL|ACK)\\s", RegexOption.IGNORE_CASE)
         private val OPTIONS_REGEX = Regex("^OPTIONS\\s", RegexOption.IGNORE_CASE)
         private val BYE_REGEX = Regex("^BYE\\s", RegexOption.IGNORE_CASE)
@@ -217,38 +218,131 @@ class SipEngine {
     private val activeIncomingInvites = ConcurrentHashMap<String, IncomingSipInvite>()
     private val activeIncomingBranches = ConcurrentHashMap<String, ConcurrentHashMap<String, IncomingSipInvite>>()
     private val recentIncomingInvites = ConcurrentHashMap<String, Pair<IncomingSipInvite, Long>>()
+    private data class CancelledTx(
+        val branch: String,
+        val fromTag: String,
+        val cseqNum: String,
+        val atMs: Long
+    )
+
     private val cancelledCallIds = ConcurrentHashMap<String, Long>()
+    private val cancelledTxs = ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<CancelledTx>>()
     private val cancelledOutgoingDialogs = ConcurrentHashMap<String, Pair<SipCallDialog, Long>>()
+
+    private fun parseCseqNumber(cseqHeader: String?): String =
+        cseqHeader?.trim()?.substringBefore(' ')?.filter { it.isDigit() }.orEmpty()
+
+    private fun sameInviteTransaction(
+        aVia: String,
+        aFrom: String,
+        aCseq: String,
+        bVia: String,
+        bFrom: String,
+        bCseq: String
+    ): Boolean {
+        val aBranch = parseViaBranch(aVia).lowercase()
+        val bBranch = parseViaBranch(bVia).lowercase()
+        val aTag = parseTag(aFrom).lowercase()
+        val bTag = parseTag(bFrom).lowercase()
+        val aCseqNum = parseCseqNumber(aCseq)
+        val bCseqNum = parseCseqNumber(bCseq)
+        if (aBranch.isNotEmpty() && bBranch.isNotEmpty()) {
+            return aBranch == bBranch && (aCseqNum.isEmpty() || bCseqNum.isEmpty() || aCseqNum == bCseqNum)
+        }
+        if (aTag.isNotEmpty() && bTag.isNotEmpty()) {
+            return aTag == bTag && (aCseqNum.isEmpty() || bCseqNum.isEmpty() || aCseqNum == bCseqNum)
+        }
+        return aCseqNum.isNotEmpty() && aCseqNum == bCseqNum
+    }
 
     private fun pruneCancelledIds(now: Long = System.currentTimeMillis()) {
         if (cancelledCallIds.size > 64) {
-            cancelledCallIds.entries.removeIf { now - it.value > 180_000L }
+            cancelledCallIds.entries.removeIf { now - it.value > CANCEL_TX_TTL_MS }
+        }
+        if (cancelledTxs.size > 64) {
+            cancelledTxs.entries.removeIf { (_, list) ->
+                list.removeIf { now - it.atMs > CANCEL_TX_TTL_MS }
+                list.isEmpty()
+            }
         }
         if (recentIncomingInvites.size > 48) {
-            recentIncomingInvites.entries.removeIf { now - it.value.second > 180_000L }
+            recentIncomingInvites.entries.removeIf { now - it.value.second > CANCEL_TX_TTL_MS }
         }
         if (cancelledOutgoingDialogs.size > 32) {
             cancelledOutgoingDialogs.entries.removeIf { now - it.value.second > 180_000L }
         }
     }
 
-    fun markCallCancelled(callId: String) {
+    fun markCallCancelled(
+        callId: String,
+        viaHeader: String = "",
+        fromHeader: String = "",
+        cseqHeader: String = ""
+    ) {
         val norm = normalizeCallId(callId)
         if (norm.isEmpty()) return
         val now = System.currentTimeMillis()
         pruneCancelledIds(now)
         cancelledCallIds[norm] = now
+        val tx = CancelledTx(
+            branch = parseViaBranch(viaHeader).lowercase(),
+            fromTag = parseTag(fromHeader).lowercase(),
+            cseqNum = parseCseqNumber(cseqHeader),
+            atMs = now
+        )
+        val list = cancelledTxs.getOrPut(norm) { java.util.concurrent.CopyOnWriteArrayList() }
+        list.removeIf { now - it.atMs > CANCEL_TX_TTL_MS }
+        list.add(tx)
     }
 
     fun isCallCancelled(callId: String): Boolean {
         val norm = normalizeCallId(callId)
         if (norm.isEmpty()) return false
         val at = cancelledCallIds[norm] ?: return false
-        return if (System.currentTimeMillis() - at < 180_000L) {
+        return if (System.currentTimeMillis() - at < CANCEL_TX_TTL_MS) {
             true
         } else {
             cancelledCallIds.remove(norm)
             false
+        }
+    }
+
+    fun isInviteCancelled(invite: IncomingSipInvite): Boolean =
+        isInviteCancelled(invite.callId, invite.viaHeader, invite.fromHeader, invite.cseqHeader)
+
+    fun isInviteCancelled(
+        callId: String,
+        viaHeader: String,
+        fromHeader: String,
+        cseqHeader: String
+    ): Boolean {
+        val norm = normalizeCallId(callId)
+        if (norm.isEmpty()) return false
+        val now = System.currentTimeMillis()
+        val list = cancelledTxs[norm] ?: return false
+        list.removeIf { now - it.atMs > CANCEL_TX_TTL_MS }
+        if (list.isEmpty()) {
+            cancelledTxs.remove(norm)
+            return false
+        }
+        val invBranch = parseViaBranch(viaHeader).lowercase()
+        val invTag = parseTag(fromHeader).lowercase()
+        val invCseq = parseCseqNumber(cseqHeader)
+        return list.any { tx ->
+            when {
+                // Wildcard cancel (e.g., push cancel with Call-ID only)
+                tx.branch.isEmpty() && tx.fromTag.isEmpty() && tx.cseqNum.isEmpty() -> true
+                // Exact RFC 3261 Via branch match (retransmit or out-of-order CANCEL-before-INVITE)
+                tx.branch.isNotEmpty() && invBranch.isNotEmpty() && tx.branch == invBranch &&
+                    (tx.cseqNum.isEmpty() || invCseq.isEmpty() || tx.cseqNum == invCseq) -> true
+                // Same From-tag + CSeq (same call leg retry even if proxy rewrote Via branch)
+                tx.fromTag.isNotEmpty() && invTag.isNotEmpty() && tx.fromTag == invTag &&
+                    tx.cseqNum.isNotEmpty() && invCseq.isNotEmpty() && tx.cseqNum == invCseq -> true
+                // BYE-terminated dialog leg match (reject retransmits from same From-tag only)
+                tx.branch.isEmpty() && tx.cseqNum.isEmpty() && tx.fromTag.isNotEmpty() &&
+                    invTag.isNotEmpty() && tx.fromTag == invTag -> true
+                else -> false
+            }
         }
     }
 
@@ -626,7 +720,7 @@ class SipEngine {
             }
             BYE_REGEX.containsMatchIn(firstLine) -> {
                 if (callId.isNotEmpty()) {
-                    markCallCancelled(callId)
+                    markCallCancelled(callId, viaHeader = "", fromHeader = fromHeader, cseqHeader = "")
                     trace("RX BYE (id=${shortId(callId)})")
                     if (viaHeader.isNotBlank() && fromHeader.isNotBlank() && toHeader.isNotBlank() && cseqHeader.isNotBlank()) {
                         sendSimpleResponse("200 OK", viaHeader, fromHeader, toHeader, callId, cseqHeader, packet.remoteAddress, packet.remotePort)
@@ -641,7 +735,7 @@ class SipEngine {
             }
             CANCEL_REGEX.containsMatchIn(firstLine) -> {
                 if (callId.isNotEmpty()) {
-                    markCallCancelled(callId)
+                    markCallCancelled(callId, viaHeader = viaHeader, fromHeader = fromHeader, cseqHeader = cseqHeader)
                     trace("RX CANCEL (id=${shortId(callId)})")
                     val origForBurst = replyCancelImmediately(
                         callId, normCallId, viaHeader, fromHeader, toHeader, cseqHeader, packet.remoteAddress, packet.remotePort
@@ -650,7 +744,7 @@ class SipEngine {
                     if (!activeTransport.equals("TCP", ignoreCase = true) && origForBurst != null) {
                         readerScope.launch {
                             delay(80L)
-                            if (isCallCancelled(callId)) {
+                            if (isInviteCancelled(origForBurst)) {
                                 send487ForInvite(origForBurst)
                             }
                         }
@@ -660,7 +754,7 @@ class SipEngine {
                 incomingSignal.trySend(Unit)
             }
             INVITE_REGEX.containsMatchIn(firstLine) -> {
-                if (callId.isNotEmpty() && isCallCancelled(callId)) {
+                if (callId.isNotEmpty() && isInviteCancelled(callId, viaHeader, fromHeader, cseqHeader)) {
                     val savedTag = activeIncomingToTags[normCallId]
                         ?: recentIncomingInvites[normCallId]?.first?.toTag
                         ?: UUID.randomUUID().toString().take(8)
@@ -1880,7 +1974,7 @@ class SipEngine {
                 SipIncomingEvent.Cancel(callId, viaHeader, fromHeader, cancelTo, cseqHeader, queued.remoteAddress, queued.remotePort)
             }
             INVITE_REGEX.containsMatchIn(firstLine) -> {
-                if (isCallCancelled(callId)) {
+                if (isInviteCancelled(callId, viaHeader, fromHeader, cseqHeader)) {
                     // Caller already hung up while INVITE was sitting in queue — ensure 487 was sent and NEVER ring!
                     val savedTag = activeIncomingToTags[normCallId]
                         ?: recentIncomingInvites[normCallId]?.first?.toTag
@@ -1889,12 +1983,17 @@ class SipEngine {
                     sendSimpleResponse("487 Request Terminated", viaHeader, fromHeader, invTo, callId, cseqHeader, queued.remoteAddress, queued.remotePort)
                     return@withContext null
                 }
-                val inviteObj = activeIncomingInvites[normCallId]
-                    ?: parseIncomingInviteOrNull(raw, queued, callId, fromHeader, toHeader, viaHeader, cseqHeader)
-                    ?: run {
-                        trace("DROP INVITE (no URI, from=${fromHeader.take(32)})")
-                        return@withContext null
-                    }
+                val existingInv = activeIncomingInvites[normCallId]
+                val inviteObj = if (existingInv != null &&
+                    sameInviteTransaction(existingInv.viaHeader, existingInv.fromHeader, existingInv.cseqHeader, viaHeader, fromHeader, cseqHeader)
+                ) {
+                    existingInv
+                } else {
+                    parseIncomingInviteOrNull(raw, queued, callId, fromHeader, toHeader, viaHeader, cseqHeader)
+                } ?: run {
+                    trace("DROP INVITE (no URI, from=${fromHeader.take(32)})")
+                    return@withContext null
+                }
                 activeIncomingInvites[normCallId] = inviteObj
                 val invBranch = parseViaBranch(viaHeader).ifBlank { "default" }
                 activeIncomingBranches.getOrPut(normCallId) { ConcurrentHashMap() }[invBranch] = inviteObj
@@ -1951,17 +2050,17 @@ class SipEngine {
 
     suspend fun retransmit487IfUdp(invite: IncomingSipInvite) = withContext(Dispatchers.IO) {
         if (invite.transport.equals("TCP", ignoreCase = true)) return@withContext
-        if (!isCallCancelled(invite.callId)) return@withContext
+        if (!isInviteCancelled(invite)) return@withContext
         delay(120L)
-        if (!isCallCancelled(invite.callId)) return@withContext
+        if (!isInviteCancelled(invite)) return@withContext
         send487ForInvite(invite)
         delay(330L)
-        if (!isCallCancelled(invite.callId)) return@withContext
+        if (!isInviteCancelled(invite)) return@withContext
         send487ForInvite(invite)
     }
 
     suspend fun sendIncomingRinging(invite: IncomingSipInvite) = withContext(Dispatchers.IO) {
-        if (isCallCancelled(invite.callId)) {
+        if (isInviteCancelled(invite)) {
             trace("SKIP 180 (already cancelled id=${shortId(invite.callId)})")
             return@withContext
         }
@@ -1978,7 +2077,7 @@ class SipEngine {
             }
             sendRaw(trying, invite.remoteAddress, invite.remotePort, invite.transport)
 
-            if (isCallCancelled(invite.callId)) {
+            if (isInviteCancelled(invite)) {
                 trace("SKIP 180 after 100 (cancelled id=${shortId(invite.callId)})")
                 send487ForInvite(invite)
                 return@withContext
@@ -2122,7 +2221,8 @@ class SipEngine {
     suspend fun declineIncomingInvite(
         invite: IncomingSipInvite,
         statusCode: Int = 486,
-        reasonPhrase: String = "Busy Here"
+        reasonPhrase: String = "Busy Here",
+        retransmit: Boolean = true
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val toWithTag = ensureToTag(invite.toHeader, invite.toTag)
@@ -2148,7 +2248,7 @@ class SipEngine {
                 append("User-Agent: DialSip/1.0.4\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
-            val attempts = if (invite.transport == "TCP") 1 else 3
+            val attempts = if (!retransmit || invite.transport == "TCP") 1 else 3
             repeat(attempts) { attempt ->
                 sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
                 if (attempt + 1 < attempts) delay(if (attempt == 0) 60L else 180L)
@@ -2502,6 +2602,7 @@ class SipEngine {
         activeIncomingBranches.clear()
         recentIncomingInvites.clear()
         cancelledCallIds.clear()
+        cancelledTxs.clear()
         cancelledOutgoingDialogs.clear()
         closeSocketsOnly()
     }
