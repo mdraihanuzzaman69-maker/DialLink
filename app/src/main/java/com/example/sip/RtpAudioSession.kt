@@ -233,6 +233,9 @@ enum class AudioRoute(val label: String) {
                 previousAudioMode = audioManager.mode
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             }
+            if (!isMuted.get()) {
+                audioManager.isMicrophoneMute = false
+            }
         }
         applyCurrentRoute()
     }
@@ -318,32 +321,14 @@ enum class AudioRoute(val label: String) {
         runCatching { track.play() }
 
         if (hasMicPermission) {
-            val minBufRec = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(frameSamples * 2 * 2)
-            runCatching {
-                val rec = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBufRec
-                )
-                if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                    audioRecord = rec
-                    attachVoiceEffects(
-                        audioSessionId = rec.audioSessionId,
-                        echoCancellationEnabled = echoCancellationEnabled,
-                        noiseReductionEnabled = noiseReductionEnabled,
-                        autoGainControlEnabled = autoGainControlEnabled
-                    )
-                    rec.startRecording()
-                } else {
-                    rec.release()
-                }
-            }
+            runCatching { audioManager.isMicrophoneMute = isMuted.get() }
+            audioRecord = startAudioRecorder(
+                frameSamples = frameSamples,
+                echoCancellationEnabled = echoCancellationEnabled,
+                noiseReductionEnabled = noiseReductionEnabled,
+                autoGainControlEnabled = autoGainControlEnabled,
+                preferMicFallback = false
+            )
         }
 
         remoteHostToResolve = remoteHost
@@ -354,13 +339,15 @@ enum class AudioRoute(val label: String) {
         rxJob = scope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val rxBuf = ByteArray(1500)
+            val rxPacket = DatagramPacket(rxBuf, rxBuf.size)
             val pcmDecoded = ShortArray(320 * 4)
             while (isActive && isRunning.get()) {
-                val packet = DatagramPacket(rxBuf, rxBuf.size)
+                rxPacket.length = rxBuf.size
                 val received = runCatching {
-                    socket.receive(packet)
+                    socket.receive(rxPacket)
                     true
                 }.getOrDefault(false)
+                val packet = rxPacket
                 if (!received || packet.length <= 12) continue
 
                 val version = (rxBuf[0].toInt() ushr 6) and 0x03
@@ -484,15 +471,44 @@ enum class AudioRoute(val label: String) {
                 }
             }
 
+            val txPacket = DatagramPacket(txPayloadBuf, txPayloadBuf.size)
+            var consecutiveMicErrors = 0
+            var micRestartedWithFallback = false
             while (isActive && isRunning.get()) {
                 val rec = audioRecord
                 val readCount = if (rec != null) {
                     // Always drain hardware mic buffer even when muted so delay never accumulates on unmute
-                    val n = rec.read(pcmBuf, 0, frameLen)
-                    if (isMuted.get() || isOnHold.get()) {
+                    val n = runCatching { rec.read(pcmBuf, 0, frameLen) }.getOrDefault(-1)
+                    if (n > 0) {
+                        consecutiveMicErrors = 0
+                        if (isMuted.get() || isOnHold.get()) {
+                            pcmBuf.fill(0)
+                        }
+                        n
+                    } else {
+                        consecutiveMicErrors++
+                        if (hasMicPermission && consecutiveMicErrors == 10 && !micRestartedWithFallback) {
+                            // Recover dead/blocked AudioRecord after ringtone transition on Android 14+ HALs
+                            micRestartedWithFallback = true
+                            runCatching {
+                                rec.stop()
+                                rec.release()
+                            }
+                            audioRecord = startAudioRecorder(
+                                frameSamples = frameLen,
+                                echoCancellationEnabled = echoCancellationEnabled,
+                                noiseReductionEnabled = noiseReductionEnabled,
+                                autoGainControlEnabled = autoGainControlEnabled,
+                                preferMicFallback = true
+                            )
+                        }
+                        // Pace silent keepalive frames so carrier symmetric RTP never stalls
                         pcmBuf.fill(0)
+                        fallbackDeadlineNs += cycleNs
+                        val sleepMs = (fallbackDeadlineNs - System.nanoTime()) / 1_000_000L
+                        if (sleepMs > 0) runCatching { Thread.sleep(sleepMs) }
+                        frameLen
                     }
-                    n
                 } else {
                     pcmBuf.fill(0)
                     fallbackDeadlineNs += cycleNs
@@ -553,9 +569,10 @@ enum class AudioRoute(val label: String) {
                                 txPayloadBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
                                 txPayloadBuf[11] = (ssrc and 0xFF).toByte()
                                 runCatching {
-                                    socket.send(
-                                        DatagramPacket(txPayloadBuf, 12 + bundledSamples, destAddr, destPort)
-                                    )
+                                    txPacket.address = destAddr
+                                    txPacket.port = destPort
+                                    txPacket.length = 12 + bundledSamples
+                                    socket.send(txPacket)
                                 }
                             }
                             txSeq = (txSeq + 1) and 0xFFFF
@@ -597,6 +614,63 @@ enum class AudioRoute(val label: String) {
                 }
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAudioRecorder(
+        frameSamples: Int,
+        echoCancellationEnabled: Boolean,
+        noiseReductionEnabled: Boolean,
+        autoGainControlEnabled: Boolean,
+        preferMicFallback: Boolean
+    ): AudioRecord? {
+        val minBufRec = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(frameSamples * 2 * 2)
+        val sources = if (preferMicFallback) {
+            intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+        } else {
+            intArrayOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)
+        }
+        for ((idx, source) in sources.withIndex()) {
+            val rec = runCatching {
+                AudioRecord(
+                    source,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBufRec
+                )
+            }.getOrNull() ?: continue
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { rec.release() }
+                continue
+            }
+            if (source == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+                attachVoiceEffects(
+                    audioSessionId = rec.audioSessionId,
+                    echoCancellationEnabled = echoCancellationEnabled,
+                    noiseReductionEnabled = noiseReductionEnabled,
+                    autoGainControlEnabled = autoGainControlEnabled
+                )
+            } else {
+                releaseVoiceEffects()
+            }
+            runCatching { rec.startRecording() }
+            if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                return rec
+            }
+            runCatching {
+                rec.stop()
+                rec.release()
+            }
+            if (idx == 0) {
+                runCatching { Thread.sleep(60L) }
+            }
+        }
+        return null
     }
 
     private fun attachVoiceEffects(
@@ -646,6 +720,7 @@ enum class AudioRoute(val label: String) {
 
     fun setMuted(muted: Boolean) {
         isMuted.set(muted)
+        runCatching { audioManager.isMicrophoneMute = muted }
     }
 
     fun setOnHold(hold: Boolean) {
@@ -789,6 +864,8 @@ enum class AudioRoute(val label: String) {
         remoteHostToResolve = ""
         speakerPreferred = false
         bluetoothPreferred = false
+        isMuted.set(false)
+        isOnHold.set(false)
         stopRecording()
         txJob?.cancel()
         rxJob?.cancel()
@@ -820,6 +897,7 @@ enum class AudioRoute(val label: String) {
                 audioManager.isBluetoothScoOn = false
                 audioManager.isSpeakerphoneOn = false
             }
+            audioManager.isMicrophoneMute = false
             audioManager.mode = previousAudioMode
         }
     }

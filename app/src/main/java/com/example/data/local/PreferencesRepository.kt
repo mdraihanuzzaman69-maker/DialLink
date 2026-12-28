@@ -84,7 +84,7 @@ data class AppPreferences(
     val lowData2gMode: Boolean = false,
     val switchedOffMode: Boolean = false,
     val callWaitingEnabled: Boolean = true,
-    val callStatusVoicePromptsEnabled: Boolean = true
+    val callStatusVoicePromptsEnabled: Boolean = false
 )
 
 val DEFAULT_QUICK_RESPONSES = listOf(
@@ -227,7 +227,7 @@ class PreferencesRepository(private val context: Context) {
             lowData2gMode = prefs[Keys.LOW_DATA_2G_MODE] ?: false,
             switchedOffMode = prefs[Keys.SWITCHED_OFF_MODE] ?: false,
             callWaitingEnabled = prefs[Keys.CALL_WAITING_ENABLED] ?: true,
-            callStatusVoicePromptsEnabled = prefs[Keys.CALL_STATUS_VOICE_PROMPTS] ?: true
+            callStatusVoicePromptsEnabled = false
         )
     }
 

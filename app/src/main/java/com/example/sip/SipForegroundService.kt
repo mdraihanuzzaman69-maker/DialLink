@@ -38,6 +38,7 @@ class SipForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var isForegroundStarted = false
+    private var activeFgsType: Int = 0
     private var sawNonIdleCall = false
     private var lastNotificationStatus: String = ""
 
@@ -48,12 +49,15 @@ class SipForegroundService : Service() {
             callManager.activeCall.collectLatest { state ->
                 if (state.phase != com.example.viewmodel.CallPhase.IDLE) {
                     sawNonIdleCall = true
-                    ensureForeground(state.statusText.ifBlank { "Call in progress" })
+                    ensureForeground(
+                        statusText = state.statusText.ifBlank { "Call in progress" },
+                        includeMic = state.phase != com.example.viewmodel.CallPhase.INCOMING
+                    )
                 } else if (sawNonIdleCall && !callManager.isCallInProgress()) {
                     sawNonIdleCall = false
                     releaseLocks()
                     if (callManager.shouldRunBackgroundService()) {
-                        ensureForeground(standbyStatusText())
+                        ensureForeground(standbyStatusText(), includeMic = false)
                     } else {
                         stopCallForegroundAndExit()
                     }
@@ -100,11 +104,15 @@ class SipForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_CALL -> {
-                if (callManager.activeCall.value.phase != com.example.viewmodel.CallPhase.IDLE) {
+                val phase = callManager.activeCall.value.phase
+                if (phase != com.example.viewmodel.CallPhase.IDLE) {
                     sawNonIdleCall = true
                 }
                 acquireLocks()
-                ensureForeground(callManager.activeCall.value.statusText.ifBlank { "Call in progress" })
+                ensureForeground(
+                    statusText = callManager.activeCall.value.statusText.ifBlank { "Call in progress" },
+                    includeMic = phase != com.example.viewmodel.CallPhase.INCOMING
+                )
                 return START_STICKY
             }
             ACTION_KEEPALIVE_TICK -> {
@@ -161,6 +169,7 @@ class SipForegroundService : Service() {
     private fun stopCallForegroundAndExit() {
         releaseLocks()
         lastNotificationStatus = ""
+        activeFgsType = 0
         if (isForegroundStarted) {
             isForegroundStarted = false
             runCatching {
@@ -185,10 +194,25 @@ class SipForegroundService : Service() {
         }.getOrNull()
     }
 
-    private fun ensureForeground(statusText: String) {
+    private fun hasMicPermission(): Boolean {
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+            applicationContext,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureForeground(statusText: String, includeMic: Boolean = false) {
         val cleanStatus = statusText.ifBlank { "Ready for calls" }
         val notification = callManager.notificationHelper.buildServiceNotification(cleanStatus)
-        if (isForegroundStarted) {
+        val desiredType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && includeMic && hasMicPermission()) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        } else {
+            0
+        }
+
+        if (isForegroundStarted && desiredType == activeFgsType) {
             if (cleanStatus != lastNotificationStatus) {
                 lastNotificationStatus = cleanStatus
                 runCatching {
@@ -198,18 +222,33 @@ class SipForegroundService : Service() {
             }
             return
         }
+
         lastNotificationStatus = cleanStatus
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     CallNotificationHelper.SERVICE_NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                    desiredType
                 )
             } else {
                 startForeground(CallNotificationHelper.SERVICE_NOTIFICATION_ID, notification)
             }
+            activeFgsType = desiredType
             isForegroundStarted = true
+        }.onFailure {
+            // Safe fallback to PHONE_CALL only if Android blocks mic FGS upgrade during transition
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && desiredType != ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL) {
+                runCatching {
+                    startForeground(
+                        CallNotificationHelper.SERVICE_NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                    )
+                    activeFgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                    isForegroundStarted = true
+                }
+            }
         }
     }
 

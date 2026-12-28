@@ -576,7 +576,7 @@ class SipCallManager private constructor(private val appContext: Context) {
      * bindings stay fresh even across Doze sleep or aggressive OEM memory savers.
      */
     fun performBackgroundHeartbeat(onComplete: (() -> Unit)? = null) {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             try {
                 refreshNetworkQuality()
                 val accounts = repository.accounts.first()
@@ -2650,18 +2650,24 @@ class SipCallManager private constructor(private val appContext: Context) {
             answeringCallId = null
             activeDialog = dialog
 
+            rtpSession.setMuted(false)
+            rtpSession.setOnHold(false)
             _activeCall.update {
                 it.copy(
                     phase = CallPhase.CONNECTED,
                     codecLabel = codec.displayName,
                     statusText = "Connected",
                     durationSeconds = 0,
+                    isMuted = false,
+                    isOnHold = false,
                     isBluetoothConnected = rtpSession.isBluetoothConnected(),
                     isBluetoothOn = route == RtpAudioSession.AudioRoute.BLUETOOTH,
                     isSpeakerOn = route == RtpAudioSession.AudioRoute.SPEAKER,
                     audioRouteLabel = route.label
                 )
             }
+            // Upgrade foreground service to PHONE_CALL | MICROPHONE now that the call is live
+            startCallForegroundService()
             notificationHelper.showActiveCallNotification(
                 _activeCall.value.displayName,
                 "Connected • Incoming SIP Call",
@@ -2669,15 +2675,20 @@ class SipCallManager private constructor(private val appContext: Context) {
             )
             tonePlayer.playConnectedChime()
 
-            invite.remoteSdp?.let { remoteSdp ->
+            val effectiveHost = invite.remoteSdp?.host
+                ?.takeIf { it.isNotBlank() && it != "0.0.0.0" }
+                ?: invite.remoteAddress.hostAddress.orEmpty()
+            val effectivePort = invite.remoteSdp?.port ?: 0
+            val effectiveCodec = invite.remoteSdp?.codec ?: codec
+            if (effectiveHost.isNotBlank() && effectivePort in 1..65535) {
                 refreshNetworkQuality()
                 rtpSession.setWeakNetworkMode(mediaCfg.forceWeakNetwork)
                 withContext(Dispatchers.IO) {
                     rtpSession.start(
                         scope = scope,
-                        remoteHost = remoteSdp.host,
-                        remotePort = remoteSdp.port,
-                        codec = remoteSdp.codec,
+                        remoteHost = effectiveHost,
+                        remotePort = effectivePort,
+                        codec = effectiveCodec,
                         hasMicPermission = hasMicPermission,
                         noiseReductionEnabled = prefs.noiseReductionEnabled,
                         hearingAidsEnabled = prefs.hearingAidsEnabled,
@@ -2932,12 +2943,6 @@ class SipCallManager private constructor(private val appContext: Context) {
                         ) {
                             announcedWaitingHint = true
                             tonePlayer.stopRingback()
-                            if (prefs.callStatusVoicePromptsEnabled) {
-                                callerAnnouncer.playStatusPrompt(
-                                    CallStatusPromptType.ON_ANOTHER_CALL,
-                                    inCall = true
-                                )
-                            }
                         }
                     },
                     onProgress = { progress, isRinging, earlySdp ->
@@ -3058,27 +3063,18 @@ class SipCallManager private constructor(private val appContext: Context) {
                             when (hint) {
                                 SipCallStatusHint.BUSY -> {
                                     tonePlayer.playBusyTone(scope)
-                                    val playPrompt = prefs.callStatusVoicePromptsEnabled
-                                    if (playPrompt) {
-                                        callerAnnouncer.playStatusPrompt(CallStatusPromptType.BUSY_NOW, inCall = true)
-                                    }
                                     finishCallWithError(
                                         message = "Busy now",
                                         shortStatusOverride = "Busy now",
-                                        endingDelayMs = if (playPrompt) 3_400L else 1_400L
+                                        endingDelayMs = 1_400L
                                     )
                                 }
                                 SipCallStatusHint.SWITCHED_OFF -> {
-                                    val playPrompt = prefs.callStatusVoicePromptsEnabled
-                                    if (playPrompt) {
-                                        callerAnnouncer.playStatusPrompt(CallStatusPromptType.SWITCHED_OFF, inCall = true)
-                                    } else {
-                                        tonePlayer.playBusyTone(scope)
-                                    }
+                                    tonePlayer.playBusyTone(scope)
                                     finishCallWithError(
                                         message = "Currently switched off",
                                         shortStatusOverride = "Currently switched off",
-                                        endingDelayMs = if (playPrompt) 3_600L else 1_400L
+                                        endingDelayMs = 1_400L
                                     )
                                 }
                                 else -> {

@@ -34,18 +34,18 @@ enum class CallStatusPromptType(
 ) {
     ON_ANOTHER_CALL(
         title = "Currently on another call",
-        bengaliText = "দুঃখিত, আপনি যাকে কল করেছেন, তিনি এই মুহূর্তে অন্য একটি কলে কথা বলছেন।",
-        englishText = "Sorry, the number you have dialed is currently on another call."
+        bengaliText = "",
+        englishText = ""
     ),
     BUSY_NOW(
         title = "Busy now",
-        bengaliText = "দুঃখিত, আপনি যাকে কল করেছেন, তিনি এই মুহূর্তে ব্যস্ত আছেন।",
-        englishText = "Sorry, the number you have dialed is busy now."
+        bengaliText = "",
+        englishText = ""
     ),
     SWITCHED_OFF(
         title = "Currently switched off",
-        bengaliText = "দুঃখিত, আপনি যাকে কল করেছেন, তার ফোনটি এই মুহূর্তে বন্ধ রয়েছে।",
-        englishText = "Sorry, the number you are trying to reach is currently switched off."
+        bengaliText = "",
+        englishText = ""
     )
 }
 
@@ -86,14 +86,9 @@ class CallerAnnouncer(private val context: Context) {
                             if (utteranceId == null) return
                             scope.launch {
                                 if (utteranceId == activeBnUtteranceId) {
-                                    val followUp = queuedEnglishAfterBn
                                     activeBnUtteranceId = null
                                     queuedEnglishAfterBn = null
-                                    if (followUp != null) {
-                                        speakEnglishSegment(followUp)
-                                    } else {
-                                        _playingStatusPrompt.value = null
-                                    }
+                                    _playingStatusPrompt.value = null
                                 } else if (utteranceId == activeEnUtteranceId) {
                                     activeEnUtteranceId = null
                                     _playingStatusPrompt.value = null
@@ -225,14 +220,8 @@ class CallerAnnouncer(private val context: Context) {
     }
 
     fun playStatusPrompt(type: CallStatusPromptType, inCall: Boolean = false) {
-        stop(clearStatusPrompt = false)
-        _playingStatusPrompt.value = type
-        if (isReady && tts != null) {
-            playStatusPromptInternal(type, inCall)
-        } else {
-            pendingStatusPrompt = type to inCall
-            ensureInitialized()
-        }
+        // Voice status prompts (busy / on another call / switched off) are disabled.
+        stop(clearStatusPrompt = true)
     }
 
     fun stopStatusPrompt() {
@@ -240,55 +229,7 @@ class CallerAnnouncer(private val context: Context) {
     }
 
     private fun playStatusPromptInternal(type: CallStatusPromptType, inCall: Boolean) {
-        val engine = tts ?: run {
-            _playingStatusPrompt.value = null
-            return
-        }
-        runCatching {
-            engine.setAudioAttributes(buildAudioAttributes(inCall = inCall, isMediaPreview = !inCall))
-            val bnLocale = resolveBengaliLocale(engine)
-            if (bnLocale != null) {
-                engine.language = bnLocale
-                val bnId = "status_bn_${type.name}_${System.currentTimeMillis()}"
-                activeBnUtteranceId = bnId
-                activeEnUtteranceId = null
-                queuedEnglishAfterBn = type
-                engine.speak(type.bengaliText, TextToSpeech.QUEUE_FLUSH, null, bnId)
-            } else {
-                speakEnglishSegment(type)
-            }
-        }.onFailure {
-            _playingStatusPrompt.value = null
-        }
-    }
-
-    private fun speakEnglishSegment(type: CallStatusPromptType) {
-        val engine = tts ?: run {
-            _playingStatusPrompt.value = null
-            return
-        }
-        runCatching {
-            engine.language = Locale.US
-            val enId = "status_en_${type.name}_${System.currentTimeMillis()}"
-            activeBnUtteranceId = null
-            queuedEnglishAfterBn = null
-            activeEnUtteranceId = enId
-            engine.speak(type.englishText, TextToSpeech.QUEUE_FLUSH, null, enId)
-        }.onFailure {
-            _playingStatusPrompt.value = null
-        }
-    }
-
-    private fun resolveBengaliLocale(engine: TextToSpeech): Locale? {
-        val bd = Locale("bn", "BD")
-        if (runCatching { engine.isLanguageAvailable(bd) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE) {
-            return bd
-        }
-        val bn = Locale("bn")
-        if (runCatching { engine.isLanguageAvailable(bn) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE) {
-            return bn
-        }
-        return null
+        _playingStatusPrompt.value = null
     }
 
     private fun speakText(text: String) {
