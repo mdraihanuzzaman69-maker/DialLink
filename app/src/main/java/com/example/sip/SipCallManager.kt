@@ -205,6 +205,9 @@ class SipCallManager private constructor(private val appContext: Context) {
     private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
 
+    private val _updateCheckPopupEvent = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val updateCheckPopupEvent: SharedFlow<String> = _updateCheckPopupEvent.asSharedFlow()
+
     private val _exitToBackgroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val exitToBackgroundEvents: SharedFlow<Unit> = _exitToBackgroundEvents.asSharedFlow()
 
@@ -810,6 +813,9 @@ class SipCallManager private constructor(private val appContext: Context) {
                     if (info.isMandatory || info.latestVersionCode != dismissedOptionalVersionCode || manual) {
                         _availableUpdate.value = info
                     }
+                    if (manual) {
+                        _updateCheckPopupEvent.tryEmit("Update available: v${info.latestVersionName}")
+                    }
                     val firstTimeForVersion = AppUpdateChecker.shouldNotifyForVersion(appContext, info.latestVersionCode)
                     if (firstTimeForVersion || manual) {
                         notificationHelper.showUpdateAvailableNotification(
@@ -827,14 +833,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                     if (manual) {
                         val msg = "You're on the latest version (v${result.currentVersionName})"
                         _updateCheckStatusText.value = msg
-                        _snackbarMessage.tryEmit(msg)
+                        _updateCheckPopupEvent.tryEmit(msg)
                     }
                 }
                 is UpdateCheckResult.Error -> {
                     if (manual) {
                         val msg = "Could not check right now (${result.reason})"
                         _updateCheckStatusText.value = msg
-                        _snackbarMessage.tryEmit(msg)
+                        _updateCheckPopupEvent.tryEmit(msg)
                     }
                 }
             }

@@ -573,7 +573,6 @@ private fun DialLinkApp(
     var activeSpecialPermStep by remember { mutableStateOf<SpecialPermStep?>(null) }
     var dismissedSpecialSteps by remember { mutableStateOf(setOf<SpecialPermStep>()) }
     var startupRuntimeFinished by remember { mutableStateOf(false) }
-    var autoBatteryPromptShown by remember { mutableStateOf(false) }
 
     fun refreshAllPermissions() {
         hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -589,6 +588,15 @@ private fun DialLinkApp(
         isBatteryUnrestricted = BackgroundPermissionHelper.isBatteryUnrestricted(context)
         hasOpenedBatterySettings = BackgroundPermissionHelper.isBatterySettingsOpened(context)
         isDefaultDialer = BackgroundPermissionHelper.isDefaultDialer(context)
+        if (hasDisplayOverAppsPermission) {
+            BackgroundPermissionHelper.markDisplayOverAppsPromptHandled(context)
+        }
+        if (hasFullScreenIntentPermission) {
+            BackgroundPermissionHelper.markFullScreenPromptHandled(context)
+        }
+        if (isBatteryUnrestricted) {
+            BackgroundPermissionHelper.markBatteryAutoPromptHandled(context)
+        }
     }
 
     fun showNextSpecialPermissionStep() {
@@ -597,16 +605,21 @@ private fun DialLinkApp(
             activeSpecialPermStep = null
             return
         }
+        val overlayHandled = dismissedSpecialSteps.contains(SpecialPermStep.DISPLAY_OVER_APPS) ||
+            BackgroundPermissionHelper.isDisplayOverAppsPromptHandled(context)
+        val fullScreenHandled = dismissedSpecialSteps.contains(SpecialPermStep.FULL_SCREEN) ||
+            BackgroundPermissionHelper.isFullScreenPromptHandled(context)
+        val batteryHandled = BackgroundPermissionHelper.isBatteryAutoPromptHandled(context)
         when {
-            !hasDisplayOverAppsPermission && !dismissedSpecialSteps.contains(SpecialPermStep.DISPLAY_OVER_APPS) -> {
+            !hasDisplayOverAppsPermission && !overlayHandled -> {
                 activeSpecialPermStep = SpecialPermStep.DISPLAY_OVER_APPS
             }
-            !hasFullScreenIntentPermission && !dismissedSpecialSteps.contains(SpecialPermStep.FULL_SCREEN) -> {
+            !hasFullScreenIntentPermission && !fullScreenHandled -> {
                 activeSpecialPermStep = SpecialPermStep.FULL_SCREEN
             }
-            !isBatteryUnrestricted && !autoBatteryPromptShown -> {
+            !isBatteryUnrestricted && !batteryHandled -> {
                 activeSpecialPermStep = null
-                autoBatteryPromptShown = true
+                BackgroundPermissionHelper.markBatteryAutoPromptHandled(context)
                 BackgroundPermissionHelper.requestDirectUnrestrictedBattery(context)
             }
             else -> {
@@ -819,6 +832,10 @@ private fun DialLinkApp(
     // Minimal startup permissions: Notifications (call alerts) -> Microphone (voice calls).
     // Contacts & Phone are never asked on launch.
     LaunchedEffect(Unit) {
+        val justUpdated = com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)
+        if (justUpdated != null || com.example.sip.SipKeepAliveReceiver.hasSipAccount(context)) {
+            BackgroundPermissionHelper.markAllSpecialPromptsHandled(context)
+        }
         val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -835,13 +852,18 @@ private fun DialLinkApp(
         }
     }
 
-    LaunchedEffect(Unit) {
-        com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)
-    }
-
-    // Drain status/feedback messages silently so no in-app Snackbar popup covers the UI.
+    // Drain non-critical status messages silently, while showing a compact bottom popup for update checks.
     LaunchedEffect(Unit) {
         viewModel.snackbarMessage.collect { }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.updateCheckPopupEvent.collect { msg ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = msg,
+                duration = androidx.compose.material3.SnackbarDuration.Short
+            )
+        }
     }
 
     // Keep background SIP foreground service alive whenever at least one SIP account exists
@@ -1665,10 +1687,13 @@ private fun DialLinkApp(
                 subtitle = stringResource(R.string.perm_display_over_apps_prompt_sub),
                 onAllow = {
                     activeSpecialPermStep = null
+                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.DISPLAY_OVER_APPS
+                    BackgroundPermissionHelper.markDisplayOverAppsPromptHandled(context)
                     BackgroundPermissionHelper.openDisplayOverAppsSettings(context)
                 },
                 onDeny = {
                     dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.DISPLAY_OVER_APPS
+                    BackgroundPermissionHelper.markDisplayOverAppsPromptHandled(context)
                     showNextSpecialPermissionStep()
                 }
             )
@@ -1678,10 +1703,13 @@ private fun DialLinkApp(
                 subtitle = "Lets incoming calls wake your lock screen with Answer & Decline.",
                 onAllow = {
                     activeSpecialPermStep = null
+                    dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.FULL_SCREEN
+                    BackgroundPermissionHelper.markFullScreenPromptHandled(context)
                     BackgroundPermissionHelper.openFullScreenIntentSettings(context)
                 },
                 onDeny = {
                     dismissedSpecialSteps = dismissedSpecialSteps + SpecialPermStep.FULL_SCREEN
+                    BackgroundPermissionHelper.markFullScreenPromptHandled(context)
                     showNextSpecialPermissionStep()
                 }
             )

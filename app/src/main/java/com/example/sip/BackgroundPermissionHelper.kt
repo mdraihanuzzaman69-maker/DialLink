@@ -17,6 +17,9 @@ import android.telecom.TelecomManager
 object BackgroundPermissionHelper {
     private const val PREFS_NAME = "diallink_bg_prefs"
     private const val KEY_BATTERY_OPENED = "battery_settings_opened"
+    private const val KEY_FULL_SCREEN_PROMPT_HANDLED = "full_screen_prompt_handled"
+    private const val KEY_OVERLAY_PROMPT_HANDLED = "display_over_apps_prompt_handled"
+    private const val KEY_BATTERY_AUTO_PROMPT_HANDLED = "battery_auto_prompt_handled"
 
     fun isBatterySettingsOpened(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -27,6 +30,52 @@ object BackgroundPermissionHelper {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_BATTERY_OPENED, true)
+            .putBoolean(KEY_BATTERY_AUTO_PROMPT_HANDLED, true)
+            .apply()
+    }
+
+    fun isFullScreenPromptHandled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_FULL_SCREEN_PROMPT_HANDLED, false)
+    }
+
+    fun markFullScreenPromptHandled(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FULL_SCREEN_PROMPT_HANDLED, true)
+            .apply()
+    }
+
+    fun isDisplayOverAppsPromptHandled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_OVERLAY_PROMPT_HANDLED, false)
+    }
+
+    fun markDisplayOverAppsPromptHandled(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OVERLAY_PROMPT_HANDLED, true)
+            .apply()
+    }
+
+    fun isBatteryAutoPromptHandled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BATTERY_AUTO_PROMPT_HANDLED, false)
+    }
+
+    fun markBatteryAutoPromptHandled(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BATTERY_AUTO_PROMPT_HANDLED, true)
+            .apply()
+    }
+
+    fun markAllSpecialPromptsHandled(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FULL_SCREEN_PROMPT_HANDLED, true)
+            .putBoolean(KEY_OVERLAY_PROMPT_HANDLED, true)
+            .putBoolean(KEY_BATTERY_AUTO_PROMPT_HANDLED, true)
             .apply()
     }
 

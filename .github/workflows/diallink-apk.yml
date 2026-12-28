@@ -71,15 +71,84 @@ jobs:
           ls -lh debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
 
-      - name: Read app version
+      - name: Resolve & auto-bump app version
         id: appver
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
-          echo "name=${VER_NAME:-1.0.1}" >> "$GITHUB_OUTPUT"
-          echo "code=${VER_CODE:-101}" >> "$GITHUB_OUTPUT"
-          echo "apk=DialSip-v${VER_NAME:-1.0.1}.apk" >> "$GITHUB_OUTPUT"
+          RELEASE_TAG_INFO="$(gh release view latest --json name,assets --jq '[.name] + [.assets[].name] | join(" ")' 2>/dev/null || true)"
+          export RELEASE_TAG_INFO
+          python3 - <<'PY'
+          import json, os, re
+
+          gradle_path = "app/build.gradle.kts"
+          ver_json_path = "version.json"
+
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              gradle_txt = f.read()
+
+          m_code = re.search(r'versionCode\s*=\s*(\d+)', gradle_txt)
+          m_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_txt)
+          gradle_code = int(m_code.group(1)) if m_code else 101
+          gradle_name = m_name.group(1) if m_name else "1.0.1"
+
+          def ver_to_tuple(v):
+              nums = [int(x) for x in re.findall(r'\d+', v)[:3]]
+              while len(nums) < 3:
+                  nums.append(0)
+              return tuple(nums)
+
+          def ver_to_code(v):
+              maj, min_, pat = ver_to_tuple(v)
+              return maj * 100 + min_ * 10 + pat
+
+          def bump_patch(ver_str):
+              maj, min_, pat = ver_to_tuple(ver_str)
+              return f"{maj}.{min_}.{pat + 1}"
+
+          json_code = 0
+          json_name = ""
+          if os.path.exists(ver_json_path):
+              try:
+                  with open(ver_json_path, "r", encoding="utf-8") as f:
+                      data = json.load(f)
+                  json_code = int(data.get("latestVersionCode", 0))
+                  json_name = str(data.get("latestVersionName", "")).strip()
+              except Exception:
+                  pass
+
+          rel_info = os.environ.get("RELEASE_TAG_INFO", "")
+          rel_matches = re.findall(r'v?(\d+\.\d+\.\d+)', rel_info)
+          rel_name = max(rel_matches, key=ver_to_tuple) if rel_matches else ""
+          rel_code = ver_to_code(rel_name) if rel_name else 0
+
+          highest_remote_code = max(json_code, rel_code)
+          highest_remote_name = rel_name if rel_code >= json_code and rel_name else json_name
+
+          if gradle_code > highest_remote_code:
+              new_code = gradle_code
+              new_name = gradle_name
+          else:
+              base_code = max(gradle_code, highest_remote_code)
+              base_name = highest_remote_name if (highest_remote_code >= gradle_code and highest_remote_name) else gradle_name
+              new_code = base_code + 1
+              new_name = bump_patch(base_name)
+
+          updated = re.sub(r'(versionCode\s*=\s*)\d+', rf'\g<1>{new_code}', gradle_txt, count=1)
+          updated = re.sub(r'(versionName\s*=\s*")[^"]+(")', rf'\g<1>{new_name}\2', updated, count=1)
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(updated)
+
+          apk_file = f"DialSip-v{new_name}.apk"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"code={new_code}\n")
+              out.write(f"name={new_name}\n")
+              out.write(f"apk={apk_file}\n")
+
+          print(f"Resolved version: {new_name} (code {new_code}) -> {apk_file}")
+          print(f"Sources: gradle={gradle_name}({gradle_code}), version.json={json_name}({json_code}), release={rel_name}({rel_code})")
+          PY
 
       - name: Build Debug APK
         shell: bash
@@ -200,12 +269,12 @@ jobs:
               f.write("\n")
           PY
           cat version.json
-          if git diff --quiet version.json; then
-            echo "version.json already up to date."
+          if git diff --quiet version.json app/build.gradle.kts; then
+            echo "version.json and app/build.gradle.kts already up to date."
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add version.json
-            git commit -m "chore: update version.json for v${VER_NAME} [skip ci]"
+            git add version.json app/build.gradle.kts
+            git commit -m "chore: release v${VER_NAME} (${VER_CODE}) [skip ci]"
             git push origin "HEAD:${BRANCH}"
           fi

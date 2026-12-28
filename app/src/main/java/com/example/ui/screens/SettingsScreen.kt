@@ -66,6 +66,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -283,13 +285,13 @@ fun SettingsScreen(
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedParams = listOf(
-        callLogs, remoteCdrRows, snackbarHostState, sipTraceLog, syncingBalanceIds,
+        callLogs, remoteCdrRows, sipTraceLog, syncingBalanceIds,
         playingStatusPrompt, onSyncCdr, onCdrRowClick, onCurrencyChange, onLowData2gToggle,
         onAssistedDialingToggle, onCountryCodeChange, onVoicemailNumberChange,
         onSaveQuickResponses, onSetSpeedDial, onEmergencyDial, onNearbyPlacesSearch,
         onAutoAnswerSecondsChange, onAutoRedialBusyToggle, onAutoRouteBluetoothToggle,
         onMissedReminderMinutesChange, onCallWaitingToggle, onCallStatusVoicePromptsToggle,
-        onToggleStatusPromptPreview
+        onToggleStatusPromptPreview, updateCheckStatusText
     )
 
     val context = LocalContext.current
@@ -364,6 +366,26 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+            ) { data ->
+                Snackbar(
+                    modifier = Modifier.testTag("update_check_popup"),
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                ) {
+                    Text(
+                        text = data.visuals.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -1288,7 +1310,7 @@ private fun SettingsMainList(
                     iconBg = Color(0xFFECEFF4),
                     iconTint = Color(0xFF4B5565),
                     title = stringResource(R.string.settings_app_version),
-                    subtitle = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    subtitle = BuildConfig.VERSION_NAME,
                     onClick = onCheckUpdate,
                     trailingContent = {},
                     testTag = "settings_row_app_version"
@@ -1299,7 +1321,11 @@ private fun SettingsMainList(
                     iconBg = Color(0xFFECEFF4),
                     iconTint = Color(0xFF4B5565),
                     title = stringResource(R.string.settings_check_update),
-                    subtitle = updateCheckStatusText ?: stringResource(R.string.settings_check_update_sub),
+                    subtitle = if (isCheckingUpdate) {
+                        "Checking for updates…"
+                    } else {
+                        stringResource(R.string.settings_check_update_sub)
+                    },
                     onClick = { if (!isCheckingUpdate) onCheckUpdate() },
                     trailingContent = {
                         if (isCheckingUpdate) {

@@ -998,7 +998,7 @@ internal fun AboutAppSubScreen(
                         color = Color.White.copy(alpha = 0.16f)
                     ) {
                         Text(
-                            text = "Version ${BuildConfig.VERSION_NAME} • Build ${BuildConfig.VERSION_CODE}",
+                            text = "Version ${BuildConfig.VERSION_NAME}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
@@ -1066,8 +1066,6 @@ internal fun AboutAppSubScreen(
                 AboutInfoRow("Application Name", "Dial Sip")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 AboutInfoRow("Version", BuildConfig.VERSION_NAME)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                AboutInfoRow("Build", "${BuildConfig.VERSION_CODE}")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 AboutInfoRow("Platform", "Android")
             }
