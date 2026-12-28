@@ -1,6 +1,8 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +24,9 @@ data class AppUpdateInfo(
 
     val isMandatory: Boolean
         get() = isUpdateAvailable
+
+    val isDirectApkUrl: Boolean
+        get() = AppUpdateChecker.isDirectApkUrl(downloadUrl)
 }
 
 sealed class UpdateCheckResult {
@@ -31,29 +36,39 @@ sealed class UpdateCheckResult {
 }
 
 /**
- * Checks the repository's lightweight version.json metadata over HTTPS (no silent APK execution).
- * When an update is detected, the app notifies the user and opens the official GitHub Release URL
- * in the system browser.
+ * Checks the repository's lightweight version.json metadata over HTTPS (with GitHub Releases API
+ * fallback) to guarantee real-time update notifications and direct Chrome APK downloads whenever
+ * a new release goes live.
  */
 object AppUpdateChecker {
     private const val REPO_SLUG = "mdraihanuzzaman69-maker/DialLink"
-    private const val DEFAULT_RELEASE_URL = "https://github.com/$REPO_SLUG/releases/latest"
+    const val DEFAULT_RELEASE_URL = "https://github.com/$REPO_SLUG/releases/latest"
+    private const val RELEASE_API_URL = "https://api.github.com/repos/$REPO_SLUG/releases/latest"
+    const val CHROME_PACKAGE = "com.android.chrome"
+
     private const val PREFS_NAME = "diallink_update_prefs"
     private const val KEY_NOTIFIED_VERSION = "last_notified_version_code"
+    private const val RELEASE_API_MIN_INTERVAL_MS = 5 * 60_000L
 
     private val CANDIDATE_URLS = listOf(
         "https://raw.githubusercontent.com/$REPO_SLUG/main/version.json",
         "https://raw.githubusercontent.com/$REPO_SLUG/master/version.json"
     )
 
+    private val VERSION_NAME_REGEX = Regex("""v?(\d+(?:\.\d+){1,3})""", RegexOption.IGNORE_CASE)
+
+    @Volatile
+    private var lastReleaseApiCheckMs: Long = 0L
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(forceReleaseApiCheck: Boolean = false): UpdateCheckResult = withContext(Dispatchers.IO) {
         val cacheBuster = System.currentTimeMillis()
         var lastError = "Unable to check for updates"
+        var versionJsonResult: AppUpdateInfo? = null
 
         for (baseUrl in CANDIDATE_URLS) {
             val url = "$baseUrl?t=$cacheBuster"
@@ -79,25 +94,91 @@ object AppUpdateChecker {
             }.getOrNull()
 
             if (result != null) {
-                return@withContext if (result.isUpdateAvailable) {
-                    UpdateCheckResult.UpdateAvailable(result)
-                } else {
-                    UpdateCheckResult.UpToDate(
-                        currentVersionName = BuildConfig.VERSION_NAME,
-                        currentVersionCode = BuildConfig.VERSION_CODE
-                    )
-                }
+                versionJsonResult = result
+                break
             }
+        }
+
+        if (versionJsonResult != null && versionJsonResult.isUpdateAvailable) {
+            val upgradedUrl = if (versionJsonResult.isDirectApkUrl) {
+                versionJsonResult.downloadUrl
+            } else {
+                fetchDirectApkUrlFromReleaseApi(force = true) ?: versionJsonResult.downloadUrl
+            }
+            return@withContext UpdateCheckResult.UpdateAvailable(
+                versionJsonResult.copy(downloadUrl = upgradedUrl)
+            )
+        }
+
+        // Fallback: check GitHub Releases API (rate-limit friendly) in case a release was published
+        // directly on GitHub before version.json updated or if version.json couldn't be reached.
+        val releaseFallback = fetchUpdateFromReleaseApi(
+            force = forceReleaseApiCheck || versionJsonResult == null
+        )
+        if (releaseFallback != null && releaseFallback.isUpdateAvailable) {
+            return@withContext UpdateCheckResult.UpdateAvailable(releaseFallback)
+        }
+
+        if (versionJsonResult != null) {
+            return@withContext UpdateCheckResult.UpToDate(
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
         }
 
         UpdateCheckResult.Error(lastError)
     }
 
-    private fun parseUpdateInfo(json: String): AppUpdateInfo? {
+    private fun fetchDirectApkUrlFromReleaseApi(force: Boolean): String? {
+        val body = fetchLatestReleaseJson(force = force) ?: return null
+        return resolveDirectApkUrlFromReleaseJson(body)
+    }
+
+    private fun fetchUpdateFromReleaseApi(force: Boolean): AppUpdateInfo? {
+        val body = fetchLatestReleaseJson(force = force) ?: return null
+        return parseReleaseApiUpdateInfo(
+            json = body,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = BuildConfig.VERSION_NAME
+        )
+    }
+
+    private fun fetchLatestReleaseJson(force: Boolean): String? {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastReleaseApiCheckMs) < RELEASE_API_MIN_INTERVAL_MS) {
+            return null
+        }
+        lastReleaseApiCheckMs = now
+        return runCatching {
+            val request = Request.Builder()
+                .url("$RELEASE_API_URL?t=$now")
+                .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                response.body?.string()?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
+    internal fun isDirectApkUrl(url: String): Boolean {
+        if (!url.startsWith("https://", ignoreCase = true)) return false
+        val pathOnly = url.substringBefore('?').substringBefore('#')
+        return pathOnly.endsWith(".apk", ignoreCase = true)
+    }
+
+    internal fun parseUpdateInfo(
+        json: String,
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        currentVersionName: String = BuildConfig.VERSION_NAME
+    ): AppUpdateInfo? {
         return runCatching {
             val obj = JSONObject(json)
-            val latestCode = obj.optInt("latestVersionCode", BuildConfig.VERSION_CODE)
-            val latestName = obj.optString("latestVersionName", BuildConfig.VERSION_NAME)
+            val latestCode = obj.optInt("latestVersionCode", currentVersionCode)
+            val latestName = obj.optString("latestVersionName", currentVersionName)
                 .ifBlank { latestCode.toString() }
             val minSupported = obj.optInt("minSupportedVersionCode", 1)
             val force = obj.optBoolean("forceUpdate", false)
@@ -108,11 +189,7 @@ object AppUpdateChecker {
                 "A new version of Dial Sip is available with bug fixes and improvements."
             }
             val rawUrl = obj.optString("downloadUrl", DEFAULT_RELEASE_URL).trim()
-            val safeUrl = if (rawUrl.startsWith("https://", ignoreCase = true)) {
-                rawUrl
-            } else {
-                DEFAULT_RELEASE_URL
-            }
+            val safeUrl = sanitizeDownloadUrl(rawUrl)
             AppUpdateInfo(
                 latestVersionCode = latestCode,
                 latestVersionName = latestName,
@@ -122,6 +199,140 @@ object AppUpdateChecker {
                 downloadUrl = safeUrl
             )
         }.getOrNull()
+    }
+
+    internal fun resolveDirectApkUrlFromReleaseJson(json: String): String? {
+        return runCatching {
+            val obj = JSONObject(json)
+            val assets = obj.optJSONArray("assets") ?: return@runCatching null
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val url = asset.optString("browser_download_url", "").trim()
+                val name = asset.optString("name", "").trim()
+                if (url.startsWith("https://", ignoreCase = true) &&
+                    (isDirectApkUrl(url) || name.endsWith(".apk", ignoreCase = true))
+                ) {
+                    return@runCatching url
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    internal fun parseReleaseApiUpdateInfo(
+        json: String,
+        currentVersionCode: Int,
+        currentVersionName: String
+    ): AppUpdateInfo? {
+        return runCatching {
+            val obj = JSONObject(json)
+            if (obj.optBoolean("draft", false)) return@runCatching null
+            val directApkUrl = resolveDirectApkUrlFromReleaseJson(json) ?: return@runCatching null
+            val releaseName = obj.optString("name", "")
+            val tagName = obj.optString("tag_name", "")
+            val apkFilename = directApkUrl.substringAfterLast('/')
+            val remoteVersionName = extractVersionName(apkFilename)
+                ?: extractVersionName(releaseName)
+                ?: extractVersionName(tagName)
+                ?: return@runCatching null
+
+            if (compareVersionNames(remoteVersionName, currentVersionName) <= 0) {
+                return@runCatching null
+            }
+
+            val derivedCode = maxOf(
+                currentVersionCode + 1,
+                versionNameToCode(remoteVersionName)
+            )
+            val bodyMsg = obj.optString("body", "")
+                .replace(Regex("[#*`]+"), "")
+                .trim()
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString(" ")
+                .ifBlank { "Dial Sip v$remoteVersionName is ready! Tap Update Now to download directly via Chrome." }
+
+            AppUpdateInfo(
+                latestVersionCode = derivedCode,
+                latestVersionName = remoteVersionName,
+                minSupportedVersionCode = derivedCode,
+                forceUpdate = true,
+                message = bodyMsg,
+                downloadUrl = sanitizeDownloadUrl(directApkUrl)
+            )
+        }.getOrNull()
+    }
+
+    internal fun extractVersionName(text: String): String? {
+        val match = VERSION_NAME_REGEX.find(text) ?: return null
+        return match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+    }
+
+    internal fun compareVersionNames(remote: String, current: String): Int {
+        val remoteParts = remote.split('.').mapNotNull { it.trim().toIntOrNull() }
+        val currentParts = current.split('.').mapNotNull { it.trim().toIntOrNull() }
+        if (remoteParts.isEmpty() || currentParts.isEmpty()) return 0
+        val maxLen = maxOf(remoteParts.size, currentParts.size)
+        for (i in 0 until maxLen) {
+            val r = remoteParts.getOrElse(i) { 0 }
+            val c = currentParts.getOrElse(i) { 0 }
+            if (r != c) return r.compareTo(c)
+        }
+        return 0
+    }
+
+    internal fun versionNameToCode(versionName: String): Int {
+        val parts = versionName.split('.').mapNotNull { it.trim().toIntOrNull() }
+        val major = parts.getOrElse(0) { 1 }
+        val minor = parts.getOrElse(1) { 0 }.coerceIn(0, 9)
+        val patch = parts.getOrElse(2) { 0 }.coerceIn(0, 99)
+        return (major * 100) + (minor * 10) + patch
+    }
+
+    internal fun sanitizeDownloadUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return if (trimmed.startsWith("https://", ignoreCase = true)) {
+            trimmed
+        } else {
+            DEFAULT_RELEASE_URL
+        }
+    }
+
+    fun buildDownloadIntent(context: Context, url: String): Intent {
+        val safeUrl = sanitizeDownloadUrl(url)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        val chromeAvailable = runCatching {
+            context.packageManager.getApplicationInfo(CHROME_PACKAGE, 0).enabled
+        }.getOrDefault(false)
+        if (chromeAvailable) {
+            intent.setPackage(CHROME_PACKAGE)
+            if (intent.resolveActivity(context.packageManager) == null) {
+                intent.`package` = null
+            }
+        }
+        return intent
+    }
+
+    fun openUpdateDownloadInBrowser(context: Context, url: String) {
+        val safeUrl = sanitizeDownloadUrl(url)
+        val chromeFirst = buildDownloadIntent(context, safeUrl)
+        val launched = runCatching {
+            context.startActivity(chromeFirst)
+        }.isSuccess
+        if (!launched) {
+            runCatching {
+                val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+                context.startActivity(fallback)
+            }
+        }
     }
 
     fun shouldNotifyForVersion(context: Context, versionCode: Int): Boolean {

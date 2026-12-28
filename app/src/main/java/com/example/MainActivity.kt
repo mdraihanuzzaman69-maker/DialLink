@@ -623,7 +623,7 @@ private fun DialLinkApp(
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.setAppInForeground(true)
                     val now = System.currentTimeMillis()
-                    if (now - lastAutoUpdateCheckMs >= 600_000L) {
+                    if (now - lastAutoUpdateCheckMs >= 30_000L) {
                         lastAutoUpdateCheckMs = now
                         viewModel.checkForAppUpdate(manual = false)
                     }
@@ -1600,12 +1600,10 @@ private fun DialLinkApp(
         AppUpdateDialog(
             updateInfo = update,
             onUpdateNow = {
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                }
+                com.example.data.remote.AppUpdateChecker.openUpdateDownloadInBrowser(
+                    context = context,
+                    url = update.downloadUrl
+                )
             },
             onLater = { viewModel.dismissOptionalUpdate() },
             onExitApp = {

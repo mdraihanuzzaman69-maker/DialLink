@@ -2,6 +2,8 @@ name: Build Dial Sip APK
 
 on:
   push:
+    paths-ignore:
+      - 'version.json'
   workflow_dispatch:
 
 permissions:
@@ -10,6 +12,7 @@ permissions:
 jobs:
   build-apk:
     name: Build Android APK
+    if: ${{ github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -73,8 +76,10 @@ jobs:
         shell: bash
         run: |
           VER_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          echo "name=${VER_NAME:-1.0.2}" >> "$GITHUB_OUTPUT"
-          echo "apk=DialSip-v${VER_NAME:-1.0.2}.apk" >> "$GITHUB_OUTPUT"
+          VER_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
+          echo "name=${VER_NAME:-1.0.1}" >> "$GITHUB_OUTPUT"
+          echo "code=${VER_CODE:-101}" >> "$GITHUB_OUTPUT"
+          echo "apk=DialSip-v${VER_NAME:-1.0.1}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         shell: bash
@@ -148,6 +153,7 @@ jobs:
           done
 
       - name: Publish Direct APK to Releases
+        id: publish_release
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
@@ -160,3 +166,46 @@ jobs:
           files: ${{ steps.appver.outputs.apk }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update version.json for real-time app notifications
+        if: steps.publish_release.outcome == 'success'
+        shell: bash
+        env:
+          VER_CODE: ${{ steps.appver.outputs.code }}
+          VER_NAME: ${{ steps.appver.outputs.name }}
+          APK_FILE: ${{ steps.appver.outputs.apk }}
+          APK_MB: ${{ steps.apkinfo.outputs.mb }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          ver_code = int(os.environ["VER_CODE"])
+          ver_name = os.environ["VER_NAME"]
+          apk_file = os.environ["APK_FILE"]
+          apk_mb = os.environ["APK_MB"]
+          repo = os.environ["REPO"]
+
+          data = {
+              "latestVersionCode": ver_code,
+              "latestVersionName": ver_name,
+              "minSupportedVersionCode": ver_code,
+              "forceUpdate": True,
+              "message": f"Dial Sip v{ver_name} ({apk_mb} MB) is ready! Tap Update Now to download directly via Chrome.",
+              "downloadUrl": f"https://github.com/{repo}/releases/download/latest/{apk_file}",
+          }
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          PY
+          cat version.json
+          if git diff --quiet version.json; then
+            echo "version.json already up to date."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add version.json
+            git commit -m "chore: update version.json for v${VER_NAME} [skip ci]"
+            git push origin "HEAD:${BRANCH}"
+          fi

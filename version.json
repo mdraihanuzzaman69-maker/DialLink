@@ -2,7 +2,7 @@
   "latestVersionCode": 101,
   "latestVersionName": "1.0.1",
   "minSupportedVersionCode": 101,
-  "forceUpdate": false,
+  "forceUpdate": true,
   "message": "Dial Sip v1.0.1: Full-screen Contact Profile with call history & settings, improved Mobile Data incoming calls, accurate call quality metrics, and instant rapid-CANCEL handling.",
-  "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/latest"
+  "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.1.apk"
 }

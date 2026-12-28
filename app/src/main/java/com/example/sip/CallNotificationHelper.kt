@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.remote.AppUpdateChecker
 import kotlin.math.abs
 
 /**
@@ -930,9 +931,7 @@ class CallNotificationHelper(private val context: Context) {
         isMandatory: Boolean
     ) {
         if (!canPostNotifications()) return
-        val downloadIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(downloadUrl)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
+        val downloadIntent = AppUpdateChecker.buildDownloadIntent(context, downloadUrl)
         val downloadPendingIntent = PendingIntent.getActivity(
             context,
             41,
@@ -952,6 +951,7 @@ class CallNotificationHelper(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(!isMandatory)
             .setOngoing(isMandatory)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setContentIntent(if (isMandatory) openAppIntent else downloadPendingIntent)
@@ -959,6 +959,12 @@ class CallNotificationHelper(private val context: Context) {
             .build()
         runCatching {
             NotificationManagerCompat.from(context).notify(APP_UPDATE_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun cancelUpdateNotification() {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(APP_UPDATE_NOTIFICATION_ID)
         }
     }
 }

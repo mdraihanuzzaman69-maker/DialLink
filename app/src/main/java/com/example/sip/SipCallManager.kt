@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -58,6 +59,9 @@ class SipCallManager private constructor(private val appContext: Context) {
         private val CALLER_SIP_URI_REGEX = Regex("(?:sip|tel):([^@;>\\s]+)", RegexOption.IGNORE_CASE)
         private val HEADER_TAG_REGEX = Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE)
         private val BRANCH_PARAM_REGEX = Regex("branch=([^;\\s>]+)", RegexOption.IGNORE_CASE)
+        private const val FOREGROUND_UPDATE_CHECK_THROTTLE_MS = 30_000L // Immediate check on app open (30s debounce)
+        private const val AUTO_UPDATE_CHECK_INTERVAL_MS = 2 * 60_000L   // Background heartbeat check every 2 min
+        private const val IDLE_UPDATE_POLL_INTERVAL_MS = 15 * 60_000L   // Idle foreground service poll every 15 min
 
         fun getInstance(context: Context): SipCallManager {
             return INSTANCE ?: synchronized(this) {
@@ -620,6 +624,11 @@ class SipCallManager private constructor(private val appContext: Context) {
                         startBackgroundLoops(reg)
                     }
                 }
+                if (System.currentTimeMillis() - lastUpdateCheckMs >= AUTO_UPDATE_CHECK_INTERVAL_MS) {
+                    withTimeoutOrNull(4_000L) {
+                        checkForAppUpdateInternal(manual = false)
+                    }
+                }
             } finally {
                 onComplete?.invoke()
             }
@@ -766,31 +775,43 @@ class SipCallManager private constructor(private val appContext: Context) {
 
     fun onAppForegroundChanged(inForeground: Boolean) {
         isAppInForeground = inForeground
-        if (inForeground && _activeCall.value.phase == CallPhase.INCOMING) {
-            showIncomingCallFullScreen()
+        if (inForeground) {
+            if (_activeCall.value.phase == CallPhase.INCOMING) {
+                showIncomingCallFullScreen()
+            }
+            checkForAppUpdate(manual = false, forceCheck = true)
         }
     }
 
-    fun checkForAppUpdate(manual: Boolean = false) {
+    fun checkForAppUpdate(manual: Boolean = false, forceCheck: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!manual && (now - lastUpdateCheckMs) < 10 * 60_000L && _availableUpdate.value == null) {
+        val throttleMs = if (forceCheck) FOREGROUND_UPDATE_CHECK_THROTTLE_MS else AUTO_UPDATE_CHECK_INTERVAL_MS
+        if (!manual && (now - lastUpdateCheckMs) < throttleMs && _availableUpdate.value == null) {
             return
         }
         if (_isCheckingUpdate.value) return
         scope.launch {
-            _isCheckingUpdate.value = true
+            checkForAppUpdateInternal(manual = manual)
+        }
+    }
+
+    private suspend fun checkForAppUpdateInternal(manual: Boolean) {
+        if (_isCheckingUpdate.value) return
+        _isCheckingUpdate.value = true
+        try {
             if (manual) {
                 _updateCheckStatusText.value = "Checking for updates…"
             }
             lastUpdateCheckMs = System.currentTimeMillis()
-            when (val result = AppUpdateChecker.checkForUpdate()) {
+            when (val result = AppUpdateChecker.checkForUpdate(forceReleaseApiCheck = manual)) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     val info = result.info
                     _updateCheckStatusText.value = "Update available: v${info.latestVersionName}"
                     if (info.isMandatory || info.latestVersionCode != dismissedOptionalVersionCode || manual) {
                         _availableUpdate.value = info
                     }
-                    if (AppUpdateChecker.shouldNotifyForVersion(appContext, info.latestVersionCode) || info.isMandatory) {
+                    val firstTimeForVersion = AppUpdateChecker.shouldNotifyForVersion(appContext, info.latestVersionCode)
+                    if (firstTimeForVersion || manual) {
                         notificationHelper.showUpdateAvailableNotification(
                             versionName = info.latestVersionName,
                             message = info.message,
@@ -802,6 +823,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 }
                 is UpdateCheckResult.UpToDate -> {
                     _availableUpdate.value = null
+                    notificationHelper.cancelUpdateNotification()
                     if (manual) {
                         val msg = "You're on the latest version (v${result.currentVersionName})"
                         _updateCheckStatusText.value = msg
@@ -816,6 +838,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                     }
                 }
             }
+        } finally {
             _isCheckingUpdate.value = false
         }
     }
@@ -1409,7 +1432,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (updateCheckJob?.isActive != true) {
             updateCheckJob = scope.launch {
                 while (isActive) {
-                    delay(6 * 60 * 60_000L) // Re-check every 6 hours in background
+                    delay(IDLE_UPDATE_POLL_INTERVAL_MS)
                     checkForAppUpdate(manual = false)
                 }
             }
