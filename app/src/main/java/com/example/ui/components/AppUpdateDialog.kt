@@ -103,16 +103,34 @@ fun AppUpdateDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "NxtSip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "NxtSip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                    updateInfo.formattedSizeMb?.let { sizeLabel ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldPrimary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = sizeLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = EmeraldPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -147,8 +165,9 @@ fun AppUpdateDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
+                        val sizeSuffix = updateInfo.formattedSizeMb?.let { " ($it)" }.orEmpty()
                         Text(
-                            text = "Update Now",
+                            text = "Update Now$sizeSuffix",
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White
                         )

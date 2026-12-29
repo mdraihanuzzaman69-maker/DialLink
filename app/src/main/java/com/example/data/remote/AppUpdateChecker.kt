@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class AppUpdateInfo(
@@ -17,7 +18,8 @@ data class AppUpdateInfo(
     val minSupportedVersionCode: Int,
     val forceUpdate: Boolean,
     val message: String,
-    val downloadUrl: String
+    val downloadUrl: String,
+    val apkSizeBytes: Long = 0L
 ) {
     val isUpdateAvailable: Boolean
         get() = latestVersionCode > BuildConfig.VERSION_CODE
@@ -27,6 +29,13 @@ data class AppUpdateInfo(
 
     val isDirectApkUrl: Boolean
         get() = AppUpdateChecker.isDirectApkUrl(downloadUrl)
+
+    val formattedSizeMb: String?
+        get() = if (apkSizeBytes > 0L) {
+            String.format(Locale.US, "%.2f MB", apkSizeBytes / 1_048_576.0)
+        } else {
+            null
+        }
 }
 
 sealed class UpdateCheckResult {
@@ -110,8 +119,16 @@ object AppUpdateChecker {
             } else {
                 fetchDirectApkUrlFromReleaseApi(force = true) ?: versionJsonResult.downloadUrl
             }
+            val resolvedSize = if (versionJsonResult.apkSizeBytes > 0L) {
+                versionJsonResult.apkSizeBytes
+            } else {
+                fetchRemoteApkSizeBytes(upgradedUrl)
+            }
             return@withContext UpdateCheckResult.UpdateAvailable(
-                versionJsonResult.copy(downloadUrl = upgradedUrl)
+                versionJsonResult.copy(
+                    downloadUrl = upgradedUrl,
+                    apkSizeBytes = resolvedSize
+                )
             )
         }
 
@@ -201,18 +218,20 @@ object AppUpdateChecker {
             }
             val rawUrl = obj.optString("downloadUrl", DEFAULT_RELEASE_URL).trim()
             val safeUrl = sanitizeDownloadUrl(rawUrl)
+            val apkSizeBytes = obj.optLong("apkSizeBytes", 0L).coerceAtLeast(0L)
             AppUpdateInfo(
                 latestVersionCode = latestCode,
                 latestVersionName = latestName,
                 minSupportedVersionCode = minSupported,
                 forceUpdate = force,
                 message = message,
-                downloadUrl = safeUrl
+                downloadUrl = safeUrl,
+                apkSizeBytes = apkSizeBytes
             )
         }.getOrNull()
     }
 
-    internal fun resolveDirectApkUrlFromReleaseJson(json: String): String? {
+    internal fun resolveDirectApkAssetFromReleaseJson(json: String): Pair<String, Long>? {
         return runCatching {
             val obj = JSONObject(json)
             val assets = obj.optJSONArray("assets") ?: return@runCatching null
@@ -220,14 +239,33 @@ object AppUpdateChecker {
                 val asset = assets.optJSONObject(i) ?: continue
                 val url = asset.optString("browser_download_url", "").trim()
                 val name = asset.optString("name", "").trim()
+                val sizeBytes = asset.optLong("size", 0L).coerceAtLeast(0L)
                 if (url.startsWith("https://", ignoreCase = true) &&
                     (isDirectApkUrl(url) || name.endsWith(".apk", ignoreCase = true))
                 ) {
-                    return@runCatching url
+                    return@runCatching url to sizeBytes
                 }
             }
             null
         }.getOrNull()
+    }
+
+    internal fun resolveDirectApkUrlFromReleaseJson(json: String): String? {
+        return resolveDirectApkAssetFromReleaseJson(json)?.first
+    }
+
+    private fun fetchRemoteApkSizeBytes(url: String): Long {
+        if (!isDirectApkUrl(url)) return 0L
+        return runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .head()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use 0L
+                response.header("Content-Length")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            }
+        }.getOrDefault(0L)
     }
 
     internal fun parseReleaseApiUpdateInfo(
@@ -238,7 +276,7 @@ object AppUpdateChecker {
         return runCatching {
             val obj = JSONObject(json)
             if (obj.optBoolean("draft", false)) return@runCatching null
-            val directApkUrl = resolveDirectApkUrlFromReleaseJson(json) ?: return@runCatching null
+            val (directApkUrl, apkSizeBytes) = resolveDirectApkAssetFromReleaseJson(json) ?: return@runCatching null
             val releaseName = obj.optString("name", "")
             val tagName = obj.optString("tag_name", "")
             val apkFilename = directApkUrl.substringAfterLast('/')
@@ -271,7 +309,8 @@ object AppUpdateChecker {
                 minSupportedVersionCode = derivedCode,
                 forceUpdate = true,
                 message = bodyMsg,
-                downloadUrl = sanitizeDownloadUrl(directApkUrl)
+                downloadUrl = sanitizeDownloadUrl(directApkUrl),
+                apkSizeBytes = apkSizeBytes
             )
         }.getOrNull()
     }

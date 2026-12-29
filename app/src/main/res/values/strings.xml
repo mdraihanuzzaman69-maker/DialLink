@@ -158,7 +158,7 @@
     <string name="perm_display_over_apps">Display over other apps</string>
     <string name="perm_display_over_apps_sub">Show incoming calls on lock screen and over other apps</string>
     <string name="perm_display_over_apps_prompt_title">Allow display over other apps?</string>
-    <string name="perm_display_over_apps_prompt_sub">Required so incoming calls appear on your display when locked or using other apps.</string>
+    <string name="perm_display_over_apps_prompt_sub">Helps incoming calls appear over other apps. If Android greys out the switch (GitHub/Chrome APK), open App Info → ⋮ → Allow restricted settings first.</string>
     <string name="perm_contacts">Contacts</string>
     <string name="perm_contacts_sub">Access contacts for calling</string>
     <string name="perm_microphone">Microphone</string>

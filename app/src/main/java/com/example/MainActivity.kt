@@ -228,7 +228,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyLockscreenWindowFlags(isCallIntentOrActive(intent))
+        val isCallLaunch = isCallIntentOrActive(intent)
+        applyLockscreenWindowFlags(isCallLaunch)
         enableEdgeToEdge()
         requestHighRefreshRate()
         captureNotificationIntent(intent)
@@ -968,21 +969,20 @@ private fun DialLinkApp(
         (callPhase == CallPhase.ENDING && launchedForIncoming)
     val exitingToBackground = callPhase == CallPhase.IDLE && returnToBackgroundAfterCall && sawActiveCall
 
-    // Seamless launch hold matching the system splash (#00010B) until accounts AND Home call logs are ready
-    // — prevents both the dark->white flash and the brief "Open Keypad" empty-state glitch on cold launch.
+    // SplashActivity already rendered the single wavy blue NxtSip logo; wait silently on the
+    // matching wave background (no second logo) only if accounts/call logs need extra milliseconds.
     val initialDataReady = accountsLoaded && (accounts.isEmpty() || recentsLoaded)
     if (!initialDataReady && !isCallVisible && !launchedForIncoming) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(androidx.compose.ui.graphics.Color(0xFF020817)),
-            contentAlignment = Alignment.Center
+                .background(androidx.compose.ui.graphics.Color(0xFF071A40))
         ) {
             androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(id = R.drawable.img_nxtsip_icon),
-                contentDescription = stringResource(R.string.cd_brand_logo),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier.size(160.dp)
+                painter = androidx.compose.ui.res.painterResource(id = R.drawable.bg_splash_wave),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
         }
         return

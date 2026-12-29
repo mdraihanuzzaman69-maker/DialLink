@@ -620,12 +620,24 @@ internal fun PermissionsDisplaySubScreen(
                 )
                 PermStatusRow(
                     "Display over other apps",
-                    if (hasDisplayOverAppsPermission) "Calls can appear on screen" else "Tap to allow overlay",
+                    if (hasDisplayOverAppsPermission) "Calls can appear on screen" else "Tap to allow (if disabled, unlock in App Info)",
                     hasDisplayOverAppsPermission,
                     "Allowed",
                     false,
                     onRequestDisplayOverAppsPermission
                 )
+                if (!hasDisplayOverAppsPermission) {
+                    val rowContext = LocalContext.current
+                    PermStatusRow(
+                        "Allow restricted settings",
+                        "App Info → ⋮ (top right) → Allow restricted settings",
+                        false,
+                        "Done",
+                        false
+                    ) {
+                        com.example.sip.BackgroundPermissionHelper.openAppDetailsSettings(rowContext)
+                    }
+                }
                 PermStatusRow(
                     "Full-screen call alerts",
                     if (hasFullScreenIntentPermission) "Alerts wake lock screen" else "Tap to allow full-screen",

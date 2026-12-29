@@ -929,7 +929,8 @@ class CallNotificationHelper(private val context: Context) {
         message: String,
         downloadUrl: String,
         isMandatory: Boolean,
-        versionCode: Int = 0
+        versionCode: Int = 0,
+        sizeLabel: String? = null
     ): Boolean {
         if (!canPostNotifications()) return false
         val prefs = context.getSharedPreferences("diallink_update_prefs", Context.MODE_PRIVATE)
@@ -953,6 +954,11 @@ class CallNotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openAppIntent = activityPendingIntent(requestCode = 40)
+        val displayMessage = if (!sizeLabel.isNullOrBlank() && !message.contains("MB", ignoreCase = true)) {
+            "$message ($sizeLabel)"
+        } else {
+            message
+        }
         val title = if (isMandatory) {
             "NxtSip Update Required (v$versionName)"
         } else {
@@ -961,8 +967,8 @@ class CallNotificationHelper(private val context: Context) {
         val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setContentText(displayMessage)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(displayMessage))
             .setAutoCancel(!isMandatory)
             .setOngoing(isMandatory)
             .setOnlyAlertOnce(false)

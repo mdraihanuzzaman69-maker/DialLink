@@ -180,4 +180,39 @@ class AppUpdateCheckerTest {
         // Re-published release asset with new APK URL must notify again too
         assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v104Rebuilt))
     }
+
+    @Test
+    fun parseUpdateInfo_andReleaseApi_extractRealApkSizeMb() {
+        val json = """
+            {
+              "latestVersionCode": 106,
+              "latestVersionName": "1.0.6",
+              "apkSizeBytes": 26036142,
+              "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/NxtSip-v1.0.6.apk"
+            }
+        """.trimIndent()
+        val info = AppUpdateChecker.parseUpdateInfo(json, currentVersionCode = 101, currentVersionName = "1.0.1")
+        assertNotNull(info)
+        assertEquals(26_036_142L, info!!.apkSizeBytes)
+        assertEquals("24.83 MB", info.formattedSizeMb)
+
+        val releaseJson = """
+            {
+              "tag_name": "latest",
+              "name": "NxtSip v1.0.7 • 25.00 MB",
+              "draft": false,
+              "assets": [
+                {
+                  "name": "NxtSip-v1.0.7.apk",
+                  "size": 26214400,
+                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/NxtSip-v1.0.7.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val relInfo = AppUpdateChecker.parseReleaseApiUpdateInfo(releaseJson, 101, "1.0.1")
+        assertNotNull(relInfo)
+        assertEquals(26_214_400L, relInfo!!.apkSizeBytes)
+        assertEquals("25.00 MB", relInfo.formattedSizeMb)
+    }
 }

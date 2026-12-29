@@ -158,7 +158,7 @@
     <string name="perm_display_over_apps">অন্য অ্যাপের ওপর ডিসপ্লে</string>
     <string name="perm_display_over_apps_sub">লক স্ক্রিন ও অন্য অ্যাপের ওপর ইনকামিং কল দেখান</string>
     <string name="perm_display_over_apps_prompt_title">অন্য অ্যাপের ওপর ডিসপ্লে করার অনুমতি দেবেন?</string>
-    <string name="perm_display_over_apps_prompt_sub">ফোন লক থাকলে বা অন্য অ্যাপ ব্যবহারের সময় ইনকামিং কল স্ক্রিনে দেখাতে এটি প্রয়োজন।</string>
+    <string name="perm_display_over_apps_prompt_sub">অন্য অ্যাপের ওপর ইনকামিং কল দেখাতে সাহায্য করে। সুইচটি বন্ধ (disable) থাকলে App Info → ⋮ → Allow restricted settings চালু করে নিন।</string>
     <string name="perm_contacts">কন্টাক্টস</string>
     <string name="perm_contacts_sub">কলের জন্য কন্টাক্ট দেখার অনুমতি</string>
     <string name="perm_microphone">মাইক্রোফোন</string>

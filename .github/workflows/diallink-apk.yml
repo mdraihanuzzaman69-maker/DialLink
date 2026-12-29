@@ -249,6 +249,7 @@ jobs:
           VER_NAME: ${{ steps.appver.outputs.name }}
           APK_FILE: ${{ steps.appver.outputs.apk }}
           APK_MB: ${{ steps.apkinfo.outputs.mb }}
+          APK_BYTES: ${{ steps.apkinfo.outputs.bytes }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
         run: |
@@ -258,6 +259,7 @@ jobs:
           ver_code = int(os.environ["VER_CODE"])
           ver_name = os.environ["VER_NAME"]
           apk_file = os.environ["APK_FILE"]
+          apk_bytes = int(os.environ["APK_BYTES"])
           apk_mb = os.environ["APK_MB"]
           repo = os.environ["REPO"]
 
@@ -266,6 +268,8 @@ jobs:
               "latestVersionName": ver_name,
               "minSupportedVersionCode": ver_code,
               "forceUpdate": True,
+              "apkSizeBytes": apk_bytes,
+              "apkSizeMb": f"{apk_mb} MB",
               "message": f"NxtSip v{ver_name} ({apk_mb} MB) is ready! Tap Update Now to download directly via Chrome.",
               "downloadUrl": f"https://github.com/{repo}/releases/download/latest/{apk_file}",
           }

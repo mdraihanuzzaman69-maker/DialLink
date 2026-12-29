@@ -823,7 +823,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                             message = info.message,
                             downloadUrl = info.downloadUrl,
                             isMandatory = info.isMandatory,
-                            versionCode = info.latestVersionCode
+                            versionCode = info.latestVersionCode,
+                            sizeLabel = info.formattedSizeMb
                         )
                         if (posted) {
                             AppUpdateChecker.markUpdateNotified(appContext, info)
