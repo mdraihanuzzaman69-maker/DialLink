@@ -1608,8 +1608,8 @@ private fun DialLinkApp(
                 portalUrl = acc.effectivePortalUrl,
                 username = acc.username,
                 password = acc.password,
-                onBalanceFound = { balance, raw, cdrRows, detectedRate ->
-                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows, detectedRate)
+                onBalanceFound = { balance, raw, cdrRows, detectedRate, detectedCurrency ->
+                    viewModel.onWebBalanceFound(acc, balance, raw, cdrRows, detectedRate, detectedCurrency)
                 },
                 onNeedsManualVerify = { reason ->
                     viewModel.onWebSyncNeedsVerify(acc, reason)

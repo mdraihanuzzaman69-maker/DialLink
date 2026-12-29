@@ -224,7 +224,7 @@ fun HiddenAmarIpWebSync(
     portalUrl: String,
     username: String,
     password: String,
-    onBalanceFound: (Double, String, List<CdrRecord>, Double?) -> Unit,
+    onBalanceFound: (Double, String, List<CdrRecord>, Double?, String?) -> Unit,
     onNeedsManualVerify: (String) -> Unit
 ) {
     val cleanUrl = remember(portalUrl) { normalizePortalUrl(portalUrl) }
@@ -308,7 +308,9 @@ fun HiddenAmarIpWebSync(
                                         cm.flush()
                                         val detectedRate = AmarIpBalanceFetcher.extractRateFromPlainText(text)
                                             ?: AmarIpBalanceFetcher.deriveRateFromCdr(cdrRows)
-                                        onBalanceFound(found.first, found.second, cdrRows, detectedRate)
+                                        val detectedCurrency = AmarIpBalanceFetcher.detectCurrencySymbol(found.second)
+                                            ?: AmarIpBalanceFetcher.detectCurrencySymbol(text)
+                                        onBalanceFound(found.first, found.second, cdrRows, detectedRate, detectedCurrency)
                                     }
                                 } else if (attempt < 10) {
                                     handler.postDelayed({ inspectPage(view, attempt + 1) }, 1200L)

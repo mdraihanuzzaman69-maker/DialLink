@@ -17,7 +17,8 @@ sealed class BalanceSyncResult {
     data class Success(
         val balance: Double,
         val rawText: String,
-        val detectedRate: Double? = null
+        val detectedRate: Double? = null,
+        val detectedCurrency: String? = null
     ) : BalanceSyncResult()
     data class NeedsWebEngine(val reason: String) : BalanceSyncResult()
     data class Failure(val reason: String) : BalanceSyncResult()
@@ -152,7 +153,8 @@ class AmarIpBalanceFetcher {
                 if (!looksLikeLoginPage(dashboardHtml)) {
                     extractBalance(dashboardHtml)?.let { (amount, raw) ->
                         val rate = extractRate(dashboardHtml)
-                        return@withContext BalanceSyncResult.Success(amount, raw, rate)
+                        val currency = detectCurrencySymbol(raw) ?: detectCurrencySymbol(dashboardHtml)
+                        return@withContext BalanceSyncResult.Success(amount, raw, rate, currency)
                     }
                 }
 
@@ -182,7 +184,8 @@ class AmarIpBalanceFetcher {
                     if (body.isNotBlank() && !looksLikeLoginPage(body)) {
                         extractBalance(body)?.let { (amount, raw) ->
                             val rate = extractRate(body)
-                            return@withContext BalanceSyncResult.Success(amount, raw, rate)
+                            val currency = detectCurrencySymbol(raw) ?: detectCurrencySymbol(body)
+                            return@withContext BalanceSyncResult.Success(amount, raw, rate, currency)
                         }
                     }
                 }
@@ -228,47 +231,101 @@ class AmarIpBalanceFetcher {
             return null
         }
 
+        fun detectCurrencySymbol(text: String): String? {
+            if (text.isBlank()) return null
+            // Prefer explicit JSON currency fields when present
+            Regex(
+                "\"(?:currency|currency_code|currency_symbol)\"\\s*:\\s*\"([^\"]{1,10})\"",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.getOrNull(1)?.let { rawCode ->
+                mapCurrencyToken(rawCode)?.let { return it }
+            }
+            val clean = text.replace("&nbsp;", " ")
+            // Strong currency symbols directly attached to amounts
+            val checks = listOf(
+                Regex("৳\\s*\\d|\\d\\s*৳") to "৳",
+                Regex("\\b(?:bdt|taka)\\b|\\btk\\.?\\s*\\d|\\d\\s*tk\\b", RegexOption.IGNORE_CASE) to "৳",
+                Regex("\\$\\s*\\d|\\d\\s*\\$") to "$",
+                Regex("\\busd\\b", RegexOption.IGNORE_CASE) to "$",
+                Regex("€\\s*\\d|\\d\\s*€") to "€",
+                Regex("\\beur\\b", RegexOption.IGNORE_CASE) to "€",
+                Regex("£\\s*\\d|\\d\\s*£") to "£",
+                Regex("\\bgbp\\b", RegexOption.IGNORE_CASE) to "£",
+                Regex("₹\\s*\\d|\\d\\s*₹") to "₹",
+                Regex("\\binr\\b", RegexOption.IGNORE_CASE) to "₹"
+            )
+            for ((regex, symbol) in checks) {
+                if (regex.containsMatchIn(clean)) return symbol
+            }
+            // Fallback single-token match for short snippets like "$12.50" or "€"
+            return mapCurrencyToken(clean.trim())
+        }
+
+        private fun mapCurrencyToken(raw: String): String? {
+            val t = raw.trim().lowercase()
+            return when {
+                t == "৳" || t == "bdt" || t == "tk" || t == "tk." || t == "taka" -> "৳"
+                t == "$" || t == "usd" -> "$"
+                t == "€" || t == "eur" -> "€"
+                t == "£" || t == "gbp" -> "£"
+                t == "₹" || t == "inr" -> "₹"
+                t == "aed" -> "AED "
+                t == "sar" -> "SAR "
+                else -> null
+            }
+        }
+
         fun extractRateFromPlainText(text: String): Double? {
             if (text.isBlank()) return null
             val clean = text.replace("&nbsp;", " ").replace(Regex("\\s+"), " ")
 
-            // Match explicit poisha/paisa per minute (e.g. "35 poisha/min", "40 paisa per minute")
+            // Match explicit poisha/paisa/p per minute (e.g. "35 poisha/min", "45p/min", "40 paisa per minute")
             val poishaRegex = Regex(
-                "(?:rate|tariff|call\\s*rate|charge|cost)?\\s*[:\\-]?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*(?:poisha|paisa|poysha)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
+                "(?:^|[\\s:\\-,;(])(\\d+(?:\\.\\d{1,2})?)\\s*(?:poisha|paisa|poysha|p)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
                 RegexOption.IGNORE_CASE
             )
             poishaRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { p ->
                 val rate = if (p >= 1.0) p / 100.0 else p
-                if (rate in 0.01..50.0) return roundRate(rate)
+                if (rate in 0.001..50.0) return roundRate(rate)
             }
 
-            // Match labeled rate/tariff per minute (e.g. "Call Rate: ৳0.35/min", "Rate: 0.40 BDT/min")
+            // Match pulse notation like "pulse: 60/60 @ 0.35" or "1/1 @ 0.015"
+            val pulseRegex = Regex(
+                "\\b\\d{1,2}/\\d{1,2}\\s*@\\s*(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹|usd|eur|gbp|inr)?\\s*(\\d+(?:\\.\\d{1,4})?)",
+                RegexOption.IGNORE_CASE
+            )
+            pulseRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { rate ->
+                if (rate in 0.001..50.0) return roundRate(rate)
+            }
+
+            // Match labeled rate/tariff per minute (e.g. "Call Rate: ৳0.35/min", "Rate: 0.015 USD/min")
             val labeledRegex = Regex(
-                "(?:call\\s*rate|current\\s*rate|tariff|pulse\\s*rate|price\\s*/?\\s*min|per\\s*min(?:ute)?\\s*rate|rate)\\s*[:\\-]?\\s*(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹|usd|eur|inr)?\\s*(\\d+(?:\\.\\d{1,4})?)\\s*(?:poisha|paisa|৳|bdt|tk\\.?|usd|eur|inr)?\\s*(?:(?:/|per)\\s*(?:min|minute|m))?",
+                "(?:call\\s*rate|current\\s*rate|tariff|pulse\\s*rate|price\\s*/?\\s*min|per\\s*min(?:ute)?\\s*rate|rate)\\s*[:\\-]?\\s*(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹|usd|eur|gbp|inr)?\\s*(\\d+(?:\\.\\d{1,4})?)\\s*(?:poisha|paisa|poysha|৳|bdt|tk\\.?|usd|eur|gbp|inr|p)?\\s*(?:(?:/|per)\\s*(?:min|minute|m))?",
                 RegexOption.IGNORE_CASE
             )
             labeledRegex.findAll(clean).forEach { m ->
                 val full = m.value.lowercase()
                 val rawNum = m.groupValues[1].toDoubleOrNull() ?: return@forEach
-                val isPoisha = full.contains("poisha") || full.contains("paisa") || full.contains("poysha")
+                val isPoisha = full.contains("poisha") || full.contains("paisa") || full.contains("poysha") ||
+                    Regex("\\d\\s*p\\s*(?:/|per)\\s*m").containsMatchIn(full)
                 val rate = if (isPoisha && rawNum >= 1.0) rawNum / 100.0 else rawNum
-                if (rate in 0.01..50.0) return roundRate(rate)
+                if (rate in 0.001..50.0) return roundRate(rate)
             }
 
-            // Match currency-tagged per-minute expression (e.g. "৳0.35/min", "0.40 Tk per minute")
+            // Match currency-tagged per-minute expression (e.g. "৳0.35/min", "$0.015/min", "0.40 Tk per minute")
             val unitRegex = Regex(
-                "(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹)\\s*(\\d+(?:\\.\\d{1,4})?)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
+                "(?:৳|bdt\\.?|tk\\.?|\\$|€|£|₹|usd|eur|gbp|inr)\\s*(\\d+(?:\\.\\d{1,4})?)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
                 RegexOption.IGNORE_CASE
             )
             unitRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { rate ->
-                if (rate in 0.01..50.0) return roundRate(rate)
+                if (rate in 0.001..50.0) return roundRate(rate)
             }
             val unitPostRegex = Regex(
-                "(\\d+(?:\\.\\d{1,4})?)\\s*(?:৳|bdt|tk\\.?)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
+                "(\\d+(?:\\.\\d{1,4})?)\\s*(?:৳|bdt|tk\\.?|usd|eur|gbp|inr)\\s*(?:/|per)\\s*(?:min|minute|m)\\b",
                 RegexOption.IGNORE_CASE
             )
             unitPostRegex.find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { rate ->
-                if (rate in 0.01..50.0) return roundRate(rate)
+                if (rate in 0.001..50.0) return roundRate(rate)
             }
             return null
         }
@@ -282,7 +339,7 @@ class AmarIpBalanceFetcher {
                 val cost = parseNumericCost(row.cost)
                 if (secs <= 0 || cost <= 0.0) continue
                 val perMin = cost / (secs / 60.0)
-                if (perMin in 0.01..50.0) {
+                if (perMin in 0.001..50.0) {
                     if (secs >= 10) preferredRates.add(perMin) else fallbackRates.add(perMin)
                 }
             }
@@ -319,7 +376,7 @@ class AmarIpBalanceFetcher {
         }
 
         private fun roundRate(value: Double): Double {
-            return (value * 100.0).roundToLong() / 100.0
+            return (value * 10000.0).roundToLong() / 10000.0
         }
     }
 
@@ -407,11 +464,11 @@ class AmarIpBalanceFetcher {
     private fun extractRate(html: String): Double? {
         if (html.isBlank()) return null
         val jsonRate = Regex(
-            "\"(?:call_rate|rate_per_min(?:ute)?|price_per_min(?:ute)?|buy_rate|tariff|rate)\"\\s*:\\s*\"?(\\d+(?:\\.\\d{1,4})?)\"?",
+            "\"(?:call_rate|rate_per_min(?:ute)?|price_per_min(?:ute)?|buy_rate|sell_rate|tariff|rate)\"\\s*:\\s*\"?(\\d+(?:\\.\\d{1,4})?)\"?",
             RegexOption.IGNORE_CASE
         ).find(html)
         jsonRate?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { v ->
-            if (v in 0.01..50.0) return (v * 100.0).roundToLong() / 100.0
+            if (v in 0.001..50.0) return roundRate(v)
         }
         val plain = html
             .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")

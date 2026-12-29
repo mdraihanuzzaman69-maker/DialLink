@@ -59,6 +59,15 @@ interface DialLinkDao {
     @Query("UPDATE sip_accounts SET balance = MAX(0.0, :newBalance), ratePerMinute = :newRate WHERE id = :accountId")
     suspend fun setBalanceAndRate(accountId: Long, newBalance: Double, newRate: Double)
 
+    @Query("UPDATE sip_accounts SET balance = MAX(0.0, :newBalance), currencySymbol = :newCurrency WHERE id = :accountId")
+    suspend fun setBalanceAndCurrency(accountId: Long, newBalance: Double, newCurrency: String)
+
+    @Query(
+        "UPDATE sip_accounts SET balance = MAX(0.0, :newBalance), ratePerMinute = :newRate, " +
+            "currencySymbol = :newCurrency WHERE id = :accountId"
+    )
+    suspend fun setBalanceRateAndCurrency(accountId: Long, newBalance: Double, newRate: Double, newCurrency: String)
+
     // Call Logs
     @Query("SELECT * FROM call_logs ORDER BY timestamp DESC LIMIT 500")
     fun observeCallLogs(): Flow<List<CallLogEntity>>

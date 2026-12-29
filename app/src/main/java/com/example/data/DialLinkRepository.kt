@@ -59,6 +59,26 @@ class DialLinkRepository(private val dao: DialLinkDao) {
         dao.setBalanceAndRate(accountId, newBalance.coerceAtLeast(0.0), newRate.coerceIn(0.001, 100.0))
     }
 
+    suspend fun setBalanceAndCurrency(accountId: Long, newBalance: Double, newCurrency: String) {
+        val cleanCurrency = newCurrency.trim()
+        if (cleanCurrency.isNotBlank()) {
+            dao.setBalanceAndCurrency(accountId, newBalance.coerceAtLeast(0.0), cleanCurrency)
+        } else {
+            dao.setBalance(accountId, newBalance.coerceAtLeast(0.0))
+        }
+    }
+
+    suspend fun setBalanceRateAndCurrency(accountId: Long, newBalance: Double, newRate: Double, newCurrency: String) {
+        val cleanCurrency = newCurrency.trim()
+        val safeBalance = newBalance.coerceAtLeast(0.0)
+        val safeRate = newRate.coerceIn(0.001, 100.0)
+        if (cleanCurrency.isNotBlank()) {
+            dao.setBalanceRateAndCurrency(accountId, safeBalance, safeRate, cleanCurrency)
+        } else {
+            dao.setBalanceAndRate(accountId, safeBalance, safeRate)
+        }
+    }
+
     suspend fun deductBalance(accountId: Long, amount: Double) {
         if (amount > 0.0) {
             dao.deductBalance(accountId, amount)

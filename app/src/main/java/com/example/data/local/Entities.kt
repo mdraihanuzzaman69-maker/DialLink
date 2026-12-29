@@ -52,7 +52,9 @@ data class SipAccountEntity(
         }
 
     val effectivePortalUrl: String
-        get() = derivePortalUrlFromDomain(domain = domain, label = label)
+        get() = normalizePortalUrl(portalUrl).ifBlank {
+            derivePortalUrlFromDomain(domain = domain, label = label)
+        }
 
     val portalHost: String
         get() = extractPortalHost(effectivePortalUrl)
@@ -69,6 +71,85 @@ data class SipAccountEntity(
         }
 }
 
+data class ParsedSipUri(
+    val username: String?,
+    val domain: String,
+    val port: Int?
+)
+
+/**
+ * Parses pasted SIP/SIPS URIs or host:port strings into clean username, domain, and optional port.
+ * Examples:
+ * - "sip:1001@sip.example.com:5080;transport=tcp" -> ("1001", "sip.example.com", 5080)
+ * - "1001@sip.example.com" -> ("1001", "sip.example.com", null)
+ * - "103.170.231.10:5060" -> (null, "103.170.231.10", 5060)
+ */
+fun parseSipUriInput(raw: String): ParsedSipUri? {
+    var s = raw.trim().trim('<', '>', '"', '\'')
+    if (s.isBlank()) return null
+
+    // Strip leading sip:/sips:/http:///https:// schemes
+    s = s.replace(Regex("^(?:https?://|sips?:)", RegexOption.IGNORE_CASE), "")
+    // Strip SIP URI params (;transport=...), query (?...), and path (/...)
+    s = s.substringBefore(';').substringBefore('?').substringBefore('/').trim()
+    if (s.isBlank()) return null
+
+    val atIdx = s.lastIndexOf('@')
+    val userPart = if (atIdx > 0) s.substring(0, atIdx).trim().ifBlank { null } else null
+    val hostPortPart = if (atIdx >= 0) s.substring(atIdx + 1).trim() else s
+    if (hostPortPart.isBlank()) return null
+
+    // Support IPv6 [host]:port as well as host:port
+    val domain: String
+    val port: Int?
+    if (hostPortPart.startsWith("[")) {
+        val closeIdx = hostPortPart.indexOf(']')
+        if (closeIdx <= 1) return null
+        domain = hostPortPart.substring(1, closeIdx)
+        val remainder = hostPortPart.substring(closeIdx + 1)
+        port = if (remainder.startsWith(":")) remainder.substring(1).toIntOrNull()?.takeIf { it in 1..65535 } else null
+    } else {
+        val colonIdx = hostPortPart.lastIndexOf(':')
+        if (colonIdx > 0 && hostPortPart.indexOf(':') == colonIdx) {
+            val maybePort = hostPortPart.substring(colonIdx + 1).toIntOrNull()
+            if (maybePort != null && maybePort in 1..65535) {
+                domain = hostPortPart.substring(0, colonIdx).trim()
+                port = maybePort
+            } else {
+                domain = hostPortPart.substring(0, colonIdx).trim()
+                port = null
+            }
+        } else {
+            domain = hostPortPart
+            port = null
+        }
+    }
+    if (domain.isBlank()) return null
+    return ParsedSipUri(username = userPart, domain = domain, port = port)
+}
+
+fun formatVoipRate(rate: Double, currencySymbol: String, verbose: Boolean = false): String {
+    if (rate <= 0.0) return if (verbose) "Auto rate • Tap Sync" else "Auto rate"
+    if (currencySymbol == "৳" && rate < 1.0) {
+        val poisha = rate * 100.0
+        val rounded = kotlin.math.round(poisha)
+        val numStr = if (kotlin.math.abs(poisha - rounded) < 0.05) {
+            rounded.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", poisha).trimEnd('0').trimEnd('.')
+        }
+        return if (verbose) "$numStr poisha/min" else "${numStr}p/min"
+    }
+    val rawFormatted = if (rate < 0.1) {
+        String.format(Locale.US, "%.4f", rate).trimEnd('0').trimEnd('.')
+    } else {
+        val fourDec = String.format(Locale.US, "%.4f", rate).trimEnd('0').trimEnd('.')
+        val parts = fourDec.split('.')
+        if (parts.size == 1) "$fourDec.00" else if (parts[1].length == 1) "${fourDec}0" else fourDec
+    }
+    return "$currencySymbol$rawFormatted/min"
+}
+
 private fun isPrivateOrLoopbackHost(host: String): Boolean {
     val h = host.trim().lowercase(Locale.US)
     if (h.isBlank() || h == "localhost" || h.startsWith("127.") || h.startsWith("0.")) return true
@@ -83,9 +164,26 @@ private fun isPrivateOrLoopbackHost(host: String): Boolean {
 }
 
 fun derivePortalUrlFromDomain(domain: String, label: String = ""): String {
-    val cleanDomain = domain.trim()
-    if (label.contains("bangla call", ignoreCase = true) || cleanDomain == "103.170.231.10") {
+    val parsedHost = parseSipUriInput(domain)?.domain ?: domain.trim()
+    val cleanDomain = parsedHost.trim().lowercase(Locale.US)
+    val cleanLabel = label.trim().lowercase(Locale.US)
+    if (
+        cleanLabel.contains("amarip") ||
+        cleanLabel.contains("amar ip") ||
+        cleanLabel.contains("bangla call") ||
+        cleanDomain == "103.170.231.10" ||
+        cleanDomain.contains("amarip")
+    ) {
         return "https://amarip.net"
+    }
+    if (
+        cleanLabel.contains("icctalk") ||
+        cleanLabel.contains("icc talk") ||
+        cleanDomain.contains("icctalk") ||
+        cleanDomain.endsWith("icc.com.bd") ||
+        cleanDomain.endsWith("iccbd.com")
+    ) {
+        return "https://icc.com.bd"
     }
     if (cleanDomain.isBlank()) return ""
     val normalized = normalizePortalUrl(cleanDomain)
@@ -93,6 +191,16 @@ fun derivePortalUrlFromDomain(domain: String, label: String = ""): String {
     val host = extractPortalHost(normalized)
     if (host.isBlank() || isPrivateOrLoopbackHost(host)) return ""
     return "https://$host"
+}
+
+fun detectProviderDisplayName(domain: String, label: String = "", portalUrl: String = ""): String? {
+    val combined = "${label.trim()} ${domain.trim()} ${portalUrl.trim()}".lowercase(Locale.US)
+    return when {
+        combined.contains("amarip") || combined.contains("amar ip") || combined.contains("103.170.231.10") -> "AmarIP"
+        combined.contains("bangla call") -> "AmarIP"
+        combined.contains("icctalk") || combined.contains("icc talk") || combined.contains("icc.com.bd") || combined.contains("iccbd.com") -> "ICC Talk"
+        else -> null
+    }
 }
 
 fun normalizePortalUrl(raw: String): String {

@@ -786,35 +786,48 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             }
             val existing = if (existingId > 0L) repository.getAccountById(existingId) else null
             val previousActiveId = accounts.value.firstOrNull { it.isActive }?.id
-            val cleanDomain = domain.trim()
-            val derivedPortal = com.example.data.local.derivePortalUrlFromDomain(cleanDomain, label)
-            val derivedHost = extractPortalHost(derivedPortal)
+            val parsedUserUri = if (username.contains("@") || username.startsWith("sip:", ignoreCase = true) || username.startsWith("sips:", ignoreCase = true)) {
+                com.example.data.local.parseSipUriInput(username)
+            } else null
+            val parsedDomainUri = com.example.data.local.parseSipUriInput(domain)
+            val resolvedUsername = (parsedUserUri?.username ?: parsedDomainUri?.username ?: username).trim()
+            val cleanDomain = (parsedDomainUri?.domain ?: parsedUserUri?.domain ?: domain).trim()
+            val resolvedPort = (parsedDomainUri?.port ?: parsedUserUri?.port ?: port).coerceIn(1, 65535)
+            val normalizedCustomPortal = com.example.data.local.normalizePortalUrl(portalUrl)
+            val effectivePortal = normalizedCustomPortal.ifBlank {
+                com.example.data.local.derivePortalUrlFromDomain(cleanDomain, label)
+            }
+            val derivedHost = extractPortalHost(effectivePortal)
+            val providerName = com.example.data.local.detectProviderDisplayName(cleanDomain, label, effectivePortal)
             val fallbackLabel = when {
-                cleanDomain == "103.170.231.10" -> "Bangla Call"
+                providerName != null -> providerName
                 derivedHost.isNotBlank() -> derivedHost
                 cleanDomain.isNotBlank() -> cleanDomain
                 else -> "SIP Account"
+            }
+            val resolvedCurrency = currencySymbol.trim().ifBlank {
+                if (providerName == "AmarIP" || providerName == "ICC Talk") "৳" else preferences.value.currencySymbol
             }
             val shouldBeActive = setActive || accounts.value.isEmpty() || existing?.isActive == true
             val account = SipAccountEntity(
                 id = existingId,
                 label = label.trim().ifEmpty { fallbackLabel },
-                username = username.trim(),
+                username = resolvedUsername,
                 domain = cleanDomain,
-                port = port.coerceIn(1, 65535),
+                port = resolvedPort,
                 password = password,
                 transport = if (transport.equals("TCP", ignoreCase = true)) "TCP" else if (transport.equals("UDP", ignoreCase = true)) "UDP" else "AUTO",
                 preferredCodec = codec,
                 balance = balance.coerceAtLeast(0.0),
                 ratePerMinute = ratePerMinute.coerceAtLeast(0.0),
-                currencySymbol = currencySymbol,
+                currencySymbol = resolvedCurrency,
                 isActive = shouldBeActive,
                 registrationStatus = existing?.registrationStatus ?: SipRegistrationStatus.UNREGISTERED.name,
                 lastStatusMessage = existing?.lastStatusMessage ?: if (shouldBeActive) "Ready to register" else "Standby • Tap to switch",
                 lastLatencyMs = existing?.lastLatencyMs,
                 lastRegisteredAt = existing?.lastRegisteredAt,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis(),
-                portalUrl = ""
+                portalUrl = normalizedCustomPortal
             )
             val savedId = repository.saveAccount(account, shouldBeActive)
             val finalAccount = account.copy(id = if (existingId > 0L) existingId else savedId)
@@ -859,15 +872,17 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 is BalanceSyncResult.Success -> {
                     _syncingBalanceIds.update { it - account.id }
                     val rate = result.detectedRate
+                    val currency = result.detectedCurrency?.takeIf { it.isNotBlank() } ?: account.currencySymbol
                     if (rate != null) {
-                        repository.setBalanceAndRate(account.id, result.balance, rate)
+                        repository.setBalanceRateAndCurrency(account.id, result.balance, rate, currency)
+                    } else if (result.detectedCurrency != null) {
+                        repository.setBalanceAndCurrency(account.id, result.balance, currency)
                     } else {
                         repository.setBalance(account.id, result.balance)
                     }
-                    val formatted = "${account.currencySymbol}${String.format("%.2f", result.balance)}"
+                    val formatted = "$currency${String.format("%.2f", result.balance)}"
                     val rateSuffix = if (rate != null) {
-                        if (account.currencySymbol == "৳" && rate < 1.0) " • ${(rate * 100).roundToInt()}p/min"
-                        else " • ${account.currencySymbol}${String.format("%.2f", rate)}/min"
+                        " • ${com.example.data.local.formatVoipRate(rate, currency, verbose = false)}"
                     } else ""
                     _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted$rateSuffix") }
                     if (!silent) {
@@ -911,7 +926,8 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         balance: Double,
         rawText: String,
         cdrRows: List<CdrRecord> = emptyList(),
-        detectedRate: Double? = null
+        detectedRate: Double? = null,
+        detectedCurrency: String? = null
     ) {
         _webFallbackAccount.value = null
         _syncingBalanceIds.update { it - account.id }
@@ -921,17 +937,21 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
             _remoteCdrRows.value = cdrRows
         }
         val finalRate = detectedRate ?: AmarIpBalanceFetcher.deriveRateFromCdr(cdrRows)
+        val currency = detectedCurrency?.takeIf { it.isNotBlank() }
+            ?: AmarIpBalanceFetcher.detectCurrencySymbol(rawText)
+            ?: account.currencySymbol
         val host = account.portalHost.ifBlank { "provider" }
         viewModelScope.launch {
             if (finalRate != null) {
-                repository.setBalanceAndRate(account.id, balance, finalRate)
+                repository.setBalanceRateAndCurrency(account.id, balance, finalRate, currency)
+            } else if (currency != account.currencySymbol) {
+                repository.setBalanceAndCurrency(account.id, balance, currency)
             } else {
                 repository.setBalance(account.id, balance)
             }
-            val formatted = "${account.currencySymbol}${String.format("%.2f", balance)}"
+            val formatted = "$currency${String.format("%.2f", balance)}"
             val rateSuffix = if (finalRate != null) {
-                if (account.currencySymbol == "৳" && finalRate < 1.0) " • ${(finalRate * 100).roundToInt()}p/min"
-                else " • ${account.currencySymbol}${String.format("%.2f", finalRate)}/min"
+                " • ${com.example.data.local.formatVoipRate(finalRate, currency, verbose = false)}"
             } else ""
             val cdrSuffix = if (cdrRows.isNotEmpty()) " • ${cdrRows.size} CDR rows" else ""
             _balanceSyncNotes.update { it + (account.id to "Synced from $host • $formatted$rateSuffix$cdrSuffix") }

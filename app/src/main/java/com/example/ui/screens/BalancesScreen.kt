@@ -67,6 +67,8 @@ import com.example.R
 import com.example.data.local.CallLogEntity
 import com.example.data.local.SipAccountEntity
 import com.example.data.local.SipRegistrationStatus
+import com.example.data.local.detectProviderDisplayName
+import com.example.data.local.formatVoipRate
 import com.example.ui.components.CdrRecord
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.RecentCdrCard
@@ -453,13 +455,19 @@ private fun RechargeCard(
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    val providerTitle = detectProviderDisplayName(account.domain, account.label, account.effectivePortalUrl)
+                    val subtitleText = when (providerTitle) {
+                        "AmarIP" -> "$host • Instant online recharge"
+                        "ICC Talk" -> "$host • Billing & online recharge"
+                        else -> "$host • Billing & recharge portal"
+                    }
                     Text(
-                        text = stringResource(R.string.recharge_title),
+                        text = if (providerTitle != null) "$providerTitle Recharge" else stringResource(R.string.recharge_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "$host • Instant online recharge",
+                        text = subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -543,15 +551,31 @@ private fun SipAccountBalanceCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = account.label,
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        val providerBadge = detectProviderDisplayName(account.domain, account.label, account.effectivePortalUrl)
+                        if (providerBadge != null && !account.label.equals(providerBadge, ignoreCase = true)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = providerBadge,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (account.isActive) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -627,7 +651,11 @@ private fun SipAccountBalanceCard(
                         maxLines = 1
                     )
                     Text(
-                        text = "≈ ${formatMinutesSeconds(account.estimatedMinutes)}",
+                        text = if (account.ratePerMinute > 0.0) {
+                            "≈ ${formatMinutesSeconds(account.estimatedMinutes)}"
+                        } else {
+                            "Rate auto-syncs"
+                        },
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -667,12 +695,32 @@ private fun SipAccountBalanceCard(
 
             val transportDisplay = if (account.transport.equals("AUTO", ignoreCase = true)) "Auto" else account.transport
             val codecDisplay = if (account.preferredCodec.equals("AUTO", ignoreCase = true)) "Auto" else account.preferredCodec
-            val rateCaption = if (account.currencySymbol == "৳" && account.ratePerMinute < 1.0) {
-                "At ${(account.ratePerMinute * 100).roundToInt()} poisha/minute • $transportDisplay • $codecDisplay"
-            } else {
-                "At ${formatCurrency(account.ratePerMinute, account.currencySymbol)}/minute • $transportDisplay • $codecDisplay"
+            val rateLabel = formatVoipRate(account.ratePerMinute, account.currencySymbol, verbose = true)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = EmeraldContainerLight
+                ) {
+                    Text(
+                        text = rateLabel,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldBadgeText,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Text(
+                    text = "$transportDisplay • $codecDisplay",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(text = rateCaption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             val subStatus = when {
                 isSyncingBalance && !balanceSyncNote.isNullOrBlank() -> balanceSyncNote

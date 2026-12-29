@@ -42,9 +42,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SipAccountEntity
+import com.example.data.local.derivePortalUrlFromDomain
+import com.example.data.local.normalizePortalUrl
+import com.example.data.local.parseSipUriInput
+import com.example.ui.theme.EmeraldBadgeText
+import com.example.ui.theme.EmeraldContainerLight
 import com.example.ui.theme.EmeraldPrimary
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,10 +86,23 @@ fun AddEditSipAccountSheet(
     var passwordVisible by remember { mutableStateOf(false) }
     var transport by remember(existingAccount) { mutableStateOf(existingAccount?.transport ?: "AUTO") }
     var codec by remember(existingAccount) { mutableStateOf(existingAccount?.preferredCodec ?: "AUTO") }
-    var balanceText by remember(existingAccount) { mutableStateOf(existingAccount?.balance?.toString() ?: "0.00") }
-    var rateText by remember(existingAccount) { mutableStateOf(existingAccount?.ratePerMinute?.toString() ?: "0.30") }
+    var balanceText by remember(existingAccount) {
+        mutableStateOf(
+            if (existingAccount != null && existingAccount.balance > 0.0) existingAccount.balance.toString() else ""
+        )
+    }
+    var rateText by remember(existingAccount) {
+        mutableStateOf(
+            if (existingAccount != null && existingAccount.ratePerMinute > 0.0) existingAccount.ratePerMinute.toString() else ""
+        )
+    }
+    var portalUrl by remember(existingAccount) { mutableStateOf(existingAccount?.portalUrl.orEmpty()) }
+    var currencySymbol by remember(existingAccount) {
+        mutableStateOf(existingAccount?.currencySymbol?.takeIf { it.isNotBlank() } ?: defaultCurrency)
+    }
     var setActive by remember(existingAccount) { mutableStateOf(existingAccount?.isActive ?: true) }
 
+    val autoDetectedPortal = remember(domain, label) { derivePortalUrlFromDomain(domain, label) }
     val canSave = username.isNotBlank() && domain.isNotBlank()
 
     ModalBottomSheet(
@@ -105,15 +124,77 @@ fun AddEditSipAccountSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Credentials are stored strictly locally. Balance, call rate & Recent CDR sync automatically from your SIP domain.",
+                text = "Works with any VoIP SIP provider worldwide. Paste a SIP URI (user@server:port) or pick a quick preset — transport, codec, balance & call rate auto-detect.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            // Quick Setup presets (universal + verified regional providers)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val activePreset = when {
+                    domain.trim() == "103.170.231.10" || label.equals("AmarIP", ignoreCase = true) -> "AMARIP"
+                    label.equals("ICC Talk", ignoreCase = true) || portalUrl.contains("icc.com.bd", ignoreCase = true) -> "ICCTALK"
+                    else -> "ANY"
+                }
+                listOf(
+                    Triple("ANY", "Any SIP", "quick_setup_any"),
+                    Triple("AMARIP", "AmarIP", "quick_setup_amarip"),
+                    Triple("ICCTALK", "ICC Talk", "quick_setup_icctalk")
+                ).forEach { (key, title, tag) ->
+                    val selected = activePreset == key
+                    Surface(
+                        onClick = {
+                            transport = "AUTO"
+                            codec = "AUTO"
+                            portText = "5060"
+                            when (key) {
+                                "AMARIP" -> {
+                                    label = "AmarIP"
+                                    domain = "103.170.231.10"
+                                    portalUrl = "https://amarip.net"
+                                    currencySymbol = "৳"
+                                }
+                                "ICCTALK" -> {
+                                    label = "ICC Talk"
+                                    if (domain.trim() == "103.170.231.10") domain = ""
+                                    portalUrl = "https://icc.com.bd"
+                                    currencySymbol = "৳"
+                                }
+                                else -> {
+                                    if (label.equals("AmarIP", ignoreCase = true) || label.equals("ICC Talk", ignoreCase = true)) {
+                                        label = ""
+                                    }
+                                    if (domain.trim() == "103.170.231.10") domain = ""
+                                    portalUrl = ""
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) EmeraldContainerLight else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag(tag)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selected) EmeraldBadgeText else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = label,
                 onValueChange = { label = it },
                 label = { Text("Account Name (optional)") },
+                placeholder = { Text("e.g. AmarIP, ICC Talk, Office PBX") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -122,8 +203,20 @@ fun AddEditSipAccountSheet(
 
             OutlinedTextField(
                 value = username,
-                onValueChange = { username = it },
+                onValueChange = { raw ->
+                    if (raw.contains("@") || raw.startsWith("sip:", ignoreCase = true) || raw.startsWith("sips:", ignoreCase = true)) {
+                        val parsed = parseSipUriInput(raw)
+                        if (parsed != null && !parsed.username.isNullOrBlank()) {
+                            username = parsed.username
+                            domain = parsed.domain
+                            parsed.port?.let { portText = it.toString() }
+                            return@OutlinedTextField
+                        }
+                    }
+                    username = raw
+                },
                 label = { Text("SIP Username / Extension *") },
+                placeholder = { Text("1001 or sip:1001@server.com") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -133,8 +226,20 @@ fun AddEditSipAccountSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = domain,
-                    onValueChange = { domain = it },
-                    label = { Text("Domain / Server *") },
+                    onValueChange = { raw ->
+                        if (raw.contains("@") || raw.startsWith("sip:", ignoreCase = true) || raw.startsWith("sips:", ignoreCase = true)) {
+                            val parsed = parseSipUriInput(raw)
+                            if (parsed != null) {
+                                parsed.username?.let { if (username.isBlank()) username = it }
+                                domain = parsed.domain
+                                parsed.port?.let { portText = it.toString() }
+                                return@OutlinedTextField
+                            }
+                        }
+                        domain = raw
+                    },
+                    label = { Text("Domain / Server IP *") },
+                    placeholder = { Text("sip.example.com") },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -239,7 +344,8 @@ fun AddEditSipAccountSheet(
                 OutlinedTextField(
                     value = balanceText,
                     onValueChange = { balanceText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Balance (${existingAccount?.currencySymbol ?: defaultCurrency})") },
+                    label = { Text("Balance ($currencySymbol)") },
+                    placeholder = { Text("Auto") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -248,13 +354,29 @@ fun AddEditSipAccountSheet(
                     value = rateText,
                     onValueChange = { rateText = it.filter { ch -> ch.isDigit() || ch == '.' } },
                     label = { Text("Rate / min") },
+                    placeholder = { Text("Auto") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            OutlinedTextField(
+                value = portalUrl,
+                onValueChange = { portalUrl = it },
+                label = { Text("Portal / Billing URL (optional)") },
+                placeholder = { Text(autoDetectedPortal.ifBlank { "Auto-detected from SIP domain" }) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sip_portal_url_input")
+            )
             Text(
-                text = "Balance, call rate & Recent CDR auto-sync directly using your domain, username & password.",
+                text = if (portalUrl.isNotBlank() || autoDetectedPortal.isNotBlank()) {
+                    "Auto-sync source: ${normalizePortalUrl(portalUrl).ifBlank { autoDetectedPortal }}"
+                } else {
+                    "Leave Balance, Rate & Portal blank to auto-detect from any VoIP provider portal."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -286,10 +408,10 @@ fun AddEditSipAccountSheet(
                         transport,
                         codec,
                         balanceText.toDoubleOrNull() ?: 0.0,
-                        rateText.toDoubleOrNull() ?: 0.30,
-                        existingAccount?.currencySymbol ?: defaultCurrency,
+                        rateText.toDoubleOrNull() ?: 0.0,
+                        currencySymbol,
                         setActive,
-                        ""
+                        normalizePortalUrl(portalUrl)
                     )
                 },
                 enabled = canSave,
