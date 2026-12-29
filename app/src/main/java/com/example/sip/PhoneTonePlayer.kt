@@ -188,7 +188,7 @@ class PhoneTonePlayer(private val context: Context? = null) {
             if (!isIncomingRinging || sessionId != ringSessionId || isRingCallCancelled(normId)) return
             runCatching {
                 val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                ringWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialSip:RingtoneWake")?.apply {
+                ringWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NxtSip:RingtoneWake")?.apply {
                     setReferenceCounted(false)
                     acquire(45_000L)
                 }

@@ -202,8 +202,8 @@ class SipEngine {
             val ptime = ptimeMs.coerceIn(10, 40)
             return buildString {
                 append("v=0\r\n")
-                append("o=DialLink $sessionId $sessionId IN IP4 $localIp\r\n")
-                append("s=DialLink SIP Call\r\n")
+                append("o=NxtSip $sessionId $sessionId IN IP4 $localIp\r\n")
+                append("s=NxtSip SIP Call\r\n")
                 append("c=IN IP4 $localIp\r\n")
                 append("t=0 0\r\n")
                 append("m=audio $localRtpPort RTP/AVP ${chosenCodec.payloadType} 101\r\n")
@@ -1194,7 +1194,7 @@ class SipEngine {
                     append("To: <sip:$domain>\r\n")
                     append("Call-ID: $callId\r\n")
                     append("CSeq: 1 OPTIONS\r\n")
-                    append("User-Agent: DialLink/1.3\r\n")
+                    append("User-Agent: NxtSip/1.3\r\n")
                     append("Content-Length: 0\r\n\r\n")
                 }
                 sendRaw(request, remote, account.port, tr)
@@ -1258,7 +1258,7 @@ class SipEngine {
                     append("To: <sip:$domain>\r\n")
                     append("Call-ID: $callId\r\n")
                     append("CSeq: 1 OPTIONS\r\n")
-                    append("User-Agent: DialLink/1.3\r\n")
+                    append("User-Agent: NxtSip/1.3\r\n")
                     append("Content-Length: 0\r\n\r\n")
                 }
                 val startMs = System.currentTimeMillis()
@@ -1957,7 +1957,7 @@ class SipEngine {
             append("To: <${dialog.toUri}>$toTagPart\r\n")
             append("Call-ID: ${dialog.callId}\r\n")
             append("CSeq: $cseq BYE\r\n")
-            append("User-Agent: DialSip/3.12\r\n")
+            append("User-Agent: NxtSip/3.12\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         runCatching { sendRaw(req, dialog.remoteAddress, dialog.remotePort, dialog.transport) }
@@ -2001,7 +2001,7 @@ class SipEngine {
             append("To: <${dialog.toUri}>$toTagPart\r\n")
             append("Call-ID: ${dialog.callId}\r\n")
             append("CSeq: $cseq ACK\r\n")
-            append("User-Agent: DialSip/3.12\r\n")
+            append("User-Agent: NxtSip/3.12\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         runCatching { sendRaw(ack, dialog.remoteAddress, dialog.remotePort, dialog.transport) }
@@ -2020,7 +2020,7 @@ class SipEngine {
             dialog.lastInviteAuthHeader?.let { (name, value) ->
                 append("$name: $value\r\n")
             }
-            append("User-Agent: DialSip/3.22\r\n")
+            append("User-Agent: NxtSip/3.22\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         runCatching { sendRaw(req, dialog.remoteAddress, dialog.remotePort, dialog.transport) }
@@ -2136,7 +2136,7 @@ class SipEngine {
             append("To: $to\r\n")
             append("Call-ID: $callId\r\n")
             append("CSeq: $cseq\r\n")
-            append("User-Agent: DialLink/1.3\r\n")
+            append("User-Agent: NxtSip/1.3\r\n")
             append("Content-Length: 0\r\n\r\n")
         }
         runCatching { sendRaw(resp, addr, port, activeTransport) }
@@ -2180,7 +2180,7 @@ class SipEngine {
                 append("To: ${invite.toHeader}\r\n")
                 append("Call-ID: ${invite.callId}\r\n")
                 append("CSeq: ${invite.cseqHeader}\r\n")
-                append("User-Agent: DialSip/3.3\r\n")
+                append("User-Agent: NxtSip/3.3\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(trying, invite.remoteAddress, invite.remotePort, invite.transport)
@@ -2196,7 +2196,7 @@ class SipEngine {
                 ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
                 ?.substringBefore("@")
                 ?.substringBefore(";")
-                ?.ifBlank { null } ?: "diallink"
+                ?.ifBlank { null } ?: "nxtsip"
             val trLower = invite.transport.lowercase()
             val cHost = contactHost()
             val cPort = contactPort()
@@ -2210,7 +2210,7 @@ class SipEngine {
                 append("CSeq: ${invite.cseqHeader}\r\n")
                 append("Contact: <sip:$localUser@$cHost:$cPort;transport=$trLower>\r\n")
                 append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-                append("User-Agent: DialSip/3.13\r\n")
+                append("User-Agent: NxtSip/3.13\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
@@ -2231,7 +2231,7 @@ class SipEngine {
                 ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
                 ?.substringBefore("@")
                 ?.substringBefore(";")
-                ?.ifBlank { null } ?: "diallink"
+                ?.ifBlank { null } ?: "nxtsip"
             val trLower = invite.transport.lowercase()
             val cHost = contactHost()
             val cPort = contactPort()
@@ -2249,7 +2249,7 @@ class SipEngine {
                 append("Reason: SIP;cause=182;text=\"Call Waiting\"\r\n")
                 append("DialSip-Call-Status: waiting\r\n")
                 append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-                append("User-Agent: DialSip/3.13\r\n")
+                append("User-Agent: NxtSip/3.13\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(queued182, invite.remoteAddress, invite.remotePort, invite.transport)
@@ -2267,7 +2267,7 @@ class SipEngine {
                 append("Alert-Info: <urn:alert:service:call-waiting>\r\n")
                 append("DialSip-Call-Status: waiting\r\n")
                 append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-                append("User-Agent: DialSip/3.13\r\n")
+                append("User-Agent: NxtSip/3.13\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             sendRaw(ringing180, invite.remoteAddress, invite.remotePort, invite.transport)
@@ -2294,7 +2294,7 @@ class SipEngine {
             ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
             ?.substringBefore("@")
             ?.substringBefore(";")
-            ?.ifBlank { null } ?: "diallink"
+            ?.ifBlank { null } ?: "nxtsip"
         val trLower = invite.transport.lowercase()
         val resp = buildString {
             append("SIP/2.0 200 OK\r\n")
@@ -2306,7 +2306,7 @@ class SipEngine {
             append("CSeq: ${invite.cseqHeader}\r\n")
             append("Contact: <sip:$localUser@${contactHost()}:${contactPort()};transport=$trLower>\r\n")
             append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-            append("User-Agent: DialSip/3.3\r\n")
+            append("User-Agent: NxtSip/3.3\r\n")
             append("Content-Type: application/sdp\r\n")
             append("Content-Length: ${sdp.toByteArray().size}\r\n\r\n")
             append(sdp)
@@ -2357,7 +2357,7 @@ class SipEngine {
                         append("DialSip-Call-Status: switched_off\r\n")
                     }
                 }
-                append("User-Agent: DialSip/1.0.4\r\n")
+                append("User-Agent: NxtSip/1.0.1\r\n")
                 append("Content-Length: 0\r\n\r\n")
             }
             val attempts = if (!retransmit || invite.transport == "TCP") 1 else 3
@@ -2398,7 +2398,7 @@ class SipEngine {
         }
         append("Expires: $expires\r\n")
         append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
-        append("User-Agent: DialSip/3.3\r\n")
+        append("User-Agent: NxtSip/3.3\r\n")
         if (authHeaderName != null && authHeaderValue != null) {
             append("$authHeaderName: $authHeaderValue\r\n")
         }
@@ -2429,7 +2429,7 @@ class SipEngine {
         append("Contact: <sip:$user@${contactHost()}:${contactPort()};transport=$trLower>\r\n")
         append("Allow: INVITE, ACK, CANCEL, OPTIONS, BYE, INFO\r\n")
         append("Supported: replaces\r\n")
-        append("User-Agent: DialSip/3.12\r\n")
+        append("User-Agent: NxtSip/3.12\r\n")
         if (authHeaderName != null && authHeaderValue != null) {
             append("$authHeaderName: $authHeaderValue\r\n")
         }
@@ -2450,8 +2450,8 @@ class SipEngine {
         val ptime = ptimeMs?.coerceIn(10, 40) ?: if (lowBandwidthMode) 40 else 20
         return buildString {
             append("v=0\r\n")
-            append("o=DialLink $sessionId $sessionId IN IP4 $localIp\r\n")
-            append("s=DialLink SIP Call\r\n")
+            append("o=NxtSip $sessionId $sessionId IN IP4 $localIp\r\n")
+            append("s=NxtSip SIP Call\r\n")
             append("c=IN IP4 $localIp\r\n")
             append("t=0 0\r\n")
             append("m=audio $localRtpPort RTP/AVP $payloadOrder\r\n")

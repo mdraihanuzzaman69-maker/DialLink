@@ -10,7 +10,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
 /**
- * Keeps Dial Sip registered and reachable even when the app is swiped away, killed by OEM memory
+ * Keeps NxtSip registered and reachable even when the app is swiped away, killed by OEM memory
  * savers, sleeping in Android Doze mode, or after a device reboot / app update.
  * Uses only normal install-time permissions and policy-compliant Doze-safe alarms.
  */
@@ -143,7 +143,7 @@ class SipKeepAliveReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val wakeLock = runCatching {
-            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "DialSip:ReceiverTick")?.apply {
+            pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "NxtSip:ReceiverTick")?.apply {
                 setReferenceCounted(false)
                 acquire(12_000L)
             }

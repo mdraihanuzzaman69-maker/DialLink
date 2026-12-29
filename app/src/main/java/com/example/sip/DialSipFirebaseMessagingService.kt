@@ -7,7 +7,7 @@ import com.google.firebase.messaging.RemoteMessage
 
 /**
  * Receives high-priority data-only FCM messages from the SIP Push Proxy so incoming calls wake
- * Dial Sip even when the OS stopped background processes or Doze is active.
+ * NxtSip even when the OS stopped background processes or Doze is active.
  */
 class DialSipFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -51,7 +51,7 @@ class DialSipFirebaseMessagingService : FirebaseMessagingService() {
     private fun acquireBriefWakeLock() {
         runCatching {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialSip:FcmCallWake").apply {
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NxtSip:FcmCallWake").apply {
                 setReferenceCounted(false)
                 acquire(15_000L)
             }

@@ -476,7 +476,7 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
                 ""
             }
             val carrier = log.accountLabel.ifBlank {
-                if (log.callTypeEnum == CallTransportType.SIM) "SIM" else "Dial Sip"
+                if (log.callTypeEnum == CallTransportType.SIM) "SIM" else "NxtSip"
             }
             val locationPrefix = if (isSpam) "Suspected spam" else if (!isSaved) "Mobile" else dirText
             logHeaders.add(formatDateGroupLabel(log.timestamp, todayStart, yesterdayStart))

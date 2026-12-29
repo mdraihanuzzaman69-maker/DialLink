@@ -168,7 +168,7 @@ fun IncomingCallScreen(
             else -> inferCountryLabel(rawNumber)
         }
     }
-    val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
+    val viaLabel = callState.accountLabel.ifBlank { "NxtSip" }
 
     val primaryTextColor = if (effectiveDark) Color.White else Color(0xFF1B1C1B)
     val secondaryTextColor = if (effectiveDark) Color.White.copy(alpha = 0.80f) else Color(0xFF2E302E)

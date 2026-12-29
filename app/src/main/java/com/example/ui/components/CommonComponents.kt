@@ -164,13 +164,13 @@ fun DialLinkTopHeader(
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_diallink_emblem),
-                    contentDescription = "Dial Sip logo",
+                    contentDescription = "NxtSip logo",
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(16.dp)
                 )
             }
             Text(
-                text = "Dial Sip",
+                text = "NxtSip",
                 fontFamily = PlusJakartaSansFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 19.sp,

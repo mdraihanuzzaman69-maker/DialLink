@@ -25,7 +25,7 @@ class AppUpdateCheckerTest {
               "minSupportedVersionCode": $futureCode,
               "forceUpdate": true,
               "message": "New update ready!",
-              "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v9.9.9.apk"
+              "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v9.9.9.apk"
             }
         """.trimIndent()
 
@@ -37,7 +37,7 @@ class AppUpdateCheckerTest {
         assertTrue(info.isUpdateAvailable)
         assertTrue(info.isMandatory)
         assertEquals(
-            "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v9.9.9.apk",
+            "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v9.9.9.apk",
             info.downloadUrl
         )
     }
@@ -63,16 +63,16 @@ class AppUpdateCheckerTest {
         val releaseJson = """
             {
               "tag_name": "latest",
-              "name": "Dial Sip v1.0.3 • 15.20 MB",
+              "name": "NxtSip v1.0.3 • 15.20 MB",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/checksums.txt"
+                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/checksums.txt"
                 },
                 {
-                  "name": "DialSip-v1.0.3.apk",
-                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.3.apk"
+                  "name": "NxtSip-v1.0.3.apk",
+                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.3.apk"
                 }
               ]
             }
@@ -80,7 +80,7 @@ class AppUpdateCheckerTest {
 
         val apkUrl = AppUpdateChecker.resolveDirectApkUrlFromReleaseJson(releaseJson)
         assertEquals(
-            "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.3.apk",
+            "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.3.apk",
             apkUrl
         )
     }
@@ -90,13 +90,13 @@ class AppUpdateCheckerTest {
         val releaseJson = """
             {
               "tag_name": "latest",
-              "name": "Dial Sip v1.0.4 • 14.88 MB",
+              "name": "NxtSip v1.0.4 • 14.88 MB",
               "draft": false,
-              "body": "Download **Dial Sip v1.0.4** below.\n- Fixed bugs",
+              "body": "Download **NxtSip v1.0.4** below.\n- Fixed bugs",
               "assets": [
                 {
-                  "name": "DialSip-v1.0.4.apk",
-                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.4.apk"
+                  "name": "NxtSip-v1.0.4.apk",
+                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.4.apk"
                 }
               ]
             }
@@ -111,7 +111,7 @@ class AppUpdateCheckerTest {
         assertEquals("1.0.4", info!!.latestVersionName)
         assertTrue(info.latestVersionCode > 101)
         assertTrue(info.isDirectApkUrl)
-        assertTrue(info.downloadUrl.endsWith("DialSip-v1.0.4.apk"))
+        assertTrue(info.downloadUrl.endsWith("NxtSip-v1.0.4.apk"))
     }
 
     @Test
@@ -119,12 +119,12 @@ class AppUpdateCheckerTest {
         val releaseJson = """
             {
               "tag_name": "latest",
-              "name": "Dial Sip v1.0.1 • 14.88 MB",
+              "name": "NxtSip v1.0.1 • 14.88 MB",
               "draft": false,
               "assets": [
                 {
-                  "name": "DialSip-v1.0.1.apk",
-                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.1.apk"
+                  "name": "NxtSip-v1.0.1.apk",
+                  "browser_download_url": "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.1.apk"
                 }
               ]
             }
@@ -156,16 +156,16 @@ class AppUpdateCheckerTest {
             minSupportedVersionCode = 103,
             forceUpdate = true,
             message = "v1.0.3 ready",
-            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.3.apk"
+            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.3.apk"
         )
         val v104 = v103.copy(
             latestVersionCode = 104,
             latestVersionName = "1.0.4",
             minSupportedVersionCode = 104,
-            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.4.apk"
+            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.4.apk"
         )
         val v104Rebuilt = v104.copy(
-            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/DialSip-v1.0.4-hotfix.apk"
+            downloadUrl = "https://github.com/mdraihanuzzaman69-maker/NxtSip/releases/download/latest/NxtSip-v1.0.4-hotfix.apk"
         )
 
         assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v103))

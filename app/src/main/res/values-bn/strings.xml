@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Dial Sip</string>
+    <string name="app_name">NxtSip</string>
 
     <!-- Navigation -->
     <string name="nav_recents">হোম</string>
@@ -75,7 +75,7 @@
     <string name="action_top_up">টপ আপ</string>
     <string name="action_register">রেজিস্টার</string>
     <string name="action_ping">পিং</string>
-    <string name="cd_brand_logo">Dial Sip লোগো</string>
+    <string name="cd_brand_logo">NxtSip লোগো</string>
     <string name="cd_call_analytics">কল বিশ্লেষণ</string>
     <string name="cd_theme_toggle">থিম পরিবর্তন</string>
     <string name="cd_balance_pill">প্রোফাইল ও SIP অ্যাকাউন্ট খুলুন</string>
@@ -106,7 +106,7 @@
     <string name="settings_accounts">অ্যাকাউন্টস</string>
     <string name="settings_calling_account">কলিং অ্যাকাউন্ট</string>
     <string name="settings_background_setup">ব্যাকগ্রাউন্ড সেটআপ</string>
-    <string name="settings_about_app">Dial Sip সম্পর্কে</string>
+    <string name="settings_about_app">NxtSip সম্পর্কে</string>
     <string name="settings_privacy_policy">গোপনীয়তা নীতি</string>
     <string name="settings_app_version">অ্যাপ ভার্সন</string>
     <string name="settings_check_update">আপডেট চেক</string>

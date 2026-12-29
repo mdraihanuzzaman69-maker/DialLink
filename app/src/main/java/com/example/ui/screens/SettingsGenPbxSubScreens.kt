@@ -880,7 +880,7 @@ internal fun BackgroundSetupSubScreen(
 
         item {
             Text(
-                text = "If Dial Sip ever goes offline, tap Registration Status in Settings to reconnect.",
+                text = "If NxtSip ever goes offline, tap Registration Status in Settings to reconnect.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -989,7 +989,7 @@ internal fun AboutAppSubScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Dial Sip", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("NxtSip", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Spacer(Modifier.height(4.dp))
                     Text("Reliable SIP & Carrier Calling, Anywhere", fontSize = 13.sp, color = Color.White.copy(alpha = 0.85f))
                     Spacer(Modifier.height(10.dp))
@@ -1014,7 +1014,7 @@ internal fun AboutAppSubScreen(
             Spacer(Modifier.height(6.dp))
             SettingsCardBlock {
                 Text(
-                    text = "Dial Sip is a lightweight, fast SIP calling app that connects your extensions directly to your VoIP provider for clear, reliable voice calls.",
+                    text = "NxtSip is a lightweight, fast SIP calling app that connects your extensions directly to your VoIP provider for clear, reliable voice calls.",
                     fontSize = 13.5.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     lineHeight = 20.sp,
@@ -1063,7 +1063,7 @@ internal fun AboutAppSubScreen(
             SettingsSectionLabel("APPLICATION INFORMATION")
             Spacer(Modifier.height(6.dp))
             SettingsCardBlock {
-                AboutInfoRow("Application Name", "Dial Sip")
+                AboutInfoRow("Application Name", "NxtSip")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 AboutInfoRow("Version", BuildConfig.VERSION_NAME)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))

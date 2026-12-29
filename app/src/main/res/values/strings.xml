@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Dial Sip</string>
+    <string name="app_name">NxtSip</string>
 
     <!-- Navigation -->
     <string name="nav_recents">Home</string>
@@ -24,7 +24,7 @@
 
     <!-- Contacts -->
     <string name="search_contacts_hint">Search contacts</string>
-    <string name="contacts_favorite_note">Tap the star beside a name to add/remove a favorite in Dial Sip — phone contacts stay unchanged.</string>
+    <string name="contacts_favorite_note">Tap the star beside a name to add/remove a favorite in NxtSip — phone contacts stay unchanged.</string>
     <string name="contacts_permission_title">Import phone contacts</string>
     <string name="contacts_permission_desc">Allow contacts access to view your phone book with one-tap SIP calling and local favorites.</string>
     <string name="action_allow_contacts">Allow Access</string>
@@ -75,7 +75,7 @@
     <string name="action_top_up">Top Up</string>
     <string name="action_register">Register</string>
     <string name="action_ping">Ping</string>
-    <string name="cd_brand_logo">Dial Sip logo</string>
+    <string name="cd_brand_logo">NxtSip logo</string>
     <string name="cd_call_analytics">Call analytics</string>
     <string name="cd_theme_toggle">Switch theme accent</string>
     <string name="cd_balance_pill">Open profile and SIP accounts</string>
@@ -106,7 +106,7 @@
     <string name="settings_accounts">Accounts</string>
     <string name="settings_calling_account">Calling account</string>
     <string name="settings_background_setup">Background setup</string>
-    <string name="settings_about_app">About Dial Sip</string>
+    <string name="settings_about_app">About NxtSip</string>
     <string name="settings_privacy_policy">Privacy Policy</string>
     <string name="settings_app_version">App Version</string>
     <string name="settings_check_update">Check for update</string>

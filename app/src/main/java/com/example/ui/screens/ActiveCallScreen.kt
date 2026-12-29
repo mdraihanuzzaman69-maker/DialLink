@@ -128,7 +128,7 @@ fun ActiveCallScreen(
     val isEnding = callState.phase == CallPhase.ENDING
     val isWaiting = callState.phase == CallPhase.CONNECTING || callState.phase == CallPhase.RINGING
     val isLiveAudio = callState.phase == CallPhase.CONNECTED && !callState.isOnHold && !callState.isMuted
-    val viaLabel = callState.accountLabel.ifBlank { "Dial Sip" }
+    val viaLabel = callState.accountLabel.ifBlank { "NxtSip" }
     val statusColor = when {
         callState.phase == CallPhase.FAILED || isEnding -> if (isDark) Color(0xFFF2B8B5) else GoogleEndCallRed
         callState.isOnHold -> HoldAmber

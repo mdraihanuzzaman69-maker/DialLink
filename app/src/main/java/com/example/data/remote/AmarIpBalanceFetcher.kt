@@ -27,7 +27,7 @@ sealed class BalanceSyncResult {
  * Fast HTTPS balance fetcher for any SIP provider web portal (supports standard PHP/HTML forms,
  * Laravel CSRF tokens, and common MagnusBilling/VoIP panel endpoints).
  * When the portal uses JavaScript/SPA rendering or session cookies that OkHttp cannot execute,
- * returns [BalanceSyncResult.NeedsWebEngine] so Dial Sip seamlessly finishes syncing via Chromium WebView.
+ * returns [BalanceSyncResult.NeedsWebEngine] so NxtSip seamlessly finishes syncing via Chromium WebView.
  */
 class AmarIpBalanceFetcher {
     private fun createClient(): OkHttpClient {
@@ -82,7 +82,7 @@ class AmarIpBalanceFetcher {
 
             runCatching {
                 val client = createClient()
-                val userAgent = "Mozilla/5.0 (Linux; Android 14; DialSip) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                val userAgent = "Mozilla/5.0 (Linux; Android 14; NxtSip) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
 
                 val loginCandidates = buildList {
                     add(baseUrl)

@@ -1,4 +1,4 @@
-name: Build Dial Sip APK
+name: Build NxtSip APK
 
 on:
   push:
@@ -119,7 +119,8 @@ jobs:
                   pass
 
           rel_info = os.environ.get("RELEASE_TAG_INFO", "")
-          rel_matches = re.findall(r'v?(\d+\.\d+\.\d+)', rel_info)
+          # Only match NxtSip releases so rebranding resets cleanly to 1.0.1, then auto-bumps on future updates
+          rel_matches = re.findall(r'NxtSip[- ]v?(\d+\.\d+\.\d+)', rel_info, flags=re.IGNORECASE)
           rel_name = max(rel_matches, key=ver_to_tuple) if rel_matches else ""
           rel_code = ver_to_code(rel_name) if rel_name else 0
 
@@ -129,6 +130,10 @@ jobs:
           if gradle_code > highest_remote_code:
               new_code = gradle_code
               new_name = gradle_name
+          elif gradle_code == 101 and json_code == 101 and not rel_name:
+              # Clean initial NxtSip v1.0.1 release
+              new_code = 101
+              new_name = "1.0.1"
           else:
               base_code = max(gradle_code, highest_remote_code)
               base_name = highest_remote_name if (highest_remote_code >= gradle_code and highest_remote_name) else gradle_name
@@ -140,7 +145,7 @@ jobs:
           with open(gradle_path, "w", encoding="utf-8") as f:
               f.write(updated)
 
-          apk_file = f"DialSip-v{new_name}.apk"
+          apk_file = f"NxtSip-v{new_name}.apk"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"code={new_code}\n")
               out.write(f"name={new_name}\n")
@@ -197,7 +202,7 @@ jobs:
           echo "mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
           echo "Exact APK size: ${SIZE_MB} MB (${BYTES} bytes)"
           {
-            echo "### Dial Sip v${{ steps.appver.outputs.name }}"
+            echo "### NxtSip v${{ steps.appver.outputs.name }}"
             echo "- **APK file:** \`$APK\`"
             echo "- **Exact APK size:** **${SIZE_MB} MB** (\`${BYTES}\` bytes)"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -205,7 +210,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DialSip-v${{ steps.appver.outputs.name }}-APK
+          name: NxtSip-v${{ steps.appver.outputs.name }}-APK
           path: ${{ steps.appver.outputs.apk }}
           if-no-files-found: error
 
@@ -227,9 +232,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Dial Sip v${{ steps.appver.outputs.name }} • ${{ steps.apkinfo.outputs.mb }} MB
+          name: NxtSip v${{ steps.appver.outputs.name }} • ${{ steps.apkinfo.outputs.mb }} MB
           body: |
-            Download **Dial Sip v${{ steps.appver.outputs.name }}** (`${{ steps.appver.outputs.apk }}`) below and install directly on your Android phone.
+            Download **NxtSip v${{ steps.appver.outputs.name }}** (`${{ steps.appver.outputs.apk }}`) below and install directly on your Android phone.
 
             - **Exact APK Size:** **${{ steps.apkinfo.outputs.mb }} MB** (`${{ steps.apkinfo.outputs.bytes }}` bytes)
           files: ${{ steps.appver.outputs.apk }}
@@ -261,7 +266,7 @@ jobs:
               "latestVersionName": ver_name,
               "minSupportedVersionCode": ver_code,
               "forceUpdate": True,
-              "message": f"Dial Sip v{ver_name} ({apk_mb} MB) is ready! Tap Update Now to download directly via Chrome.",
+              "message": f"NxtSip v{ver_name} ({apk_mb} MB) is ready! Tap Update Now to download directly via Chrome.",
               "downloadUrl": f"https://github.com/{repo}/releases/download/latest/{apk_file}",
           }
           with open("version.json", "w", encoding="utf-8") as f:

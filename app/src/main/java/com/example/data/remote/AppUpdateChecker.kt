@@ -41,9 +41,10 @@ sealed class UpdateCheckResult {
  * a new release goes live.
  */
 object AppUpdateChecker {
-    private const val REPO_SLUG = "mdraihanuzzaman69-maker/DialLink"
-    const val DEFAULT_RELEASE_URL = "https://github.com/$REPO_SLUG/releases/latest"
-    private const val RELEASE_API_URL = "https://api.github.com/repos/$REPO_SLUG/releases/latest"
+    private const val PRIMARY_REPO_SLUG = "mdraihanuzzaman69-maker/NxtSip"
+    private const val LEGACY_REPO_SLUG = "mdraihanuzzaman69-maker/DialLink"
+    private val REPO_SLUGS = listOf(PRIMARY_REPO_SLUG, LEGACY_REPO_SLUG)
+    const val DEFAULT_RELEASE_URL = "https://github.com/$PRIMARY_REPO_SLUG/releases/latest"
     const val CHROME_PACKAGE = "com.android.chrome"
 
     private const val PREFS_NAME = "diallink_update_prefs"
@@ -52,8 +53,10 @@ object AppUpdateChecker {
     private const val RELEASE_API_MIN_INTERVAL_MS = 2 * 60_000L
 
     private val CANDIDATE_URLS = listOf(
-        "https://raw.githubusercontent.com/$REPO_SLUG/main/version.json",
-        "https://raw.githubusercontent.com/$REPO_SLUG/master/version.json"
+        "https://raw.githubusercontent.com/$PRIMARY_REPO_SLUG/main/version.json",
+        "https://raw.githubusercontent.com/$PRIMARY_REPO_SLUG/master/version.json",
+        "https://raw.githubusercontent.com/$LEGACY_REPO_SLUG/main/version.json",
+        "https://raw.githubusercontent.com/$LEGACY_REPO_SLUG/master/version.json"
     )
 
     private val VERSION_NAME_REGEX = Regex("""v?(\d+(?:\.\d+){1,3})""", RegexOption.IGNORE_CASE)
@@ -151,20 +154,25 @@ object AppUpdateChecker {
             return null
         }
         lastReleaseApiCheckMs = now
-        return runCatching {
-            val request = Request.Builder()
-                .url("$RELEASE_API_URL?t=$now")
-                .header("Accept", "application/vnd.github+json")
-                .header("Cache-Control", "no-cache, no-store, max-age=0")
-                .header("Pragma", "no-cache")
-                .get()
-                .build()
+        for (slug in REPO_SLUGS) {
+            val apiUrl = "https://api.github.com/repos/$slug/releases/latest?t=$now"
+            val body = runCatching {
+                val request = Request.Builder()
+                    .url(apiUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Cache-Control", "no-cache, no-store, max-age=0")
+                    .header("Pragma", "no-cache")
+                    .get()
+                    .build()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                response.body?.string()?.takeIf { it.isNotBlank() }
-            }
-        }.getOrNull()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    response.body?.string()?.takeIf { it.isNotBlank() }
+                }
+            }.getOrNull()
+            if (body != null) return body
+        }
+        return null
     }
 
     internal fun isDirectApkUrl(url: String): Boolean {
@@ -187,9 +195,9 @@ object AppUpdateChecker {
             val force = obj.optBoolean("forceUpdate", false)
             val message = obj.optString(
                 "message",
-                "A new version of Dial Sip is available with bug fixes and improvements."
+                "A new version of NxtSip is available with bug fixes and improvements."
             ).ifBlank {
-                "A new version of Dial Sip is available with bug fixes and improvements."
+                "A new version of NxtSip is available with bug fixes and improvements."
             }
             val rawUrl = obj.optString("downloadUrl", DEFAULT_RELEASE_URL).trim()
             val safeUrl = sanitizeDownloadUrl(rawUrl)
@@ -255,7 +263,7 @@ object AppUpdateChecker {
                 .filter { it.isNotBlank() }
                 .take(2)
                 .joinToString(" ")
-                .ifBlank { "Dial Sip v$remoteVersionName is ready! Tap Update Now to download directly via Chrome." }
+                .ifBlank { "NxtSip v$remoteVersionName is ready! Tap Update Now to download directly via Chrome." }
 
             AppUpdateInfo(
                 latestVersionCode = derivedCode,
@@ -382,7 +390,7 @@ object AppUpdateChecker {
         }
         editor.apply()
         return if (previous in 1 until current) {
-            "Updated to Dial Sip v${BuildConfig.VERSION_NAME}"
+            "Updated to NxtSip v${BuildConfig.VERSION_NAME}"
         } else {
             null
         }

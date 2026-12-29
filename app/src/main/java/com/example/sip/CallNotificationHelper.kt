@@ -224,7 +224,7 @@ class CallNotificationHelper(private val context: Context) {
                 "Background processing",
                 NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Keeps Dial Sip connected so you receive incoming SIP calls in background"
+                description = "Keeps NxtSip connected so you receive incoming SIP calls in background"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
@@ -235,7 +235,7 @@ class CallNotificationHelper(private val context: Context) {
                 "App updates",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts when a new Dial Sip version is available"
+                description = "Alerts when a new NxtSip version is available"
                 enableVibration(true)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -376,7 +376,7 @@ class CallNotificationHelper(private val context: Context) {
     fun buildServiceNotification(statusText: String): Notification {
         return NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Dial Sip")
+            .setContentTitle("NxtSip")
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)
@@ -429,7 +429,7 @@ class CallNotificationHelper(private val context: Context) {
     fun showIncomingCallNotification(
         callerName: String,
         callerNumber: String,
-        accountLabel: String = "Dial Sip",
+        accountLabel: String = "NxtSip",
         headsUpWithRingtone: Boolean = true,
         isLikelySpam: Boolean = false,
         attachFullScreenIntent: Boolean = false,
@@ -443,7 +443,7 @@ class CallNotificationHelper(private val context: Context) {
             activeIncomingCallId = normCallId
             postToken = ++incomingNotifyToken
         }
-        val via = accountLabel.ifBlank { "Dial Sip" }
+        val via = accountLabel.ifBlank { "NxtSip" }
         val baseTitle = callerName.ifBlank { callerNumber }
         val displayTitle = if (isLikelySpam) "Suspected spam • $baseTitle" else baseTitle
         val subtitle = when {
@@ -543,7 +543,7 @@ class CallNotificationHelper(private val context: Context) {
     fun replaceWithSilentFullScreenNotification(
         callerName: String,
         callerNumber: String,
-        accountLabel: String = "Dial Sip",
+        accountLabel: String = "NxtSip",
         isLikelySpam: Boolean = false,
         callId: String? = null
     ) {
@@ -761,7 +761,7 @@ class CallNotificationHelper(private val context: Context) {
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Missed call reminder")
-            .setContentText("You have $label waiting in Dial Sip")
+            .setContentText("You have $label waiting in NxtSip")
             .setNumber(missedCount)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
@@ -954,9 +954,9 @@ class CallNotificationHelper(private val context: Context) {
         )
         val openAppIntent = activityPendingIntent(requestCode = 40)
         val title = if (isMandatory) {
-            "Dial Sip Update Required (v$versionName)"
+            "NxtSip Update Required (v$versionName)"
         } else {
-            "Dial Sip Update Available (v$versionName)"
+            "NxtSip Update Available (v$versionName)"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES_ID)
             .setSmallIcon(R.mipmap.ic_launcher)

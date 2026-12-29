@@ -1,4 +1,4 @@
-# Dial Sip — Firebase FCM & SIP Push Proxy Setup (amarip.net)
+# NxtSip — Firebase FCM & SIP Push Proxy Setup (amarip.net)
 
 This folder lets you receive incoming SIP calls reliably like Brilliant Connect—even when Android background usage is OFF or the phone is in deep Doze.
 
@@ -11,7 +11,7 @@ This folder lets you receive incoming SIP calls reliably like Brilliant Connect�
    ```
    app/google-services.json
    ```
-4. Rebuild the Dial Sip APK so Firebase initializes automatically.
+4. Rebuild the NxtSip APK so Firebase initializes automatically.
 5. In Firebase Console → **Project Settings → Service accounts → Generate new private key**, download the Service Account JSON and copy it securely to your VPS at:
    ```
    push-proxy/secrets/firebase-service-account.json
@@ -24,7 +24,7 @@ This folder lets you receive incoming SIP calls reliably like Brilliant Connect�
 3. Edit `kamailio.cfg`:
    - Replace `YOUR_PUBLIC_IP` with your VPS public IP.
    - Replace `INTERNAL_WAKE_SECRET` with the same value from `.env`.
-4. Put **HTTPS** (e.g. Caddy or Nginx with Let's Encrypt) in front of `http://127.0.0.1:8088` so Dial Sip posts tokens over `https://push.yourdomain.com/register-push`.
+4. Put **HTTPS** (e.g. Caddy or Nginx with Let's Encrypt) in front of `http://127.0.0.1:8088` so NxtSip posts tokens over `https://push.yourdomain.com/register-push`.
 5. Open firewall ports `5060/udp`, `5060/tcp`, and `443/tcp` (keep `8088` bound to `127.0.0.1`).
 6. Start the stack:
    ```bash
@@ -35,8 +35,8 @@ This folder lets you receive incoming SIP calls reliably like Brilliant Connect�
    curl http://127.0.0.1:8088/health
    ```
 
-## 3. Configure Dial Sip App
-1. Open **Dial Sip → Settings → VoIP & Codec**.
+## 3. Configure NxtSip App
+1. Open **NxtSip → Settings → VoIP & Codec**.
 2. Under **FCM Push Notifications**:
    - Turn on **Wake calls via FCM**.
    - Enter your HTTPS **Push Proxy URL** (e.g., `https://push.yourdomain.com`).
@@ -47,6 +47,6 @@ This folder lets you receive incoming SIP calls reliably like Brilliant Connect�
 ## How Incoming Call Wake Works
 1. Caller dials your `amarip.net` number → `amarip.net` sends `INVITE` to your VPS Kamailio proxy.
 2. Kamailio sends `POST /wake-call` to the local FCM bridge, which fires a **`priority: "high"` data-only FCM message** (`type: "incoming_call"`).
-3. Android wakes Dial Sip immediately, shows the high-priority `CallStyle` incoming call notification (with `fullScreenIntent` when locked), and forces a fresh SIP `REGISTER`.
+3. Android wakes NxtSip immediately, shows the high-priority `CallStyle` incoming call notification (with `fullScreenIntent` when locked), and forces a fresh SIP `REGISTER`.
 4. Kamailio detects the re-`REGISTER` via `ts_append("location", "$tu")` and forwards the queued `INVITE` directly to the woken phone so audio/ringing connects immediately.
 5. If the caller hangs up first, Kamailio triggers `POST /cancel-call` (`type: "call_cancel"`) so the phone stops ringing instantaneously.

@@ -160,7 +160,7 @@ class DialLinkRepository(private val dao: DialLinkDao) {
 
     /**
      * Reads contacts strictly read-only from the device phone book.
-     * Local favorites in DialLink never modify device contacts.
+     * Local favorites in NxtSip never modify device contacts.
      */
     suspend fun syncDeviceContacts(context: Context): Int = withContext(Dispatchers.IO) {
         val projection = arrayOf(

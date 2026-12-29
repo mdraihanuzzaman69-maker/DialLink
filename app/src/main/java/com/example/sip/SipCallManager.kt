@@ -1642,7 +1642,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             notificationHelper.showIncomingCallNotification(
                 callerName = resolvedName,
                 callerNumber = invite.callerNumber,
-                accountLabel = account.label.ifBlank { "Dial Sip" },
+                accountLabel = account.label.ifBlank { "NxtSip" },
                 headsUpWithRingtone = postOnHighChannel,
                 isLikelySpam = isLikelySpam,
                 attachFullScreenIntent = attachFullScreen,
@@ -1824,7 +1824,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             val contact = if (callerNumber.isNotBlank()) repository.findContactByNumber(callerNumber) else null
             val resolvedName = contact?.name?.takeIf { it.isNotBlank() }
                 ?: callerName.ifBlank { cleanNumber }
-            val viaLabel = accountLabel.ifBlank { registeredAccount?.label?.ifBlank { "Dial Sip" } ?: "Dial Sip" }
+            val viaLabel = accountLabel.ifBlank { registeredAccount?.label?.ifBlank { "NxtSip" } ?: "NxtSip" }
 
             val wakeCallId = callId.ifBlank { "fcm_${System.currentTimeMillis()}" }
             activePushWakeCallId = wakeCallId
@@ -2001,7 +2001,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             notificationHelper.replaceWithSilentFullScreenNotification(
                 callerName = curr.displayName.ifBlank { curr.phoneNumber },
                 callerNumber = curr.phoneNumber,
-                accountLabel = curr.accountLabel.ifBlank { "Dial Sip" },
+                accountLabel = curr.accountLabel.ifBlank { "NxtSip" },
                 isLikelySpam = curr.isLikelySpam,
                 callId = targetCallId
             )
@@ -2030,7 +2030,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
                         PowerManager.ACQUIRE_CAUSES_WAKEUP or
                         PowerManager.ON_AFTER_RELEASE,
-                    "DialLink:IncomingCallWake"
+                    "NxtSip:IncomingCallWake"
                 )
                 wl?.acquire(15_000L)
             }
@@ -2375,7 +2375,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                 hasCallWaiting = true,
                 waitingCallerName = resolvedName,
                 waitingCallerNumber = invite.callerNumber,
-                waitingAccountLabel = account.label.ifBlank { "Dial Sip" },
+                waitingAccountLabel = account.label.ifBlank { "NxtSip" },
                 waitingIsLikelySpam = isLikelySpam
             )
         }

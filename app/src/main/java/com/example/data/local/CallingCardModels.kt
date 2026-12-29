@@ -25,7 +25,7 @@ val CallingCardThemes: List<CallingCardTheme> = listOf(
 
 /**
  * Custom full-screen Calling Card style attached to either a contact phone number
- * or the user's own Dial Sip identity ("me").
+ * or the user's own NxtSip identity ("me").
  */
 data class CallingCard(
     val key: String,

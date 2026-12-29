@@ -82,7 +82,7 @@ object SimCallHelper {
     }
 
     /**
-     * Places a real carrier SIM call directly inside Android Telecom (routed into Dial Sip's
+     * Places a real carrier SIM call directly inside Android Telecom (routed into NxtSip's
      * InCallService when set as Default Phone App). Falls back to ACTION_CALL and then ACTION_DIAL
      * if CALL_PHONE permission is denied or unavailable.
      *

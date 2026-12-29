@@ -95,7 +95,7 @@ fun AppUpdateDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Dial Sip Update Required",
+                    text = "NxtSip Update Required",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
@@ -108,7 +108,7 @@ fun AppUpdateDialog(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
-                        text = "Dial Sip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName}",
+                        text = "NxtSip v${BuildConfig.VERSION_NAME} → v${updateInfo.latestVersionName}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -126,7 +126,7 @@ fun AppUpdateDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Please update Dial Sip to continue using the app.",
+                    text = "Please update NxtSip to continue using the app.",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MissedRed,
                     textAlign = TextAlign.Center

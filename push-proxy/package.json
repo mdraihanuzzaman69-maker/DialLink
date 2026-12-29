@@ -1,8 +1,8 @@
 {
-  "name": "dialsip-fcm-push-proxy",
+  "name": "nxtsip-fcm-push-proxy",
   "version": "1.0.0",
   "private": true,
-  "description": "FCM HTTP v1 push bridge for Dial Sip sitting behind Kamailio in front of amarip.net",
+  "description": "FCM HTTP v1 push bridge for NxtSip sitting behind Kamailio in front of amarip.net",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js"

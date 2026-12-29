@@ -612,7 +612,7 @@ internal fun PermissionsDisplaySubScreen(
             SettingsCardBlock {
                 PermStatusRow(
                     "Default phone app",
-                    if (isDefaultDialer) "Dial Sip is default" else "Tap to set as default",
+                    if (isDefaultDialer) "NxtSip is default" else "Tap to set as default",
                     isDefaultDialer,
                     "Default",
                     true,

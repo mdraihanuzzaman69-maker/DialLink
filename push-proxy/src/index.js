@@ -133,7 +133,7 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// Called by Dial Sip Android app to register / refresh its FCM token
+// Called by NxtSip Android app to register / refresh its FCM token
 app.post('/register-push', requireSecret(PUSH_API_SECRET), (req, res) => {
   const { sipUser, sipDomain, fcmToken, appId, appVersion } = req.body || {};
   const aorKey = normalizeKey(sipUser, sipDomain);
@@ -177,7 +177,7 @@ app.post('/wake-call', requireSecret(INTERNAL_WAKE_SECRET), async (req, res) => 
       call_id: String(callId || '').slice(0, 160),
       caller_number: String(callerNumber || '').slice(0, 64),
       caller_name: String(callerName || '').slice(0, 96),
-      account_label: String(accountLabel || 'Dial Sip').slice(0, 48)
+      account_label: String(accountLabel || 'NxtSip').slice(0, 48)
     },
     25
   );
@@ -206,5 +206,5 @@ app.post('/cancel-call', requireSecret(INTERNAL_WAKE_SECRET), async (req, res) =
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`[DialSip Push Proxy] listening on http://${HOST}:${PORT}`);
+  console.log(`[NxtSip Push Proxy] listening on http://${HOST}:${PORT}`);
 });

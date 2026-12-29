@@ -97,7 +97,7 @@ fun NewContactSheet(
         val cleanPhone = phone.trim()
         if (cleanPhone.isEmpty()) return
 
-        var savedLabel = "Dial Sip"
+        var savedLabel = "NxtSip"
         if (saveToGoogle) {
             GoogleContactsHelper.openSystemInsertContact(
                 context = context,
@@ -189,7 +189,7 @@ fun NewContactSheet(
                             )
                             Text(
                                 text = when {
-                                    !saveToGoogle -> "Dial Sip (local only)"
+                                    !saveToGoogle -> "NxtSip (local only)"
                                     selectedAccount.isNotBlank() -> selectedAccount
                                     else -> "Google Account (Gmail)"
                                 },
@@ -237,7 +237,7 @@ fun NewContactSheet(
                         }
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Filled.Smartphone, null) },
-                            text = { Text("Dial Sip only (device local)") },
+                            text = { Text("NxtSip only (device local)") },
                             trailingIcon = if (!saveToGoogle) {
                                 { Icon(Icons.Filled.Check, null) }
                             } else null,

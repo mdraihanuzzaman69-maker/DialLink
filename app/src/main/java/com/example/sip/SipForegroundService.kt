@@ -189,7 +189,7 @@ class SipForegroundService : Service() {
     private fun pulseWakeLock(timeoutMs: Long): PowerManager.WakeLock? {
         return runCatching {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialSip:HeartbeatPulse")?.apply {
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NxtSip:HeartbeatPulse")?.apply {
                 setReferenceCounted(false)
                 acquire(timeoutMs)
             }
@@ -259,7 +259,7 @@ class SipForegroundService : Service() {
         runCatching {
             if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialLink:SipCallLock")?.apply {
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NxtSip:SipCallLock")?.apply {
                     setReferenceCounted(false)
                 }
             }
@@ -276,7 +276,7 @@ class SipForegroundService : Service() {
                 } else {
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
-                wifiLock = wm?.createWifiLock(lockMode, "DialLink:SipWifiLock")?.apply {
+                wifiLock = wm?.createWifiLock(lockMode, "NxtSip:SipWifiLock")?.apply {
                     setReferenceCounted(false)
                 }
             }

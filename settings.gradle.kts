@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Dial Sip"
+rootProject.name = "NxtSip"
 
 include(":app")

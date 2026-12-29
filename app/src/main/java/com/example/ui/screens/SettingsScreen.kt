@@ -115,7 +115,7 @@ enum class SettingsSubRoute(val title: String) {
     MY_ACCOUNTS("My Accounts"),
     LANGUAGE("Language"),
     BACKGROUND_SETUP("Background setup"),
-    ABOUT_APP("About Dial Sip"),
+    ABOUT_APP("About NxtSip"),
     PRIVACY_POLICY("Privacy Policy"),
     CALLING_ADVANCED("Calling & Advanced"),
     CALLER_ID_SPAM("Caller ID & spam"),

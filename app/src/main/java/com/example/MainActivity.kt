@@ -903,7 +903,7 @@ private fun DialLinkApp(
             ) {
                 Spacer(modifier = Modifier.height(20.dp))
                 Text(
-                    text = "Dial Sip",
+                    text = "NxtSip",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
@@ -1470,7 +1470,7 @@ private fun DialLinkApp(
         AlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
             title = { Text("Clear call history?") },
-            text = { Text("This will remove all saved call records from Dial Sip.") },
+            text = { Text("This will remove all saved call records from NxtSip.") },
             confirmButton = {
                 TextButton(
                     onClick = {

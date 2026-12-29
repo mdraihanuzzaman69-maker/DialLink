@@ -10,9 +10,9 @@ import com.example.sip.CallNotificationHelper
 import com.example.sip.SipCallManager
 
 /**
- * Registers Dial Sip as a full Android Default Phone App (ROLE_DIALER) InCallService
- * so Android Settings -> Default apps -> Phone app lists Dial Sip and routes incoming/outgoing
- * carrier SIM calls seamlessly through Dial Sip's call screens.
+ * Registers NxtSip as a full Android Default Phone App (ROLE_DIALER) InCallService
+ * so Android Settings -> Default apps -> Phone app lists NxtSip and routes incoming/outgoing
+ * carrier SIM calls seamlessly through NxtSip's call screens.
  */
 class DialSipInCallService : InCallService() {
     private var trackedCall: Call? = null
