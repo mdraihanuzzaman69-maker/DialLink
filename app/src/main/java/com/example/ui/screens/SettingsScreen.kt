@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
@@ -81,7 +82,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1343,6 +1346,30 @@ private fun SettingsMainList(
                         }
                     },
                     testTag = "settings_row_check_update"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                val logoContext = LocalContext.current
+                val logoScope = rememberCoroutineScope()
+                GenPbxActionRow(
+                    icon = Icons.Filled.Download,
+                    iconBg = Color(0xFFECEFF4),
+                    iconTint = Color(0xFF4B5565),
+                    title = "Download Logo (JPG)",
+                    subtitle = "Save NxtSip brand logo to Pictures/NxtSip",
+                    onClick = {
+                        logoScope.launch {
+                            com.example.util.LogoDownloadHelper.saveLogoAndToast(logoContext)
+                        }
+                    },
+                    trailingContent = {
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    testTag = "settings_row_download_logo"
                 )
             }
         }

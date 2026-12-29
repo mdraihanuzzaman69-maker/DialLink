@@ -60,9 +60,24 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.example.util.LogoDownloadHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -962,6 +977,22 @@ internal fun AboutAppSubScreen(
         )
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var logoPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var savingLogo by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        logoPreviewBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                context.resources.openRawResource(R.raw.nxtsip_logo).use { input ->
+                    BitmapFactory.decodeStream(input, null, opts)
+                }
+            }.getOrNull()
+        }
+    }
+
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(16.dp),
@@ -979,15 +1010,14 @@ internal fun AboutAppSubScreen(
                         .padding(vertical = 26.dp, horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White,
-                        modifier = Modifier.size(64.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("DIAL", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = GenPbxCobalt)
-                        }
-                    }
+                    Image(
+                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.img_nxtsip_icon),
+                        contentDescription = "NxtSip logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                    )
                     Spacer(Modifier.height(12.dp))
                     Text("NxtSip", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Spacer(Modifier.height(4.dp))
@@ -1003,6 +1033,62 @@ internal fun AboutAppSubScreen(
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsSectionLabel("BRAND LOGO (JPG)")
+            Spacer(Modifier.height(6.dp))
+            SettingsCardBlock {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val bmp = logoPreviewBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "NxtSip brand logo JPG preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(132.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (!savingLogo) {
+                                savingLogo = true
+                                scope.launch {
+                                    LogoDownloadHelper.saveLogoAndToast(context)
+                                    savingLogo = false
+                                }
+                            }
+                        },
+                        enabled = !savingLogo,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = GenPbxCobalt),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("download_logo_jpg_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (savingLogo) "Saving JPG…" else "Download Logo (JPG)",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

@@ -3,7 +3,7 @@
     <item android:drawable="@android:color/black" />
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#121314" />
+            <solid android:color="#0B1425" />
         </shape>
     </item>
     <item

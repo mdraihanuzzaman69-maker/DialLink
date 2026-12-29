@@ -982,15 +982,9 @@ private fun DialLinkApp(
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher_background),
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher_foreground),
+                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.img_nxtsip_icon),
                     contentDescription = stringResource(R.string.cd_brand_logo),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
