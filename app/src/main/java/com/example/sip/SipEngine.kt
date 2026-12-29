@@ -67,7 +67,8 @@ class SipCallException(
 data class SipSdpEndpoint(
     val host: String,
     val port: Int,
-    val codec: SipCodec
+    val codec: SipCodec,
+    val ptimeMs: Int? = null
 )
 
 data class SipCallDialog(
@@ -179,6 +180,113 @@ class SipEngine {
         private val TAG_PARAM_REGEX = Regex("tag=([^;\\s>]+)", RegexOption.IGNORE_CASE)
         private val BRANCH_PARAM_REGEX = Regex("branch=([^;\\s>]+)", RegexOption.IGNORE_CASE)
         private val DIGEST_PARAM_REGEX = Regex("([a-zA-Z]+)=(\"([^\"]*)\"|([^,\\s]+))")
+        private val RTPMAP_CODEC_REGEX = Regex("^a=rtpmap:(\\d+)\\s+(PCMU|PCMA)/8000", RegexOption.IGNORE_CASE)
+
+        internal fun resolveAnswerSdpHost(localIp: String, publicIp: String): String {
+            val cleanLocal = localIp.trim()
+            val cleanPublic = publicIp.trim()
+            return when {
+                cleanLocal.isNotBlank() && cleanLocal != "127.0.0.1" && cleanLocal != "0.0.0.0" -> cleanLocal
+                cleanPublic.isNotBlank() && cleanPublic != "127.0.0.1" && cleanPublic != "0.0.0.0" -> cleanPublic
+                else -> cleanLocal.ifBlank { "127.0.0.1" }
+            }
+        }
+
+        internal fun buildSdpAnswer(
+            localIp: String,
+            localRtpPort: Int,
+            chosenCodec: SipCodec,
+            ptimeMs: Int = 20
+        ): String {
+            val sessionId = (System.currentTimeMillis() / 1000L).toString()
+            val ptime = ptimeMs.coerceIn(10, 40)
+            return buildString {
+                append("v=0\r\n")
+                append("o=DialLink $sessionId $sessionId IN IP4 $localIp\r\n")
+                append("s=DialLink SIP Call\r\n")
+                append("c=IN IP4 $localIp\r\n")
+                append("t=0 0\r\n")
+                append("m=audio $localRtpPort RTP/AVP ${chosenCodec.payloadType} 101\r\n")
+                append("a=rtpmap:${chosenCodec.payloadType} ${chosenCodec.sdpName}/8000\r\n")
+                append("a=rtpmap:101 telephone-event/8000\r\n")
+                append("a=fmtp:101 0-16\r\n")
+                append("a=ptime:$ptime\r\n")
+                append("a=sendrecv\r\n")
+            }
+        }
+
+        internal fun parseSdpEndpointFromMessage(sipMessage: String): SipSdpEndpoint? {
+            val sdpStart = sipMessage.indexOf("\r\n\r\n").takeIf { it >= 0 }
+                ?: sipMessage.indexOf("\n\n").takeIf { it >= 0 }?.let { it - 2 }
+                ?: return null
+            val sdp = sipMessage.substring(sdpStart + 4)
+            var sessionIp: String? = null
+            var audioIp: String? = null
+            var port: Int? = null
+            var payloadTypes: List<Int> = emptyList()
+            val rtpmapCodecs = mutableMapOf<Int, SipCodec>()
+            var ptimeMs: Int? = null
+            var seenMediaSection = false
+            var inAudioSection = false
+
+            sdp.lines().forEach { rawLine ->
+                val line = rawLine.trim()
+                when {
+                    line.startsWith("m=audio ", ignoreCase = true) -> {
+                        seenMediaSection = true
+                        inAudioSection = true
+                        val parts = line.split(Regex("\\s+")).filter { it.isNotBlank() }
+                        if (parts.size >= 4) {
+                            port = parts[1].toIntOrNull()
+                            payloadTypes = parts.drop(3).mapNotNull { it.toIntOrNull() }
+                        }
+                    }
+                    line.startsWith("m=", ignoreCase = true) -> {
+                        seenMediaSection = true
+                        inAudioSection = false
+                    }
+                    line.startsWith("c=IN IP4 ", ignoreCase = true) -> {
+                        val parsedIp = line.substring(9).trim().substringBefore("/")
+                        if (parsedIp.isNotBlank()) {
+                            if (!seenMediaSection) {
+                                sessionIp = parsedIp
+                            } else if (inAudioSection) {
+                                audioIp = parsedIp
+                            }
+                        }
+                    }
+                    inAudioSection && line.startsWith("a=rtpmap:", ignoreCase = true) -> {
+                        RTPMAP_CODEC_REGEX.find(line)?.let { match ->
+                            val pt = match.groupValues[1].toIntOrNull()
+                            val name = match.groupValues[2].uppercase()
+                            if (pt != null) {
+                                rtpmapCodecs[pt] = if (name == "PCMU") SipCodec.PCMU else SipCodec.PCMA
+                            }
+                        }
+                    }
+                    inAudioSection && line.startsWith("a=ptime:", ignoreCase = true) -> {
+                        val parsed = line.substring(8).trim().toIntOrNull()
+                        if (parsed != null && parsed in 10..60) {
+                            ptimeMs = parsed
+                        }
+                    }
+                }
+            }
+
+            val ip = audioIp ?: sessionIp
+            val finalPort = port
+            if (ip.isNullOrBlank() || finalPort == null || finalPort <= 0) return null
+
+            val codec = payloadTypes.firstNotNullOfOrNull { pt ->
+                when (pt) {
+                    SipCodec.PCMU.payloadType -> SipCodec.PCMU
+                    SipCodec.PCMA.payloadType -> SipCodec.PCMA
+                    else -> rtpmapCodecs[pt]
+                }
+            } ?: SipCodec.PCMA
+
+            return SipSdpEndpoint(host = ip, port = finalPort, codec = codec, ptimeMs = ptimeMs)
+        }
     }
 
     @Volatile private var udpSocket: DatagramSocket? = null
@@ -2177,7 +2285,10 @@ class SipEngine {
         ptimeMs: Int? = null
     ): SipCallDialog = withContext(Dispatchers.IO) {
         val chosenCodec = invite.remoteSdp?.codec ?: preferredCodec
-        val sdp = buildSdpOffer(localIpCache, localRtpPort, chosenCodec, sdpOrderOverride, ptimeMs)
+        val answerIp = resolveAnswerSdpHost(localIpCache, publicIpCache)
+        val answerPtime = (invite.remoteSdp?.ptimeMs ?: ptimeMs ?: 20).coerceIn(10, 40)
+        // RFC 3264: answer strictly with the negotiated codec so PSTN/mobile gateways never mismatch PT
+        val sdp = buildSdpAnswer(answerIp, localRtpPort, chosenCodec, answerPtime)
         val toWithTag = ensureToTag(invite.toHeader, invite.toTag)
         val localUser = parseHeaderUri(invite.toHeader)
             ?.replace(Regex("^(sips?|tel):", RegexOption.IGNORE_CASE), "")
@@ -2201,6 +2312,7 @@ class SipEngine {
             append(sdp)
         }
         sendRaw(resp, invite.remoteAddress, invite.remotePort, invite.transport)
+        trace("TX 200 OK sdp=$answerIp:$localRtpPort ${chosenCodec.sdpName}/${chosenCodec.payloadType} ptime=$answerPtime")
         SipCallDialog(
             callId = invite.callId,
             fromTag = invite.toTag,
@@ -2352,34 +2464,8 @@ class SipEngine {
         }
     }
 
-    private fun parseSdpEndpoint(sipMessage: String): SipSdpEndpoint? {
-        val sdpStart = sipMessage.indexOf("\r\n\r\n")
-        if (sdpStart == -1) return null
-        val sdp = sipMessage.substring(sdpStart + 4)
-        var ip: String? = null
-        var port: Int? = null
-        var codec = SipCodec.PCMA
-        sdp.lines().forEach { rawLine ->
-            val line = rawLine.trim()
-            if (line.startsWith("c=IN IP4 ")) {
-                ip = line.removePrefix("c=IN IP4 ").trim()
-            } else if (line.startsWith("m=audio ")) {
-                val parts = line.split(" ").filter { it.isNotBlank() }
-                if (parts.size >= 4) {
-                    port = parts[1].toIntOrNull()
-                    val payloadTypes = parts.drop(3).mapNotNull { it.toIntOrNull() }
-                    codec = when (payloadTypes.firstOrNull {
-                        it == SipCodec.PCMA.payloadType || it == SipCodec.PCMU.payloadType
-                    }) {
-                        SipCodec.PCMU.payloadType -> SipCodec.PCMU
-                        SipCodec.PCMA.payloadType -> SipCodec.PCMA
-                        else -> SipCodec.PCMA
-                    }
-                }
-            }
-        }
-        return if (ip != null && port != null && port!! > 0) SipSdpEndpoint(ip!!, port!!, codec) else null
-    }
+    private fun parseSdpEndpoint(sipMessage: String): SipSdpEndpoint? =
+        parseSdpEndpointFromMessage(sipMessage)
 
     private fun parseContactUri(sipMessage: String): String? {
         val contact = parseHeader(sipMessage, "Contact") ?: parseHeader(sipMessage, "m") ?: return null

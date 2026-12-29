@@ -901,10 +901,11 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun startCallForegroundService() {
+    private fun startCallForegroundService(includeMic: Boolean = false) {
         runCatching {
             val intent = Intent(appContext, SipForegroundService::class.java).apply {
                 action = SipForegroundService.ACTION_START_CALL
+                putExtra(SipForegroundService.EXTRA_INCLUDE_MIC, includeMic)
             }
             androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
         }
@@ -1408,7 +1409,10 @@ class SipCallManager private constructor(private val appContext: Context) {
                                             appContext,
                                             android.Manifest.permission.RECORD_AUDIO
                                         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        startCallForegroundService(includeMic = true)
+                                        val latePtime = (lateSdp.ptimeMs ?: 20).coerceIn(10, 40)
                                         withContext(Dispatchers.IO) {
+                                            rtpSession.prepareCommunicationMode(useSpeaker = false, autoBluetooth = prefs.autoRouteBluetooth)
                                             rtpSession.start(
                                                 scope = scope,
                                                 remoteHost = lateSdp.host,
@@ -1419,7 +1423,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                                                 hearingAidsEnabled = prefs.hearingAidsEnabled,
                                                 echoCancellationEnabled = prefs.echoCancellationEnabled,
                                                 autoGainControlEnabled = prefs.autoGainControlEnabled,
-                                                packetCycleMs = prefs.packetCycleMs
+                                                packetCycleMs = latePtime,
+                                                onDiagnostic = { appendSipTrace(it) }
                                             )
                                         }
                                     }
@@ -2588,6 +2593,8 @@ class SipCallManager private constructor(private val appContext: Context) {
         callerAnnouncer.stop()
         flashHelper.stopFlashing()
         notificationHelper.cancelIncomingCallNotification()
+        // Upgrade foreground service to PHONE_CALL | MICROPHONE immediately before AudioRecord starts
+        startCallForegroundService(includeMic = true)
 
         scope.launch {
             val prefs = prefsRepo.preferences.first()
@@ -2627,13 +2634,14 @@ class SipCallManager private constructor(private val appContext: Context) {
                 showEndingState("Call Cancelled", delayMs = 1000L)
                 return@launch
             }
+            val incomingPtime = (invite.remoteSdp?.ptimeMs ?: 20).coerceIn(10, 40)
             val dialog = runCatching {
                 sipEngine.answerIncomingInvite(
                     invite = invite,
                     localRtpPort = localRtpPort,
                     preferredCodec = codec,
-                    sdpOrderOverride = mediaCfg.sdpOrderOverride,
-                    ptimeMs = mediaCfg.ptimeMs
+                    sdpOrderOverride = null,
+                    ptimeMs = incomingPtime
                 )
             }.getOrElse { err ->
                 answeringCallId = null
@@ -2669,8 +2677,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                     audioRouteLabel = route.label
                 )
             }
-            // Upgrade foreground service to PHONE_CALL | MICROPHONE now that the call is live
-            startCallForegroundService()
+            // Ensure foreground service notification stays in active-call mode with microphone enabled
+            startCallForegroundService(includeMic = true)
             notificationHelper.showActiveCallNotification(
                 _activeCall.value.displayName,
                 "Connected • Incoming SIP Call",
@@ -2697,7 +2705,8 @@ class SipCallManager private constructor(private val appContext: Context) {
                         hearingAidsEnabled = prefs.hearingAidsEnabled,
                         echoCancellationEnabled = prefs.echoCancellationEnabled,
                         autoGainControlEnabled = prefs.autoGainControlEnabled,
-                        packetCycleMs = mediaCfg.ptimeMs
+                        packetCycleMs = incomingPtime,
+                        onDiagnostic = { appendSipTrace(it) }
                     )
                 }
             }

@@ -31,6 +31,7 @@ class SipForegroundService : Service() {
         const val ACTION_KEEPALIVE_TICK = "com.example.sip.ACTION_KEEPALIVE_TICK"
         const val ACTION_DECLINE_CALL = "com.example.sip.ACTION_DECLINE_CALL"
         const val ACTION_HANGUP_CALL = "com.example.sip.ACTION_HANGUP_CALL"
+        const val EXTRA_INCLUDE_MIC = "com.example.sip.EXTRA_INCLUDE_MIC"
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -105,13 +106,14 @@ class SipForegroundService : Service() {
             }
             ACTION_START_CALL -> {
                 val phase = callManager.activeCall.value.phase
+                val forceIncludeMic = intent.getBooleanExtra(EXTRA_INCLUDE_MIC, false)
                 if (phase != com.example.viewmodel.CallPhase.IDLE) {
                     sawNonIdleCall = true
                 }
                 acquireLocks()
                 ensureForeground(
                     statusText = callManager.activeCall.value.statusText.ifBlank { "Call in progress" },
-                    includeMic = phase != com.example.viewmodel.CallPhase.INCOMING
+                    includeMic = forceIncludeMic || phase != com.example.viewmodel.CallPhase.INCOMING
                 )
                 return START_STICKY
             }
