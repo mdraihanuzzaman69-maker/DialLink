@@ -290,21 +290,26 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val _accountsLoaded = MutableStateFlow(false)
     val accountsLoaded: StateFlow<Boolean> = _accountsLoaded.asStateFlow()
 
+    private val _callLogsLoaded = MutableStateFlow(false)
+    private val _recentsLoaded = MutableStateFlow(false)
+    val recentsLoaded: StateFlow<Boolean> = _recentsLoaded.asStateFlow()
+
     val accounts: StateFlow<List<SipAccountEntity>> = repository.accounts
         .onEach { _accountsLoaded.value = true }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val callLogs: StateFlow<List<CallLogEntity>> = repository.callLogs
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .onEach { _callLogsLoaded.value = true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val contacts: StateFlow<List<ContactEntity>> = repository.contacts
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val favorites: StateFlow<List<ContactEntity>> = repository.favorites
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferences
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppPreferences())
 
     val activeCall: StateFlow<ActiveCallState> = callManager.activeCall
     val snackbarMessage: SharedFlow<String> = callManager.snackbarMessage
@@ -565,7 +570,12 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         out
     }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .onEach {
+            if (_callLogsLoaded.value) {
+                _recentsLoaded.value = true
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val contactsListState: StateFlow<ContactsListState> = combine(
         contacts,

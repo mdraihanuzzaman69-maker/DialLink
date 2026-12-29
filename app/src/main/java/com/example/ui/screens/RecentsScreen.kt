@@ -116,6 +116,7 @@ fun RecentsScreen(
     onAddContactClick: (phoneNumber: String, displayName: String) -> Unit = { _, _ -> },
     onBlockOrReportClick: (phoneNumber: String) -> Unit = {},
     onClearMissedAlerts: () -> Unit = {},
+    isLoading: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
@@ -350,7 +351,7 @@ fun RecentsScreen(
                 }
             }
 
-            if (items.isEmpty()) {
+            if (items.isEmpty() && !isLoading) {
                 item(key = "recents_empty", contentType = "empty") {
                     Spacer(modifier = Modifier.height(24.dp))
                     EmptyStateCard(
@@ -361,7 +362,7 @@ fun RecentsScreen(
                         onPrimaryAction = onOpenDialpad
                     )
                 }
-            } else {
+            } else if (items.isNotEmpty()) {
                 items(
                     items = items,
                     key = { it.stableKey },

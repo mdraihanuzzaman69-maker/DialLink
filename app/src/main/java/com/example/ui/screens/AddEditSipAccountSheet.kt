@@ -138,7 +138,7 @@ fun AddEditSipAccountSheet(
             ) {
                 val activePreset = when {
                     domain.trim() == "103.170.231.10" || label.equals("AmarIP", ignoreCase = true) -> "AMARIP"
-                    label.equals("ICC Talk", ignoreCase = true) || portalUrl.contains("icc.com.bd", ignoreCase = true) -> "ICCTALK"
+                    label.equals("ICC Talk", ignoreCase = true) || portalUrl.contains("icctalk.com", ignoreCase = true) || portalUrl.contains("icc.com.bd", ignoreCase = true) -> "ICCTALK"
                     else -> "ANY"
                 }
                 listOf(
@@ -162,7 +162,7 @@ fun AddEditSipAccountSheet(
                                 "ICCTALK" -> {
                                     label = "ICC Talk"
                                     if (domain.trim() == "103.170.231.10") domain = ""
-                                    portalUrl = "https://icc.com.bd"
+                                    portalUrl = "https://icctalk.com/ICC/"
                                     currencySymbol = "৳"
                                 }
                                 else -> {

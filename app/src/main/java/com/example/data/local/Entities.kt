@@ -183,7 +183,7 @@ fun derivePortalUrlFromDomain(domain: String, label: String = ""): String {
         cleanDomain.endsWith("icc.com.bd") ||
         cleanDomain.endsWith("iccbd.com")
     ) {
-        return "https://icc.com.bd"
+        return "https://icctalk.com/ICC/"
     }
     if (cleanDomain.isBlank()) return ""
     val normalized = normalizePortalUrl(cleanDomain)

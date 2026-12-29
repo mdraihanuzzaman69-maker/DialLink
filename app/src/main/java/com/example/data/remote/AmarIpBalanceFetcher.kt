@@ -87,6 +87,11 @@ class AmarIpBalanceFetcher {
 
                 val loginCandidates = buildList {
                     add(baseUrl)
+                    if (baseUrl != origin) {
+                        add("$baseUrl/")
+                        add("$baseUrl/login")
+                        add("$baseUrl/index.php")
+                    }
                     add("$origin/login")
                     add("$origin/index.php")
                     add("$origin/user/login")

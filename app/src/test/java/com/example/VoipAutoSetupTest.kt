@@ -43,8 +43,9 @@ class VoipAutoSetupTest {
     fun derivePortalUrl_recognizesProvidersAndIgnoresPrivateIps() {
         assertEquals("https://amarip.net", derivePortalUrlFromDomain("103.170.231.10"))
         assertEquals("https://amarip.net", derivePortalUrlFromDomain("sip.example.com", "AmarIP"))
-        assertEquals("https://icc.com.bd", derivePortalUrlFromDomain("sip.icctalk.net", "ICC Talk"))
-        assertEquals("https://icc.com.bd", derivePortalUrlFromDomain("pbx.icc.com.bd"))
+        assertEquals("https://icctalk.com/ICC/", derivePortalUrlFromDomain("sip.icctalk.net", "ICC Talk"))
+        assertEquals("https://icctalk.com/ICC/", derivePortalUrlFromDomain("pbx.icc.com.bd"))
+        assertEquals("https://icctalk.com/ICC/", derivePortalUrlFromDomain("icctalk.com"))
         assertEquals("https://sip.telnyx.com", derivePortalUrlFromDomain("sip:1001@sip.telnyx.com:5060"))
         assertEquals("", derivePortalUrlFromDomain("192.168.1.10"))
         assertEquals("", derivePortalUrlFromDomain("127.0.0.1"))

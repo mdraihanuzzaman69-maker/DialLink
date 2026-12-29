@@ -458,6 +458,7 @@ private fun DialLinkApp(
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val accountsLoaded by viewModel.accountsLoaded.collectAsStateWithLifecycle()
+    val recentsLoaded by viewModel.recentsLoaded.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val isCallVisibleFlow = remember(viewModel) {
         viewModel.activeCall.map { it.isVisible }.distinctUntilChanged()
@@ -967,27 +968,22 @@ private fun DialLinkApp(
         (callPhase == CallPhase.ENDING && launchedForIncoming)
     val exitingToBackground = callPhase == CallPhase.IDLE && returnToBackgroundAfterCall && sawActiveCall
 
-    // Avoid flashing the Sign-In screen before Room emits the initial accounts list
-    if (!accountsLoaded && !isCallVisible && !launchedForIncoming) {
+    // Seamless launch hold matching the system splash (#00010B) until accounts AND Home call logs are ready
+    // — prevents both the dark->white flash and the brief "Open Keypad" empty-state glitch on cold launch.
+    val initialDataReady = accountsLoaded && (accounts.isEmpty() || recentsLoaded)
+    if (!initialDataReady && !isCallVisible && !launchedForIncoming) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(androidx.compose.ui.graphics.Color(0xFF020817)),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(20.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.img_nxtsip_icon),
-                    contentDescription = stringResource(R.string.cd_brand_logo),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(id = R.drawable.img_nxtsip_icon),
+                contentDescription = stringResource(R.string.cd_brand_logo),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.size(160.dp)
+            )
         }
         return
     }
@@ -1860,6 +1856,7 @@ private fun RecentsTabContent(
     onBlockOrReportClick: (String) -> Unit
 ) {
     val recentsItems by viewModel.recentsListItems.collectAsStateWithLifecycle()
+    val recentsLoaded by viewModel.recentsLoaded.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val historySearch by viewModel.historySearch.collectAsStateWithLifecycle()
     val historyFilter by viewModel.historyFilter.collectAsStateWithLifecycle()
@@ -1870,6 +1867,7 @@ private fun RecentsTabContent(
         searchQuery = historySearch,
         activeFilter = historyFilter,
         themeMode = themeMode,
+        isLoading = !recentsLoaded,
         listState = listState,
         onSearchChange = viewModel::setHistorySearch,
         onFilterChange = viewModel::setHistoryFilter,

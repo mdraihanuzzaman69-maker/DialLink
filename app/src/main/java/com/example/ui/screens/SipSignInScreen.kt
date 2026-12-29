@@ -112,7 +112,7 @@ fun SipSignInScreen(
     val autoDetectedPortal = remember(domain, label) { derivePortalUrlFromDomain(domain, label) }
     val activePreset = when {
         domain.trim() == "103.170.231.10" || label.equals("AmarIP", ignoreCase = true) -> "AMARIP"
-        label.equals("ICC Talk", ignoreCase = true) || portalUrl.contains("icc.com.bd", ignoreCase = true) -> "ICCTALK"
+        label.equals("ICC Talk", ignoreCase = true) || portalUrl.contains("icctalk.com", ignoreCase = true) || portalUrl.contains("icc.com.bd", ignoreCase = true) -> "ICCTALK"
         else -> "ANY"
     }
 
@@ -167,24 +167,12 @@ fun SipSignInScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // App launcher emblem
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .border(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(24.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_nxtsip_icon),
-                        contentDescription = stringResource(R.string.cd_brand_logo),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                Image(
+                    painter = painterResource(id = R.drawable.img_nxtsip_icon),
+                    contentDescription = stringResource(R.string.cd_brand_logo),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(92.dp)
+                )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
@@ -256,7 +244,7 @@ fun SipSignInScreen(
                                             "ICCTALK" -> {
                                                 label = "ICC Talk"
                                                 if (domain.trim() == "103.170.231.10") domain = ""
-                                                portalUrl = "https://icc.com.bd"
+                                                portalUrl = "https://icctalk.com/ICC/"
                                                 currencySymbol = "৳"
                                             }
                                             else -> {
