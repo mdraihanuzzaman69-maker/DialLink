@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -286,7 +287,11 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
     private val prefsRepo = callManager.prefsRepo
     private val amarIpFetcher = AmarIpBalanceFetcher()
 
+    private val _accountsLoaded = MutableStateFlow(false)
+    val accountsLoaded: StateFlow<Boolean> = _accountsLoaded.asStateFlow()
+
     val accounts: StateFlow<List<SipAccountEntity>> = repository.accounts
+        .onEach { _accountsLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val callLogs: StateFlow<List<CallLogEntity>> = repository.callLogs
@@ -1235,12 +1240,14 @@ class DialLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun syncPhoneContacts() {
+    fun syncPhoneContacts(silent: Boolean = false) {
         viewModelScope.launch {
             val count = repository.syncDeviceContacts(getApplication())
-            callManager.emitMessage(
-                if (count > 0) "Imported $count phone contacts" else "Contacts are up to date"
-            )
+            if (!silent || count > 0) {
+                callManager.emitMessage(
+                    if (count > 0) "Imported $count phone contacts" else "Contacts are up to date"
+                )
+            }
         }
     }
 

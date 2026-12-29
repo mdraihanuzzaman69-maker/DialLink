@@ -200,4 +200,9 @@
 
     <string name="logout_confirm_title">Sign out?</string>
     <string name="logout_confirm_message">This will disconnect your active SIP session and pause incoming calls until you reconnect.</string>
+
+    <string name="sign_in_welcome">Welcome</string>
+    <string name="sign_in_subtitle">Sign in to your SIP account</string>
+    <string name="action_sign_in">Sign in</string>
+    <string name="sign_in_privacy_footer">All VoIP SIP providers supported • Credentials stay on your device</string>
 </resources>

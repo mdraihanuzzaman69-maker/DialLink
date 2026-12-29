@@ -200,4 +200,9 @@
 
     <string name="logout_confirm_title">সাইন আউট করবেন?</string>
     <string name="logout_confirm_message">এতে আপনার সক্রিয় SIP সেশন ডিসকানেক্ট হবে এবং পুনরায় কানেক্ট না করা পর্যন্ত কল রিসিভ বন্ধ থাকবে।</string>
+
+    <string name="sign_in_welcome">Welcome</string>
+    <string name="sign_in_subtitle">Sign in to your SIP account</string>
+    <string name="action_sign_in">Sign in</string>
+    <string name="sign_in_privacy_footer">All VoIP SIP providers supported • Credentials stay on your device</string>
 </resources>

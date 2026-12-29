@@ -110,6 +110,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -149,6 +150,7 @@ import com.example.ui.screens.NewContactSheet
 import com.example.ui.screens.RecentsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SettingsSubRoute
+import com.example.ui.screens.SipSignInScreen
 import com.example.data.local.CallingCard
 import com.example.data.local.CallingCardCodec
 import com.example.ui.theme.DialLinkTheme
@@ -455,6 +457,7 @@ private fun DialLinkApp(
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val accountsLoaded by viewModel.accountsLoaded.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val isCallVisibleFlow = remember(viewModel) {
         viewModel.activeCall.map { it.isVisible }.distinctUntilChanged()
@@ -601,7 +604,7 @@ private fun DialLinkApp(
 
     fun showNextSpecialPermissionStep() {
         refreshAllPermissions()
-        if (callPhase != CallPhase.IDLE || launchedForIncoming) {
+        if (!accountsLoaded || accounts.isEmpty() || callPhase != CallPhase.IDLE || launchedForIncoming) {
             activeSpecialPermStep = null
             return
         }
@@ -641,7 +644,7 @@ private fun DialLinkApp(
                         viewModel.checkForAppUpdate(manual = false)
                     }
                     refreshAllPermissions()
-                    if (startupRuntimeFinished) {
+                    if (startupRuntimeFinished && accountsLoaded && accounts.isNotEmpty()) {
                         showNextSpecialPermissionStep()
                     }
                 }
@@ -807,49 +810,130 @@ private fun DialLinkApp(
         }
     }
 
-    val startupMicLauncher = rememberLauncherForActivityResult(
+    var postSignInPermissionsStarted by remember { mutableStateOf(false) }
+
+    val startupCallPhoneLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasMicPermission = granted
+        hasPhonePermission = granted
         startupRuntimeFinished = true
         showNextSpecialPermissionStep()
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    val startupContactsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasNotificationPermission = granted
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+        hasContactsPermission = granted
+        if (granted) {
+            viewModel.syncPhoneContacts(silent = true)
+        } else {
+            viewModel.dismissContactsPermissionPrompt()
+        }
+        val needPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) !=
             PackageManager.PERMISSION_GRANTED
-        ) {
-            startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        if (needPhone) {
+            startupCallPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
         } else {
             startupRuntimeFinished = true
             showNextSpecialPermissionStep()
         }
     }
 
-    // Minimal startup permissions: Notifications (call alerts) -> Microphone (voice calls).
-    // Contacts & Phone are never asked on launch.
-    LaunchedEffect(Unit) {
-        val justUpdated = com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)
-        if (justUpdated != null || com.example.sip.SipKeepAliveReceiver.hasSipAccount(context)) {
-            BackgroundPermissionHelper.markAllSpecialPromptsHandled(context)
-        }
-        val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+    val startupMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+        val needContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
             PackageManager.PERMISSION_GRANTED
-        val needMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+        val needPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) !=
             PackageManager.PERMISSION_GRANTED
-
         when {
-            needNotif -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            needMic -> startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            needContacts -> startupContactsLauncher.launch(Manifest.permission.READ_CONTACTS)
             else -> {
-                startupRuntimeFinished = true
-                showNextSpecialPermissionStep()
+                viewModel.syncPhoneContacts(silent = true)
+                if (needPhone) {
+                    startupCallPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                } else {
+                    startupRuntimeFinished = true
+                    showNextSpecialPermissionStep()
+                }
             }
         }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        val needMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        val needContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED
+        val needPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) !=
+            PackageManager.PERMISSION_GRANTED
+        when {
+            needMic -> startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            needContacts -> startupContactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+            else -> {
+                viewModel.syncPhoneContacts(silent = true)
+                if (needPhone) {
+                    startupCallPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                } else {
+                    startupRuntimeFinished = true
+                    showNextSpecialPermissionStep()
+                }
+            }
+        }
+    }
+
+    // Request ALL permissions strictly AFTER the user has signed in with a SIP account,
+    // then auto-sync contacts, balance, call rate, and CDR.
+    LaunchedEffect(accountsLoaded, accounts.isNotEmpty()) {
+        if (!accountsLoaded) return@LaunchedEffect
+        if (accounts.isEmpty()) {
+            postSignInPermissionsStarted = false
+            startupRuntimeFinished = false
+            activeSpecialPermStep = null
+            viewModel.ensureBackgroundServiceRunning(false)
+            return@LaunchedEffect
+        }
+
+        viewModel.ensureBackgroundServiceRunning(true)
+
+        if (!postSignInPermissionsStarted) {
+            postSignInPermissionsStarted = true
+            val justUpdated = com.example.data.remote.AppUpdateChecker.consumeJustUpdatedMessage(context)
+            if (justUpdated != null) {
+                BackgroundPermissionHelper.markAllSpecialPromptsHandled(context)
+            }
+            val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            val needMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+            val needContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
+                PackageManager.PERMISSION_GRANTED
+            val needPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) !=
+                PackageManager.PERMISSION_GRANTED
+
+            when {
+                needNotif -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                needMic -> startupMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                needContacts -> startupContactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                else -> {
+                    viewModel.syncPhoneContacts(silent = true)
+                    if (needPhone) {
+                        startupCallPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                    } else {
+                        startupRuntimeFinished = true
+                        showNextSpecialPermissionStep()
+                    }
+                }
+            }
+        }
+
+        delay(2500L)
+        viewModel.syncActiveAccountBalanceOnLaunch()
     }
 
     // Drain non-critical status messages silently, while showing a compact bottom popup for update checks.
@@ -863,16 +947,6 @@ private fun DialLinkApp(
                 message = msg,
                 duration = androidx.compose.material3.SnackbarDuration.Short
             )
-        }
-    }
-
-    // Keep background SIP foreground service alive whenever at least one SIP account exists
-    // Defer network balance sync slightly so initial frames render smoothly with zero contention
-    LaunchedEffect(accounts.isNotEmpty()) {
-        viewModel.ensureBackgroundServiceRunning(accounts.isNotEmpty())
-        if (accounts.isNotEmpty()) {
-            delay(2500L)
-            viewModel.syncActiveAccountBalanceOnLaunch()
         }
     }
 
@@ -892,6 +966,63 @@ private fun DialLinkApp(
     val showIncomingInstant = (callPhase == CallPhase.INCOMING && (isCallVisible || launchedForIncoming)) ||
         (callPhase == CallPhase.ENDING && launchedForIncoming)
     val exitingToBackground = callPhase == CallPhase.IDLE && returnToBackgroundAfterCall && sawActiveCall
+
+    // Avoid flashing the Sign-In screen before Room emits the initial accounts list
+    if (!accountsLoaded && !isCallVisible && !launchedForIncoming) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher_background),
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher_foreground),
+                    contentDescription = stringResource(R.string.cd_brand_logo),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        return
+    }
+
+    // First-run gate: require SIP account sign-in before entering the app or requesting permissions
+    if (accountsLoaded && accounts.isEmpty() && !isCallVisible && !launchedForIncoming) {
+        SipSignInScreen(
+            defaultCurrency = preferences.currencySymbol,
+            onSignIn = { label, username, domain, port, password, transport, codec, currency, portalUrl ->
+                viewModel.saveSipAccount(
+                    existingId = 0L,
+                    label = label,
+                    username = username,
+                    domain = domain,
+                    port = port,
+                    password = password,
+                    transport = transport,
+                    codec = codec,
+                    balance = 0.0,
+                    ratePerMinute = 0.0,
+                    currencySymbol = currency,
+                    setActive = true,
+                    portalUrl = portalUrl,
+                    autoRegister = true
+                )
+            }
+        )
+        return
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
