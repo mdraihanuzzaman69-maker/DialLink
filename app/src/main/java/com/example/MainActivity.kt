@@ -969,22 +969,15 @@ private fun DialLinkApp(
         (callPhase == CallPhase.ENDING && launchedForIncoming)
     val exitingToBackground = callPhase == CallPhase.IDLE && returnToBackgroundAfterCall && sawActiveCall
 
-    // SplashActivity already rendered the single wavy blue NxtSip logo; wait silently on the
-    // matching wave background (no second logo) only if accounts/call logs need extra milliseconds.
+    // SplashActivity already showed and dismissed the wave + logo together as one unit;
+    // render a clean neutral surface (never a bare wave background) if Room takes an extra frame.
     val initialDataReady = accountsLoaded && (accounts.isEmpty() || recentsLoaded)
     if (!initialDataReady && !isCallVisible && !launchedForIncoming) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(androidx.compose.ui.graphics.Color(0xFF071A40))
-        ) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(id = R.drawable.bg_splash_wave),
-                contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+                .background(MaterialTheme.colorScheme.background)
+        )
         return
     }
 

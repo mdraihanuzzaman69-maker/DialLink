@@ -2,7 +2,8 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#071A40">
+    android:background="#071A40"
+    android:clipChildren="false">
 
     <ImageView
         android:id="@+id/splash_wave_bg"
@@ -13,13 +14,62 @@
         android:scaleType="centerCrop"
         android:src="@drawable/bg_splash_wave" />
 
+    <!-- Soft radial cyan-sapphire glow ring that pulses behind the logo -->
+    <View
+        android:id="@+id/splash_glow"
+        android:layout_width="240dp"
+        android:layout_height="240dp"
+        android:layout_gravity="center"
+        android:alpha="0"
+        android:background="@drawable/bg_splash_logo_glow"
+        android:importantForAccessibility="no" />
+
     <ImageView
         android:id="@+id/splash_logo"
         android:layout_width="132dp"
         android:layout_height="132dp"
         android:layout_gravity="center"
         android:contentDescription="@string/cd_brand_logo"
+        android:elevation="8dp"
         android:scaleType="fitCenter"
         android:src="@drawable/img_nxtsip_icon" />
+
+    <!-- Subtle wordmark + tagline rising smoothly beneath the centered logo -->
+    <LinearLayout
+        android:id="@+id/splash_brand_group"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginTop="116dp"
+        android:alpha="0"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/splash_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/plus_jakarta_sans"
+            android:letterSpacing="0.04"
+            android:shadowColor="#66000000"
+            android:shadowDy="2"
+            android:shadowRadius="8"
+            android:text="@string/app_name"
+            android:textColor="#FFFFFF"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/splash_tagline"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="@font/inter"
+            android:letterSpacing="0.03"
+            android:text="@string/splash_tagline"
+            android:textColor="#B8DCFF"
+            android:textSize="12.5sp" />
+
+    </LinearLayout>
 
 </FrameLayout>

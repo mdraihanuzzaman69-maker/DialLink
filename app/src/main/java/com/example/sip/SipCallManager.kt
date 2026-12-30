@@ -2548,6 +2548,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         if (waitingIncomingInvite != null) {
             promoteWaitingCallIfAny()
         } else {
+            tonePlayer.playCallEndTone()
             showEndingState(statusMsg.ifBlank { "Call Ended" }, delayMs = 1100L)
         }
     }
@@ -3127,6 +3128,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             flashHelper.stopFlashing()
             runCatching { telecomCall.disconnect() }
             activeTelecomCall = null
+            tonePlayer.playCallEndTone()
             showEndingState("Call Ended", delayMs = 900L)
             return
         }
@@ -3151,6 +3153,7 @@ class SipCallManager private constructor(private val appContext: Context) {
         val isConnected = current.phase == CallPhase.CONNECTED
         val isRingingOrConnecting = current.phase == CallPhase.CONNECTING || current.phase == CallPhase.RINGING
         if (isConnected || isRingingOrConnecting) {
+            tonePlayer.playCallEndTone()
             showEndingState(if (isRingingOrConnecting) "Call Cancelled" else "Call Ended", delayMs = 950L)
         } else {
             endingAutoCloseJob?.cancel()

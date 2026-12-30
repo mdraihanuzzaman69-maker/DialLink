@@ -45,6 +45,9 @@ class PhoneTonePlayer(private val context: Context? = null) {
     private var callToneGenerator: ToneGenerator? = null
     private var ringbackJob: Job? = null
     private var busyJob: Job? = null
+    @Volatile
+    private var lastCallEndToneMs: Long = 0L
+    private var callEndMediaPlayer: MediaPlayer? = null
     private var incomingMediaPlayer: MediaPlayer? = null
     private var incomingRingtone: Ringtone? = null
     private var fallbackRingTrack: AudioTrack? = null
@@ -701,8 +704,71 @@ class PhoneTonePlayer(private val context: Context? = null) {
         stopBusyTone()
     }
 
+    /**
+     * Plays a crisp, warm two-note descending chime when a call ends (WhatsApp-style hang-up cue).
+     */
+    fun playCallEndTone() {
+        val ctx = context ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastCallEndToneMs < 350L) return
+        lastCallEndToneMs = now
+        toneScope.launch {
+            runCatching {
+                callEndMediaPlayer?.let { prev ->
+                    runCatching { prev.stop() }
+                    runCatching { prev.release() }
+                }
+                callEndMediaPlayer = null
+
+                val afd = ctx.resources.openRawResourceFd(com.example.R.raw.call_end_chime) ?: return@launch
+                val mp = MediaPlayer()
+                try {
+                    mp.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                } finally {
+                    runCatching { afd.close() }
+                }
+                mp.setVolume(0.9f, 0.9f)
+                mp.setOnCompletionListener { player ->
+                    if (callEndMediaPlayer === player) callEndMediaPlayer = null
+                    runCatching { player.release() }
+                }
+                mp.setOnErrorListener { player, _, _ ->
+                    if (callEndMediaPlayer === player) callEndMediaPlayer = null
+                    runCatching { player.release() }
+                    true
+                }
+                mp.prepare()
+                callEndMediaPlayer = mp
+                mp.start()
+            }.onFailure {
+                // Fallback soft descending tone if MediaPlayer fails to initialize on rare devices
+                runCatching {
+                    val gen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 72)
+                    try {
+                        gen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)
+                    } finally {
+                        mainHandler.postDelayed({ runCatching { gen.release() } }, 260L)
+                    }
+                }
+            }
+        }
+    }
+
     fun release() {
         stopAllCallTones()
+        runCatching {
+            callEndMediaPlayer?.let { mp ->
+                runCatching { mp.stop() }
+                runCatching { mp.release() }
+            }
+        }
+        callEndMediaPlayer = null
         toneScope.cancel()
         runCatching { dtmfGenerator?.release() }
         dtmfGenerator = null
