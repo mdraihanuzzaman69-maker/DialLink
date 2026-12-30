@@ -57,7 +57,8 @@ class CallNotificationHelper(private val context: Context) {
         const val CHANNEL_ACTIVE_CALLS_ID = "diallink_active_calls_channel"
         const val CHANNEL_OUTGOING_ALERTS_ID = "diallink_outgoing_calls_sound"
         const val CHANNEL_SERVICE_STANDBY_ID = "diallink_service_standby_channel"
-        const val CHANNEL_APP_UPDATES_ID = "diallink_app_updates_channel"
+        private const val OLD_CHANNEL_APP_UPDATES_ID = "diallink_app_updates_channel"
+        const val CHANNEL_APP_UPDATES_ID = "diallink_app_updates_v2"
 
         const val SERVICE_NOTIFICATION_ID = 4100
         private const val ACTIVE_CALL_NOTIFICATION_ID = 4101
@@ -144,6 +145,7 @@ class CallNotificationHelper(private val context: Context) {
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_CALLS_V9_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V1_ID)
             nm.deleteNotificationChannel(OLD_CHANNEL_INCOMING_FULLSCREEN_V2_ID)
+            nm.deleteNotificationChannel(OLD_CHANNEL_APP_UPDATES_ID)
 
             // Unlocked / lockscreen wake channel: IMPORTANCE_HIGH + real silent-audio ringtone URI
             // (USAGE_NOTIFICATION_RINGTONE) + vibration so Android 10-16 & OEM skins (MIUI/HyperOS,
@@ -230,13 +232,20 @@ class CallNotificationHelper(private val context: Context) {
                 setShowBadge(false)
             }
 
+            val updateSoundAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val updateSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val updateChannel = NotificationChannel(
                 CHANNEL_APP_UPDATES_ID,
                 "App updates",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Alerts when a new NxtSip version is available"
+                setSound(updateSoundUri, updateSoundAttrs)
                 enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -934,6 +943,13 @@ class CallNotificationHelper(private val context: Context) {
     ): Boolean {
         if (!canPostNotifications()) return false
         createChannels()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            val ch = nm?.getNotificationChannel(CHANNEL_APP_UPDATES_ID)
+            if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) {
+                return false
+            }
+        }
         val prefs = context.getSharedPreferences("diallink_update_prefs", Context.MODE_PRIVATE)
         val previousId = prefs.getInt("last_update_notif_id", APP_UPDATE_NOTIFICATION_ID)
         val notifId = if (versionCode > 0) {
@@ -960,29 +976,34 @@ class CallNotificationHelper(private val context: Context) {
         } else {
             message
         }
-        val title = if (isMandatory) {
-            "NxtSip Update Required (v$versionName)"
-        } else {
-            "NxtSip Update Available (v$versionName)"
-        }
-        val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        val title = "NxtSip Update Available (v$versionName)"
+        val builder = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES_ID)
+            .setSmallIcon(R.drawable.ic_update_notification)
             .setContentTitle(title)
             .setContentText(displayMessage)
             .setStyle(NotificationCompat.BigTextStyle().bigText(displayMessage))
             .setAutoCancel(!isMandatory)
             .setOngoing(isMandatory)
             .setOnlyAlertOnce(false)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .setContentIntent(if (isMandatory) openAppIntent else downloadPendingIntent)
-            .addAction(R.mipmap.ic_launcher, "Update Now", downloadPendingIntent)
-            .build()
+            .addAction(0, "Update Now", downloadPendingIntent)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+            builder.setVibrate(longArrayOf(0L, 250L, 120L, 250L))
+        }
+        val notification = builder.build()
         return runCatching {
-            NotificationManagerCompat.from(context).notify(notifId, notification)
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (nm != null) {
+                nm.notify(notifId, notification)
+            } else {
+                NotificationManagerCompat.from(context).notify(notifId, notification)
+            }
             prefs.edit().putInt("last_update_notif_id", notifId).apply()
             true
         }.getOrDefault(false)

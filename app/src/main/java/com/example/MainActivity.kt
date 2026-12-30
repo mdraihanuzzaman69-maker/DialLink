@@ -913,6 +913,7 @@ private fun DialLinkApp(
     // then auto-sync contacts, balance, call rate, and CDR.
     LaunchedEffect(accountsLoaded, accounts.isNotEmpty()) {
         if (!accountsLoaded) return@LaunchedEffect
+        com.example.sip.SipKeepAliveReceiver.scheduleNextUpdateCheck(context)
         if (accounts.isEmpty()) {
             postSignInPermissionsStarted = false
             startupRuntimeFinished = false

@@ -580,11 +580,7 @@ class SipCallManager private constructor(private val appContext: Context) {
             try {
                 refreshNetworkQuality()
                 if (isNetworkAvailable && (System.currentTimeMillis() - lastUpdateCheckMs) >= AUTO_UPDATE_CHECK_INTERVAL_MS) {
-                    scope.launch(Dispatchers.IO) {
-                        withTimeoutOrNull(10_000L) {
-                            checkForAppUpdateInternal(manual = false)
-                        }
-                    }
+                    performBackgroundUpdateCheck(forceReleaseApiCheck = false)
                 }
                 val accounts = repository.accounts.first()
                 val active = accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull()
@@ -788,6 +784,35 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
     }
 
+    fun performBackgroundUpdateCheck(
+        forceReleaseApiCheck: Boolean = false,
+        onComplete: (() -> Unit)? = null
+    ) {
+        scope.launch(Dispatchers.IO) {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val updateWake = runCatching {
+                pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "NxtSip:BgUpdateCheck")?.apply {
+                    setReferenceCounted(false)
+                    acquire(14_000L)
+                }
+            }.getOrNull()
+            try {
+                refreshNetworkQuality()
+                if (isNetworkAvailable) {
+                    withTimeoutOrNull(10_000L) {
+                        checkForAppUpdateInternal(
+                            manual = false,
+                            forceReleaseApiCheck = forceReleaseApiCheck
+                        )
+                    }
+                }
+            } finally {
+                runCatching { if (updateWake?.isHeld == true) updateWake.release() }
+                onComplete?.invoke()
+            }
+        }
+    }
+
     fun checkForAppUpdate(manual: Boolean = false, forceCheck: Boolean = false) {
         val now = System.currentTimeMillis()
         val throttleMs = if (forceCheck) FOREGROUND_UPDATE_CHECK_THROTTLE_MS else AUTO_UPDATE_CHECK_INTERVAL_MS
@@ -796,18 +821,24 @@ class SipCallManager private constructor(private val appContext: Context) {
         }
         if (_isCheckingUpdate.value) return
         scope.launch {
-            checkForAppUpdateInternal(manual = manual)
+            checkForAppUpdateInternal(
+                manual = manual,
+                forceReleaseApiCheck = manual || forceCheck
+            )
         }
     }
 
-    private suspend fun checkForAppUpdateInternal(manual: Boolean) {
+    private suspend fun checkForAppUpdateInternal(
+        manual: Boolean,
+        forceReleaseApiCheck: Boolean = manual
+    ) {
         if (_isCheckingUpdate.value) return
         _isCheckingUpdate.value = true
         try {
             if (manual) {
                 _updateCheckStatusText.value = "Checking for updates…"
             }
-            when (val result = AppUpdateChecker.checkForUpdate(forceReleaseApiCheck = manual)) {
+            when (val result = AppUpdateChecker.checkForUpdate(forceReleaseApiCheck = forceReleaseApiCheck)) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     lastUpdateCheckMs = System.currentTimeMillis()
                     val info = result.info

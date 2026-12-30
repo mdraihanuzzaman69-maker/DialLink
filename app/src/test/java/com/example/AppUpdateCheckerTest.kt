@@ -179,6 +179,12 @@ class AppUpdateCheckerTest {
 
         // Re-published release asset with new APK URL must notify again too
         assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v104Rebuilt))
+        AppUpdateChecker.markUpdateNotified(context, v104Rebuilt)
+        assertFalse(AppUpdateChecker.shouldNotifyForUpdate(context, v104Rebuilt))
+
+        // Rebuilt release with updated APK size must notify again too
+        val v104NewSize = v104Rebuilt.copy(apkSizeBytes = 27_152_999L)
+        assertTrue(AppUpdateChecker.shouldNotifyForUpdate(context, v104NewSize))
     }
 
     @Test

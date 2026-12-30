@@ -53,8 +53,8 @@ sealed class UpdateCheckResult {
  * a new release goes live.
  */
 object AppUpdateChecker {
-    private const val PRIMARY_REPO_SLUG = "mdraihanuzzaman69-maker/NxtSip"
-    private const val LEGACY_REPO_SLUG = "mdraihanuzzaman69-maker/DialLink"
+    private const val PRIMARY_REPO_SLUG = "mdraihanuzzaman69-maker/DialLink"
+    private const val LEGACY_REPO_SLUG = "mdraihanuzzaman69-maker/NxtSip"
     private val REPO_SLUGS = listOf(PRIMARY_REPO_SLUG, LEGACY_REPO_SLUG)
     const val DEFAULT_RELEASE_URL = "https://github.com/$PRIMARY_REPO_SLUG/releases/latest"
     const val CHROME_PACKAGE = "com.android.chrome"
@@ -158,12 +158,12 @@ object AppUpdateChecker {
         UpdateCheckResult.Error(lastError)
     }
 
-    private fun fetchDirectApkUrlFromReleaseApi(force: Boolean): String? {
+    private suspend fun fetchDirectApkUrlFromReleaseApi(force: Boolean): String? {
         val body = fetchLatestReleaseJson(force = force) ?: return null
         return resolveDirectApkUrlFromReleaseJson(body)
     }
 
-    private fun fetchUpdateFromReleaseApi(force: Boolean): AppUpdateInfo? {
+    private suspend fun fetchUpdateFromReleaseApi(force: Boolean): AppUpdateInfo? {
         val body = fetchLatestReleaseJson(force = force) ?: return null
         return parseReleaseApiUpdateInfo(
             json = body,
@@ -172,31 +172,32 @@ object AppUpdateChecker {
         )
     }
 
-    private fun fetchLatestReleaseJson(force: Boolean): String? {
+    private suspend fun fetchLatestReleaseJson(force: Boolean): String? = coroutineScope {
         val now = System.currentTimeMillis()
         if (!force && (now - lastReleaseApiCheckMs) < RELEASE_API_MIN_INTERVAL_MS) {
-            return null
+            return@coroutineScope null
         }
         lastReleaseApiCheckMs = now
-        for (slug in REPO_SLUGS) {
-            val apiUrl = "https://api.github.com/repos/$slug/releases/latest?t=$now"
-            val body = runCatching {
-                val request = Request.Builder()
-                    .url(apiUrl)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("Cache-Control", "no-cache, no-store, max-age=0")
-                    .header("Pragma", "no-cache")
-                    .get()
-                    .build()
+        val responses = REPO_SLUGS.map { slug ->
+            async(Dispatchers.IO) {
+                val apiUrl = "https://api.github.com/repos/$slug/releases/latest?t=$now"
+                runCatching {
+                    val request = Request.Builder()
+                        .url(apiUrl)
+                        .header("Accept", "application/vnd.github+json")
+                        .header("Cache-Control", "no-cache, no-store, max-age=0")
+                        .header("Pragma", "no-cache")
+                        .get()
+                        .build()
 
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    response.body?.string()?.takeIf { it.isNotBlank() }
-                }
-            }.getOrNull()
-            if (body != null) return body
-        }
-        return null
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) return@use null
+                        response.body?.string()?.takeIf { it.isNotBlank() }
+                    }
+                }.getOrNull()
+            }
+        }.awaitAll()
+        responses.firstOrNull { it != null }
     }
 
     internal fun isDirectApkUrl(url: String): Boolean {
@@ -397,7 +398,7 @@ object AppUpdateChecker {
     }
 
     internal fun releaseNotificationKey(info: AppUpdateInfo): String {
-        return "${info.latestVersionCode}|${info.latestVersionName}|${info.downloadUrl}"
+        return "${info.latestVersionCode}|${info.latestVersionName}|${info.downloadUrl}|${info.apkSizeBytes}"
     }
 
     fun shouldNotifyForUpdate(context: Context, info: AppUpdateInfo): Boolean {
