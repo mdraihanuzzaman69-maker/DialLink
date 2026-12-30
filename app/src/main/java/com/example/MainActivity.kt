@@ -973,8 +973,11 @@ private fun DialLinkApp(
         }
     }
 
-    // Back gesture returns secondary tabs back to Recents
-    BackHandler(enabled = selectedTab != MainTab.RECENTS && !isCallVisible && !settingsOpen) {
+    // Back gesture closes an open navigation drawer first, then returns secondary tabs to Recents
+    BackHandler(enabled = drawerState.isOpen && !isCallVisible && !settingsOpen) {
+        scope.launch { drawerState.close() }
+    }
+    BackHandler(enabled = selectedTab != MainTab.RECENTS && !isCallVisible && !settingsOpen && !drawerState.isOpen) {
         viewModel.selectTab(MainTab.RECENTS)
     }
 
@@ -1030,7 +1033,8 @@ private fun DialLinkApp(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = false,
+        gesturesEnabled = (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) &&
+            !isCallVisible && !showIncomingInstant && !exitingToBackground,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,

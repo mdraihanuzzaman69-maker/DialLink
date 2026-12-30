@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -296,6 +298,8 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     var currentRoute by remember(initialSubRoute) { mutableStateOf(initialSubRoute) }
+    val mainListState = rememberLazyListState()
+    val advancedListState = rememberLazyListState()
     val activeAccount = remember(accounts) { accounts.firstOrNull { it.isActive } ?: accounts.firstOrNull() }
 
     var showCallingAccountSheet by remember { mutableStateOf(false) }
@@ -463,6 +467,7 @@ fun SettingsScreen(
                 onCheckUpdate = onCheckUpdate,
                 onRequestLogout = { showLogoutConfirm = true },
                 onSelectRoute = { currentRoute = it },
+                listState = mainListState,
                 modifier = contentModifier
             )
             SettingsSubRoute.AUDIO -> AudioSubScreen(
@@ -518,6 +523,7 @@ fun SettingsScreen(
                 preferences = preferences,
                 activeAccount = activeAccount,
                 onSelectRoute = { currentRoute = it },
+                listState = advancedListState,
                 modifier = contentModifier
             )
             SettingsSubRoute.CALLER_ID_SPAM -> CallerIdSpamSubScreen(
@@ -944,6 +950,7 @@ private fun SettingsMainList(
     onCheckUpdate: () -> Unit,
     onRequestLogout: () -> Unit,
     onSelectRoute: (SettingsSubRoute) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val callsEnabled = !preferences.switchedOffMode
@@ -986,6 +993,7 @@ private fun SettingsMainList(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)

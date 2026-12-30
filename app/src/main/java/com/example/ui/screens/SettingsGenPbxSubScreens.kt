@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1148,6 +1150,7 @@ internal fun CallingAdvancedSubScreen(
     preferences: AppPreferences,
     activeAccount: SipAccountEntity?,
     onSelectRoute: (SettingsSubRoute) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val gestureSubtitle = if (preferences.incomingCallGesture.equals("TAP", ignoreCase = true)) {
@@ -1156,6 +1159,7 @@ internal fun CallingAdvancedSubScreen(
         "Horizontal swipe"
     }
     LazyColumn(
+        state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
