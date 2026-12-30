@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -81,37 +84,41 @@ object AppUpdateChecker {
     suspend fun checkForUpdate(forceReleaseApiCheck: Boolean = false): UpdateCheckResult = withContext(Dispatchers.IO) {
         val cacheBuster = System.currentTimeMillis()
         var lastError = "Unable to check for updates"
-        var versionJsonResult: AppUpdateInfo? = null
 
-        for (baseUrl in CANDIDATE_URLS) {
-            val url = "$baseUrl?t=$cacheBuster"
-            val result = runCatching {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Cache-Control", "no-cache, no-store, max-age=0")
-                    .header("Pragma", "no-cache")
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
+        // Query all candidate version.json endpoints IN PARALLEL so a 404 on one repo slug
+        // never blocks or times out reaching the active repository's version.json.
+        val results = coroutineScope {
+            CANDIDATE_URLS.map { baseUrl ->
+                async {
+                    val url = "$baseUrl?t=$cacheBuster"
+                    runCatching {
+                        val request = Request.Builder()
+                            .url(url)
+                            .header("Cache-Control", "no-cache, no-store, max-age=0")
+                            .header("Pragma", "no-cache")
+                            .header("Accept", "application/json")
+                            .get()
+                            .build()
 
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        lastError = "HTTP ${response.code}"
-                        return@use null
-                    }
-                    val body = response.body?.string().orEmpty()
-                    if (body.isBlank()) return@use null
-                    parseUpdateInfo(body)
+                        client.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                lastError = "HTTP ${response.code}"
+                                return@use null
+                            }
+                            val body = response.body?.string().orEmpty()
+                            if (body.isBlank()) return@use null
+                            parseUpdateInfo(body)
+                        }
+                    }.onFailure { err ->
+                        lastError = err.localizedMessage ?: lastError
+                    }.getOrNull()
                 }
-            }.onFailure { err ->
-                lastError = err.localizedMessage ?: lastError
-            }.getOrNull()
-
-            if (result != null) {
-                versionJsonResult = result
-                break
-            }
+            }.awaitAll()
         }
+
+        val versionJsonResult = results
+            .filterNotNull()
+            .maxByOrNull { it.latestVersionCode }
 
         if (versionJsonResult != null && versionJsonResult.isUpdateAvailable) {
             val upgradedUrl = if (versionJsonResult.isDirectApkUrl) {
@@ -133,7 +140,7 @@ object AppUpdateChecker {
         }
 
         // Fallback: check GitHub Releases API (rate-limit friendly) in case a release was published
-        // directly on GitHub before version.json updated or if version.json couldn't be reached.
+        // directly on GitHub before version.json updated or if raw CDN is momentarily cached.
         val releaseFallback = fetchUpdateFromReleaseApi(
             force = forceReleaseApiCheck || versionJsonResult == null
         )
@@ -257,11 +264,15 @@ object AppUpdateChecker {
     private fun fetchRemoteApkSizeBytes(url: String): Long {
         if (!isDirectApkUrl(url)) return 0L
         return runCatching {
+            val headClient = client.newBuilder()
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(2500, TimeUnit.MILLISECONDS)
+                .build()
             val request = Request.Builder()
                 .url(url)
                 .head()
                 .build()
-            client.newCall(request).execute().use { response ->
+            headClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use 0L
                 response.header("Content-Length")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
             }

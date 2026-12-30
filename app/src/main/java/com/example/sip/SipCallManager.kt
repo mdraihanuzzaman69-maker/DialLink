@@ -580,8 +580,10 @@ class SipCallManager private constructor(private val appContext: Context) {
             try {
                 refreshNetworkQuality()
                 if (isNetworkAvailable && (System.currentTimeMillis() - lastUpdateCheckMs) >= AUTO_UPDATE_CHECK_INTERVAL_MS) {
-                    withTimeoutOrNull(4_000L) {
-                        checkForAppUpdateInternal(manual = false)
+                    scope.launch(Dispatchers.IO) {
+                        withTimeoutOrNull(10_000L) {
+                            checkForAppUpdateInternal(manual = false)
+                        }
                     }
                 }
                 val accounts = repository.accounts.first()
@@ -805,9 +807,9 @@ class SipCallManager private constructor(private val appContext: Context) {
             if (manual) {
                 _updateCheckStatusText.value = "Checking for updates…"
             }
-            lastUpdateCheckMs = System.currentTimeMillis()
             when (val result = AppUpdateChecker.checkForUpdate(forceReleaseApiCheck = manual)) {
                 is UpdateCheckResult.UpdateAvailable -> {
+                    lastUpdateCheckMs = System.currentTimeMillis()
                     val info = result.info
                     _updateCheckStatusText.value = "Update available: v${info.latestVersionName}"
                     if (info.isMandatory || info.latestVersionCode != dismissedOptionalVersionCode || manual) {
@@ -832,6 +834,7 @@ class SipCallManager private constructor(private val appContext: Context) {
                     }
                 }
                 is UpdateCheckResult.UpToDate -> {
+                    lastUpdateCheckMs = System.currentTimeMillis()
                     _availableUpdate.value = null
                     notificationHelper.cancelUpdateNotification()
                     if (manual) {

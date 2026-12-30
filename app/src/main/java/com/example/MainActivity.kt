@@ -221,6 +221,7 @@ class MainActivity : ComponentActivity() {
     private var returnToBackgroundAfterCall = mutableStateOf(false)
     private var pendingDialNumber = mutableStateOf<String?>(null)
     private var openedFromLauncher = false
+    private var callHappenedWhileLocked = mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(com.example.data.local.LocaleHelper.wrapContext(newBase))
@@ -293,6 +294,12 @@ class MainActivity : ComponentActivity() {
                     onConsumeIncomingLaunch = {
                         launchedForIncomingCall.value = false
                     },
+                    onCallActiveOnLockscreen = {
+                        if (isDeviceLocked()) {
+                            callHappenedWhileLocked.value = true
+                            returnToBackgroundAfterCall.value = true
+                        }
+                    },
                     onReturnToBackgroundAfterCall = {
                         returnUiToBackground()
                     }
@@ -329,14 +336,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun returnUiToBackground() {
+        val shouldRemoveTask = callHappenedWhileLocked.value || !openedFromLauncher || isDeviceLocked()
         returnToBackgroundAfterCall.value = false
         launchedForIncomingCall.value = false
+        callHappenedWhileLocked.value = false
         intent?.removeExtra(CallNotificationHelper.EXTRA_INCOMING_CALL)
         intent?.removeExtra(CallNotificationHelper.EXTRA_LAUNCHED_FOR_CALL)
         applyLockscreenWindowFlags(false)
-        moveTaskToBack(true)
-        if (!openedFromLauncher || isDeviceLocked()) {
-            finish()
+        if (shouldRemoveTask) {
+            openedFromLauncher = false
+            moveTaskToBack(true)
+            runCatching { finishAndRemoveTask() }.onFailure { finish() }
+        } else {
+            moveTaskToBack(true)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
@@ -412,13 +424,17 @@ class MainActivity : ComponentActivity() {
         if (isLauncherOpen) {
             // User explicitly tapped the app icon — keep app open normally
             openedFromLauncher = true
+            callHappenedWhileLocked.value = false
             returnToBackgroundAfterCall.value = false
             launchedForIncomingCall.value = false
         } else if (isIncoming || isCallWake) {
             if (isIncoming) {
                 launchedForIncomingCall.value = true
             }
-            if (isCallWake || isDeviceLocked() || !openedFromLauncher) {
+            if (isDeviceLocked()) {
+                callHappenedWhileLocked.value = true
+                returnToBackgroundAfterCall.value = true
+            } else if (isCallWake || !openedFromLauncher) {
                 returnToBackgroundAfterCall.value = true
             }
         }
@@ -447,6 +463,7 @@ private fun DialLinkApp(
     launchedForIncoming: Boolean = false,
     returnToBackgroundAfterCall: Boolean = false,
     onConsumeIncomingLaunch: () -> Unit = {},
+    onCallActiveOnLockscreen: () -> Unit = {},
     onReturnToBackgroundAfterCall: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -693,6 +710,7 @@ private fun DialLinkApp(
         }
         if (callPhase != CallPhase.IDLE) {
             sawActiveCall = true
+            onCallActiveOnLockscreen()
         }
         if (callPhase == CallPhase.IDLE) {
             if (currentReturnToBg && sawActiveCall) {

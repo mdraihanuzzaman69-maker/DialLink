@@ -933,6 +933,7 @@ class CallNotificationHelper(private val context: Context) {
         sizeLabel: String? = null
     ): Boolean {
         if (!canPostNotifications()) return false
+        createChannels()
         val prefs = context.getSharedPreferences("diallink_update_prefs", Context.MODE_PRIVATE)
         val previousId = prefs.getInt("last_update_notif_id", APP_UPDATE_NOTIFICATION_ID)
         val notifId = if (versionCode > 0) {
