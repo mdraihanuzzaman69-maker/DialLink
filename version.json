@@ -1,10 +1,10 @@
 {
-  "latestVersionCode": 108,
-  "latestVersionName": "1.0.8",
-  "minSupportedVersionCode": 108,
+  "latestVersionCode": 109,
+  "latestVersionName": "1.0.9",
+  "minSupportedVersionCode": 109,
   "forceUpdate": true,
-  "apkSizeBytes": 27152057,
+  "apkSizeBytes": 27152061,
   "apkSizeMb": "25.89 MB",
-  "message": "NxtSip v1.0.8 (25.89 MB) is ready! Tap Update Now to download directly via Chrome.",
-  "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/NxtSip-v1.0.8.apk"
+  "message": "NxtSip v1.0.9 (25.89 MB) is ready! Tap Update Now to download directly via Chrome.",
+  "downloadUrl": "https://github.com/mdraihanuzzaman69-maker/DialLink/releases/download/latest/NxtSip-v1.0.9.apk"
 }
