@@ -92,6 +92,29 @@ class CallNotificationHelper(private val context: Context) {
             Color.parseColor("#0F766E")
         )
         private val AVATAR_TYPEFACE: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        private val BRAND_NOTIFICATION_COLOR: Int = Color.parseColor("#124FA6")
+    }
+
+    @Volatile
+    private var cachedBrandLogoBitmap: Bitmap? = null
+
+    private fun getBrandLogoBitmap(): Bitmap? {
+        cachedBrandLogoBitmap?.let { return it }
+        return runCatching {
+            val decoded = android.graphics.BitmapFactory.decodeResource(
+                context.resources,
+                R.drawable.img_nxtsip_icon
+            ) ?: return null
+            val scaled = if (decoded.width > 128 || decoded.height > 128) {
+                Bitmap.createScaledBitmap(decoded, 128, 128, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            cachedBrandLogoBitmap = scaled
+            scaled
+        }.getOrNull()
     }
 
     private val avatarIconCache = LruCache<String, IconCompat>(24)
@@ -384,7 +407,9 @@ class CallNotificationHelper(private val context: Context) {
 
     fun buildServiceNotification(statusText: String): Notification {
         return NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle("NxtSip")
             .setContentText(statusText)
             .setOngoing(true)
@@ -483,7 +508,8 @@ class CallNotificationHelper(private val context: Context) {
         val priority = if (headsUpWithRingtone) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
             .setContentTitle(displayTitle)
             .setContentText(subtitle)
             .setWhen(System.currentTimeMillis())
@@ -574,7 +600,7 @@ class CallNotificationHelper(private val context: Context) {
             compat.cancel(INCOMING_CALL_NOTIFICATION_ID)
             if (hadHeadsUp && nm != null) {
                 val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_nxtsip)
                     .setContentTitle("")
                     .setSilent(true)
                     .setOngoing(false)
@@ -632,7 +658,7 @@ class CallNotificationHelper(private val context: Context) {
                 if (stillHeadsUp || stillFs) {
                     // Replace sticky CallStyle banner with a silent 1ms non-ongoing stub & cancel it.
                     val flush = NotificationCompat.Builder(context, CHANNEL_SERVICE_STANDBY_ID)
-                        .setSmallIcon(R.mipmap.ic_launcher)
+                        .setSmallIcon(R.drawable.ic_stat_nxtsip)
                         .setContentTitle("")
                         .setSilent(true)
                         .setOngoing(false)
@@ -731,7 +757,9 @@ class CallNotificationHelper(private val context: Context) {
         val clearPendingIntent = activityPendingIntent(ACTION_CLEAR_MISSED, requestCode = 33)
         val channelId = ensureMissedCallChannel(soundUri, vibrateEnabled)
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle(displayTitle)
             .setContentText(text)
             .setNumber(missedCount.coerceAtLeast(1))
@@ -768,7 +796,9 @@ class CallNotificationHelper(private val context: Context) {
         if (!canPostNotifications() || missedCount <= 0) return
         val label = if (missedCount == 1) "1 missed call" else "$missedCount missed calls"
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED_CALLS_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle("Missed call reminder")
             .setContentText("You have $label waiting in NxtSip")
             .setNumber(missedCount)
@@ -804,7 +834,8 @@ class CallNotificationHelper(private val context: Context) {
         val callerPerson = buildCallerPerson(title)
 
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
             .setContentTitle(title)
             .setContentText(statusText)
             .setOngoing(true)
@@ -835,7 +866,9 @@ class CallNotificationHelper(private val context: Context) {
             "Call waiting — tap to view"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALLS_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle(title)
             .setContentText(subtitle)
             .setOngoing(true)
@@ -874,7 +907,9 @@ class CallNotificationHelper(private val context: Context) {
         if (!canPostNotifications()) return
         val label = callerName.takeIf { it.isNotBlank() && it != callerNumber } ?: callerNumber
         val notification = NotificationCompat.Builder(context, CHANNEL_BLOCKED_CALLS_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle("Blocked call • $label")
             .setContentText("Automatically declined from your blocked list")
             .setWhen(System.currentTimeMillis())
@@ -893,7 +928,9 @@ class CallNotificationHelper(private val context: Context) {
     fun showRecordingNotification(callerLabel: String) {
         if (!canPostNotifications()) return
         val notification = NotificationCompat.Builder(context, CHANNEL_RECORDING_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle("Recording call • ${callerLabel.ifBlank { "SIP Call" }}")
             .setContentText("Saved privately on this device")
             .setOngoing(true)
@@ -921,7 +958,9 @@ class CallNotificationHelper(private val context: Context) {
         cancelActiveCallNotification()
         if (!canPostNotifications()) return
         val notification = NotificationCompat.Builder(context, CHANNEL_ACTIVE_CALLS_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle("Call ended • $title")
             .setContentText(reason)
             .setAutoCancel(true)
@@ -978,7 +1017,9 @@ class CallNotificationHelper(private val context: Context) {
         }
         val title = "NxtSip Update Available (v$versionName)"
         val builder = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES_ID)
-            .setSmallIcon(R.drawable.ic_update_notification)
+            .setSmallIcon(R.drawable.ic_stat_nxtsip)
+            .setColor(BRAND_NOTIFICATION_COLOR)
+            .setLargeIcon(getBrandLogoBitmap())
             .setContentTitle(title)
             .setContentText(displayMessage)
             .setStyle(NotificationCompat.BigTextStyle().bigText(displayMessage))

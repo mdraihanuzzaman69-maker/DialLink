@@ -154,9 +154,14 @@ jobs:
               maj, min_, pat = ver_to_tuple(v)
               return maj * 100 + min_ * 10 + pat
 
+          def code_to_ver(code):
+              maj = code // 100
+              min_ = (code % 100) // 10
+              pat = code % 10
+              return f"{maj}.{min_}.{pat}"
+
           def bump_patch(ver_str):
-              maj, min_, pat = ver_to_tuple(ver_str)
-              return f"{maj}.{min_}.{pat + 1}"
+              return code_to_ver(ver_to_code(ver_str) + 1)
 
           json_code = 0
           json_name = ""
@@ -187,9 +192,8 @@ jobs:
               new_name = "1.0.1"
           else:
               base_code = max(gradle_code, highest_remote_code)
-              base_name = highest_remote_name if (highest_remote_code >= gradle_code and highest_remote_name) else gradle_name
               new_code = base_code + 1
-              new_name = bump_patch(base_name)
+              new_name = code_to_ver(new_code)
 
           updated = re.sub(r'(versionCode\s*=\s*)\d+', rf'\g<1>{new_code}', gradle_txt, count=1)
           updated = re.sub(r'(versionName\s*=\s*")[^"]+(")', rf'\g<1>{new_name}\2', updated, count=1)
