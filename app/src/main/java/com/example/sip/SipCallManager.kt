@@ -3052,20 +3052,30 @@ class SipCallManager private constructor(private val appContext: Context) {
                             isOutgoingStart = false
                         )
                         val remoteSdp = dialog.remoteSdp
-                        if (remoteSdp != null && !earlyMediaStarted) {
-                            withContext(Dispatchers.IO) {
-                                rtpSession.start(
-                                    scope = scope,
-                                    remoteHost = remoteSdp.host,
-                                    remotePort = remoteSdp.port,
-                                    codec = negotiatedCodec,
-                                    hasMicPermission = hasMicPermission,
-                                    noiseReductionEnabled = prefs.noiseReductionEnabled,
-                                    hearingAidsEnabled = prefs.hearingAidsEnabled,
-                                    echoCancellationEnabled = prefs.echoCancellationEnabled,
-                                    autoGainControlEnabled = prefs.autoGainControlEnabled,
-                                    packetCycleMs = mediaCfg.ptimeMs
-                                )
+                        if (remoteSdp != null) {
+                            if (!earlyMediaStarted) {
+                                withContext(Dispatchers.IO) {
+                                    rtpSession.start(
+                                        scope = scope,
+                                        remoteHost = remoteSdp.host,
+                                        remotePort = remoteSdp.port,
+                                        codec = negotiatedCodec,
+                                        hasMicPermission = hasMicPermission,
+                                        noiseReductionEnabled = prefs.noiseReductionEnabled,
+                                        hearingAidsEnabled = prefs.hearingAidsEnabled,
+                                        echoCancellationEnabled = prefs.echoCancellationEnabled,
+                                        autoGainControlEnabled = prefs.autoGainControlEnabled,
+                                        packetCycleMs = mediaCfg.ptimeMs
+                                    )
+                                }
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    rtpSession.updateRemoteTarget(
+                                        remoteHost = remoteSdp.host,
+                                        remotePort = remoteSdp.port,
+                                        codec = negotiatedCodec
+                                    )
+                                }
                             }
                         }
                         if (prefs.autoRecordCalls) {

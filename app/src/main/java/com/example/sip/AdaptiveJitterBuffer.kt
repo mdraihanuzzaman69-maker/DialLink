@@ -16,9 +16,9 @@ data class JitterQualitySnapshot(
  */
 class AdaptiveJitterBuffer(
     @Volatile private var samplesPerFrame: Int = 160,
-    private var minTargetFrames: Int = 2,  // 40ms cushion avoids false underruns on normal Wi-Fi jitter
-    private var maxTargetFrames: Int = 6,  // 120ms cap on good connections
-    private var maxQueueFrames: Int = 10   // Hard cap (200ms) prevents accumulating voice delay
+    private var minTargetFrames: Int = 3,  // 60ms cushion avoids underrun crackling on Wi-Fi/4G jitter
+    private var maxTargetFrames: Int = 7,  // 140ms cap on normal connections
+    private var maxQueueFrames: Int = 12   // Hard cap (240ms) prevents accumulating voice delay
 ) {
     private val lock = Any()
     private val buffer = HashMap<Int, ShortArray>(24)
@@ -62,15 +62,15 @@ class AdaptiveJitterBuffer(
         synchronized(lock) {
             weakNetworkMode = enabled
             if (enabled) {
-                minTargetFrames = 3
-                maxTargetFrames = 9
-                maxQueueFrames = 14
-                if (targetFrames < 3) targetFrames = 3
+                minTargetFrames = 4
+                maxTargetFrames = 10
+                maxQueueFrames = 16
+                if (targetFrames < 4) targetFrames = 4
             } else {
-                minTargetFrames = 2
-                maxTargetFrames = 6
-                maxQueueFrames = 10
-                if (targetFrames > 6) targetFrames = 6
+                minTargetFrames = 3
+                maxTargetFrames = 7
+                maxQueueFrames = 12
+                if (targetFrames > 7) targetFrames = 7
             }
         }
     }
@@ -323,20 +323,21 @@ class AdaptiveJitterBuffer(
     private fun generatePlcFrame(): ShortArray {
         val len = lastGoodFrameLen.coerceIn(samplesPerFrame, plcScratch.size)
         val gain = when (consecutiveLost) {
-            1 -> 0.65f
-            2 -> 0.38f
-            3 -> 0.16f
+            1 -> 0.45f
+            2 -> 0.18f
             else -> 0.0f
         }
         val out = ShortArray(len)
         if (gain > 0f) {
+            val edge = minOf(20, len / 4)
             for (i in 0 until len) {
-                val fade = if (i > len - 16) {
-                    gain * ((len - i) / 16f)
-                } else {
-                    gain
+                // Smooth fade-in and fade-out eliminates 50Hz sawtooth discontinuity buzzing
+                val env = when {
+                    i < edge -> gain * (i / edge.toFloat())
+                    i > len - edge -> gain * ((len - i) / edge.toFloat())
+                    else -> gain
                 }
-                val s = (lastGoodFrame[i] * fade).toInt().coerceIn(-32768, 32767).toShort()
+                val s = (lastGoodFrame[i] * env).toInt().coerceIn(-32768, 32767).toShort()
                 out[i] = s
                 lastGoodFrame[i] = s
             }

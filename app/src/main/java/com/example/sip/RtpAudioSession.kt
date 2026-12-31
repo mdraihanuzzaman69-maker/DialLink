@@ -185,6 +185,23 @@ enum class AudioRoute(val label: String) {
 
     fun qualitySnapshot(): JitterQualitySnapshot = jitterBuffer.qualitySnapshot()
 
+    /**
+     * Updates remote RTP destination IP/port and TX codec when 200 OK SDP differs from early media (183).
+     */
+    fun updateRemoteTarget(remoteHost: String, remotePort: Int, codec: SipCodec) {
+        activeTxCodec = codec
+        if (remotePort in 1..65535) {
+            currentRemotePort = remotePort
+        }
+        if (remoteHost.isNotBlank() && remoteHost != remoteHostToResolve) {
+            remoteHostToResolve = remoteHost
+            val resolved = runCatching { InetAddress.getByName(remoteHost) }.getOrNull()
+            if (resolved != null) {
+                currentRemoteAddress = resolved
+            }
+        }
+    }
+
     /** Sends a tiny silent RTP burst on mid-call network handover so carrier NAT re-latches right away. */
     fun kickNatPunch(codec: SipCodec = SipCodec.PCMA) {
         if (!isRunning.get()) return
@@ -322,12 +339,13 @@ enum class AudioRoute(val label: String) {
             audioManager.setParameters(if (hearingAidsEnabled) "HACSetting=ON" else "HACSetting=OFF")
         }
 
-        // Tight low-latency AudioTrack buffer (40ms–60ms) + hardware low-latency path avoids deep-buffer voice delay
+        // Generous AudioTrack buffer (~120–160ms) with standard mixer path prevents 8kHz HAL underrun crackling
         val minBufTrack = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(frameSamples * 2 * 2)
+        val trackBufBytes = maxOf(minBufTrack * 2, frameSamples * 2 * 6)
 
         val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(
@@ -343,11 +361,8 @@ enum class AudioRoute(val label: String) {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBufTrack)
+            .setBufferSizeInBytes(trackBufBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-        }
         val track = trackBuilder.build()
         audioTrack = track
         runCatching { track.play() }
@@ -498,10 +513,6 @@ enum class AudioRoute(val label: String) {
             var prevIn = 0f
             var prevOut = 0f
             var fallbackDeadlineNs = System.nanoTime()
-            var bundledSamples = 0
-            var bundledFrames = 0
-            var hangoverFrames = 12
-            var silentPacketsSkipped = 0
 
             // Immediate 3-packet silent NAT pinhole punch so bidirectional RTP starts right away
             val punchAddr = currentRemoteAddress
@@ -542,8 +553,21 @@ enum class AudioRoute(val label: String) {
             while (isActive && isRunning.get()) {
                 val rec = audioRecord
                 val readCount = if (rec != null) {
-                    // Always drain hardware mic buffer even when muted so delay never accumulates on unmute
-                    val n = runCatching { rec.read(pcmBuf, 0, frameLen) }.getOrDefault(-1)
+                    // Read a full contiguous frame so partial HAL reads are never zero-padded (eliminates clicks/buzz)
+                    var totalRead = 0
+                    var lastErr = 0
+                    while (totalRead < frameLen && isActive && isRunning.get()) {
+                        val r = runCatching {
+                            rec.read(pcmBuf, totalRead, frameLen - totalRead)
+                        }.getOrDefault(-1)
+                        if (r > 0) {
+                            totalRead += r
+                        } else {
+                            lastErr = r
+                            break
+                        }
+                    }
+                    val n = if (totalRead > 0) totalRead else lastErr
                     if (n > 0) {
                         consecutiveMicErrors = 0
                         if (isMuted.get() || isOnHold.get()) {
@@ -645,104 +669,85 @@ enum class AudioRoute(val label: String) {
                 }
                 if (readCount > 0) {
                     val txCodec = activeTxCodec
-                    var energySum = 0L
-                    var hasDtmf = false
                     for (i in 0 until frameLen) {
                         val dtmfSample = inBandDtmfSamples.poll()
                         val sample = if (dtmfSample != null) {
-                            hasDtmf = true
                             dtmfSample
                         } else {
-                            val raw = if (i < readCount) pcmBuf[i].toFloat() else 0f
-                            val hp = 0.93f * (prevOut + raw - prevIn)
+                            // Gentle ~39Hz DC-blocking HPF keeps full vocal warmth without rumble
+                            val raw = if (i < readCount) pcmBuf[i].toFloat() else prevIn
+                            val hp = 0.97f * (prevOut + raw - prevIn)
                             prevIn = raw
                             prevOut = hp
                             hp.toInt().coerceIn(-32768, 32767).toShort()
                         }
-                        energySum += kotlin.math.abs(sample.toInt())
-                        txPayloadBuf[12 + bundledSamples + i] = G711Codec.encode(sample, txCodec)
-                    }
-                    bundledSamples += frameLen
-                    bundledFrames++
-
-                    val avgAmp = energySum / frameLen
-                    if (hasDtmf || avgAmp > 80L) {
-                        hangoverFrames = 18 // Keep full TX for ~360ms after speech to avoid clipped words
-                    } else if (hangoverFrames > 0) {
-                        hangoverFrames--
+                        txPayloadBuf[12 + i] = G711Codec.encode(sample, txCodec)
                     }
 
-                    val targetFramesPerPacket = if (weakNetworkMode && packetCycleMs <= 20) 2 else 1
-                    if (bundledFrames >= targetFramesPerPacket) {
-                        val isQuiet = weakNetworkMode && !hasDtmf && (isMuted.get() || isOnHold.get() || hangoverFrames == 0)
-                        // On slow 2G silence, send 1 NAT-keepalive packet every 4th packet to cut uplink load
-                        val shouldSend = !isQuiet || silentPacketsSkipped >= 3
-                        if (shouldSend) {
-                            silentPacketsSkipped = 0
-                            val destAddr = currentRemoteAddress
-                            val destPort = currentRemotePort
-                            if (destAddr != null && destPort in 1..65535) {
-                                val s = txSeq
-                                val t = txTimestamp
-                                txPayloadBuf[0] = 0x80.toByte()
-                                txPayloadBuf[1] = txCodec.payloadType.toByte()
-                                txPayloadBuf[2] = ((s shr 8) and 0xFF).toByte()
-                                txPayloadBuf[3] = (s and 0xFF).toByte()
-                                txPayloadBuf[4] = ((t shr 24) and 0xFF).toByte()
-                                txPayloadBuf[5] = ((t shr 16) and 0xFF).toByte()
-                                txPayloadBuf[6] = ((t shr 8) and 0xFF).toByte()
-                                txPayloadBuf[7] = (t and 0xFF).toByte()
-                                txPayloadBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
-                                txPayloadBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
-                                txPayloadBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
-                                txPayloadBuf[11] = (ssrc and 0xFF).toByte()
-                                runCatching {
-                                    txPacket.address = destAddr
-                                    txPacket.port = destPort
-                                    txPacket.length = 12 + bundledSamples
-                                    socket.send(txPacket)
-                                    if (!sentFirstTx) {
-                                        sentFirstTx = true
-                                        onDiagnostic?.invoke("RTP TX FIRST ${destAddr.hostAddress}:$destPort ${txCodec.sdpName}/${txCodec.payloadType}")
-                                    }
-                                }
+                    // Always transmit steady continuous RTP frames matching negotiated ptime so carrier
+                    // SBCs never chop soft speech, drop syllables, or distort timing.
+                    val destAddr = currentRemoteAddress
+                    val destPort = currentRemotePort
+                    if (destAddr != null && destPort in 1..65535) {
+                        val s = txSeq
+                        val t = txTimestamp
+                        txPayloadBuf[0] = 0x80.toByte()
+                        txPayloadBuf[1] = txCodec.payloadType.toByte()
+                        txPayloadBuf[2] = ((s shr 8) and 0xFF).toByte()
+                        txPayloadBuf[3] = (s and 0xFF).toByte()
+                        txPayloadBuf[4] = ((t shr 24) and 0xFF).toByte()
+                        txPayloadBuf[5] = ((t shr 16) and 0xFF).toByte()
+                        txPayloadBuf[6] = ((t shr 8) and 0xFF).toByte()
+                        txPayloadBuf[7] = (t and 0xFF).toByte()
+                        txPayloadBuf[8] = ((ssrc shr 24) and 0xFF).toByte()
+                        txPayloadBuf[9] = ((ssrc shr 16) and 0xFF).toByte()
+                        txPayloadBuf[10] = ((ssrc shr 8) and 0xFF).toByte()
+                        txPayloadBuf[11] = (ssrc and 0xFF).toByte()
+                        runCatching {
+                            txPacket.address = destAddr
+                            txPacket.port = destPort
+                            txPacket.length = 12 + frameLen
+                            socket.send(txPacket)
+                            if (!sentFirstTx) {
+                                sentFirstTx = true
+                                onDiagnostic?.invoke("RTP TX FIRST ${destAddr.hostAddress}:$destPort ${txCodec.sdpName}/${txCodec.payloadType}")
                             }
-                            txSeq = (txSeq + 1) and 0xFFFF
-                        } else {
-                            silentPacketsSkipped++
                         }
-                        txTimestamp += bundledSamples
-                        bundledSamples = 0
-                        bundledFrames = 0
                     }
+                    txSeq = (txSeq + 1) and 0xFFFF
+                    txTimestamp += frameLen
                 }
             }
         }
 
-        // Playout loop: steadily feeds AudioTrack paced to actual frame duration (20ms/40ms/60ms) using jitter-smoothed or PLC frames
+        // Playout loop: clocked directly by AudioTrack blocking writes so Thread.sleep jitter never causes crackling
         playoutJob = scope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
-            var nextDeadlineNs = System.nanoTime()
+            val silenceFrame = ShortArray(samplesPerFrame)
+            var startedPlayout = false
             while (isActive && isRunning.get()) {
-                val frame = jitterBuffer.pop()
-                val stepMs = if (frame != null) {
-                    if (!isOnHold.get()) {
-                        audioTrack?.write(frame, 0, frame.size)
-                        if (isRecording.get()) {
-                            appendRecordingSamples(frame, frame.size)
-                        }
-                    }
-                    (frame.size / 8L).coerceIn(10L, 60L)
-                } else {
-                    20L
+                if (isOnHold.get()) {
+                    runCatching { Thread.sleep(20L) }
+                    continue
                 }
-                nextDeadlineNs += stepMs * 1_000_000L
-                val sleepMs = (nextDeadlineNs - System.nanoTime()) / 1_000_000L
-                if (sleepMs > 0) {
-                    runCatching { Thread.sleep(sleepMs) }
-                } else if (sleepMs < -120L) {
-                    // Resync deadline after prolonged OS stall
-                    nextDeadlineNs = System.nanoTime()
+                val frame = jitterBuffer.pop()
+                if (frame != null) {
+                    startedPlayout = true
+                    val written = runCatching { audioTrack?.write(frame, 0, frame.size) ?: -1 }.getOrDefault(-1)
+                    if (isRecording.get()) {
+                        appendRecordingSamples(frame, frame.size)
+                    }
+                    if (written <= 0) {
+                        runCatching { Thread.sleep(10L) }
+                    }
+                } else if (startedPlayout) {
+                    // Keep AudioTrack gently fed with silence during brief pauses to prevent pop/underrun
+                    val written = runCatching { audioTrack?.write(silenceFrame, 0, silenceFrame.size) ?: -1 }.getOrDefault(-1)
+                    if (written <= 0) {
+                        runCatching { Thread.sleep(15L) }
+                    }
+                } else {
+                    runCatching { Thread.sleep(10L) }
                 }
             }
         }
@@ -762,6 +767,8 @@ enum class AudioRoute(val label: String) {
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(frameSamples * 2 * 2)
+        // Larger 3x mic ring buffer prevents HAL buffer overruns that chop/distort outgoing voice
+        val recBufBytes = maxOf(minBufRec * 3, frameSamples * 2 * 8)
         val sources = when {
             overrideSource != null -> intArrayOf(overrideSource, MediaRecorder.AudioSource.MIC)
             preferMicFallback -> intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -774,7 +781,7 @@ enum class AudioRoute(val label: String) {
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    minBufRec
+                    recBufBytes
                 )
             }.getOrNull() ?: continue
             if (rec.state != AudioRecord.STATE_INITIALIZED) {
@@ -831,15 +838,8 @@ enum class AudioRoute(val label: String) {
                 }
             }
         }
-        if (autoGainControlEnabled) {
-            runCatching {
-                if (AutomaticGainControl.isAvailable()) {
-                    gainControl = AutomaticGainControl.create(audioSessionId)?.apply {
-                        enabled = true
-                    }
-                }
-            }
-        }
+        // Intentionally skip attaching redundant Java AutomaticGainControl on VOICE_COMMUNICATION:
+        // Android HAL already calibrates voice mic gain; double-AGC causes harsh pumping/crackling.
     }
 
     private fun releaseVoiceEffects() {
